@@ -2873,7 +2873,7 @@ dependencies = [
 
 [[package]]
 name = "kerntex"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "interprocess",
  "kerntex-mcp",
@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "kerntex-mcp"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "interprocess",
 ]
