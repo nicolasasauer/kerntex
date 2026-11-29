@@ -28,13 +28,22 @@ pub struct AppError {
     pub title: String,
     pub detail: Option<String>,
     pub hint: Option<String>,
+    /// Machine-readable reason for errors the UI handles specially
+    /// (e.g. [`CHANGED_ON_DISK`]); absent for all others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
 }
+
+/// Saving was refused: the file changed on disk since KernTeX loaded it.
+pub const CHANGED_ON_DISK: &str = "changedOnDisk";
+/// Saving was refused: the file was deleted on disk since KernTeX loaded it.
+pub const DELETED_ON_DISK: &str = "deletedOnDisk";
 
 pub type Result<T> = std::result::Result<T, AppError>;
 
 impl AppError {
     pub fn new(source: ErrorSource, title: impl Into<String>) -> Self {
-        Self { source, title: title.into(), detail: None, hint: None }
+        Self { source, title: title.into(), detail: None, hint: None, code: None }
     }
 
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
@@ -44,6 +53,11 @@ impl AppError {
 
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
         self
     }
 

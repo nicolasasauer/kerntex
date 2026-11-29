@@ -7,7 +7,7 @@ import { toast, toastError } from "./toasts.svelte";
 import { usepackageInsertPos } from "./latex/packages";
 import type { EditorController } from "./latex/editor";
 import type {
-  CompileResult, Diagnostic, EngineStatus, FileNode, ProjectInfo, ProjectRefs, ProjectSettings, Progress, Template, TexFlavor, Engine,
+  CompileResult, Diagnostic, EngineStatus, FileNode, FsChange, ProjectInfo, ProjectRefs, ProjectSettings, Progress, Template, TexFlavor, Engine,
 } from "./types";
 
 export interface Tab {
@@ -17,11 +17,35 @@ export interface Tab {
   /** Text as last saved to disk. */
   saved: string;
   dirty: boolean;
+  /** The file changed on disk while there were unsaved edits: KernTeX won't save until the user picks a version. */
+  conflict?: Conflict | null;
+}
+
+/** `disk`: the text now on disk; null if the file was deleted. */
+export type Conflict = { disk: string | null };
+
+/** Same fingerprint as `project::content_tag` in Rust: UTF-8 byte length + FNV-1a (32 bit). */
+export function contentTag(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let h = 0x811c9dc5;
+  for (const b of bytes) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `${bytes.length}-${h.toString(16).padStart(8, "0")}`;
+}
+
+function filePaths(nodes: FileNode[], out = new Set<string>()): Set<string> {
+  for (const n of nodes) {
+    if (n.isDir) filePaths(n.children, out);
+    else out.add(n.path);
+  }
+  return out;
 }
 
 export type CompileStatus =
   | { state: "idle" }
-  | { state: "running"; stage: string; detail: string | null; startedAt: number; firstRun: boolean }
+  | { state: "running"; stage: string; detail: string | null; startedAt: number; firstRun: boolean; lastChangeAt: number }
   | { state: "done"; result: CompileResult };
 
 /** Builds faster than this keep compiling on every autosave (setting "fast"). */
@@ -60,6 +84,8 @@ class Workspace {
   editor: EditorController | null = null;
   /** Most recent text tab: where "Insert figure" goes. */
   lastTextTab: string | null = null;
+  /** Tab whose conflict is shown side by side (compare dialog). */
+  comparing: string | null = $state(null);
 
   #pendingCompile = false;
   /** Duration of the last successful and of the last finished build (ms), for auto-compile. */
@@ -68,6 +94,12 @@ class Workspace {
   #toldAutoCompilePaused = false;
   #autosaveTimer: ReturnType<typeof setTimeout> | undefined;
   #unlisten: (() => void) | null = null;
+  #unlistenFs: (() => void) | null = null;
+  /** Saves in flight: watcher events for them are checked again once the save is done. */
+  #saving = new Set<string>();
+  #recheck = new Set<string>();
+  /** True while the editor takes over a version from disk (no autosave for that). */
+  #applyingDisk = false;
 
   get mainFile(): string | null {
     return this.project?.settings.mainFile ?? this.project?.mainFile ?? null;
@@ -88,14 +120,27 @@ class Workspace {
   async init() {
     this.#unlisten = await api.onProgress((p: Progress) => {
       if (this.status.state === "running") {
-        this.status = { ...this.status, stage: p.stage, detail: p.detail };
+        const changed = p.stage !== this.status.stage || p.detail !== this.status.detail;
+        this.status = { ...this.status, stage: p.stage, detail: p.detail, lastChangeAt: changed ? performance.now() : this.status.lastChangeAt };
       }
+    });
+    this.#unlistenFs = await api.onFsChanged((e) => {
+      if (e.root === this.project?.root) this.onDiskChange(e.changes);
     });
     api.detectEngines().then((e) => (this.engines = e)).catch(() => {});
   }
 
   dispose() {
     this.#unlisten?.();
+    this.#unlistenFs?.();
+  }
+
+  #watch(root: string) {
+    api.watchProject(root).catch((e) => {
+      // Not fatal: saving still checks for outside changes.
+      const err = toAppError(e);
+      toast({ kind: "warning", source: "File system", title: err.title, body: err.hint }, 10000);
+    });
   }
 
   // ---------- Projects ----------
@@ -107,6 +152,7 @@ class Workspace {
       const info = await api.openProject(root);
       this.closeAllTabs();
       this.project = info;
+      this.#watch(info.root);
       this.#lastOkBuildMs = this.#lastBuildMs = null;
       this.#toldAutoCompilePaused = false;
       this.diagnostics = [];
@@ -132,6 +178,7 @@ class Workspace {
     if (!(await this.confirmDiscard())) return;
     this.closeAllTabs();
     this.project = null;
+    api.unwatchProject().catch(() => {});
     this.diagnostics = [];
     this.status = { state: "idle" };
   }
@@ -251,33 +298,140 @@ class Workspace {
     const p = this.project;
     if (!p) return;
     await this.refreshTree();
+    const onDisk = filePaths(p.tree);
+    await this.#syncTabs(this.tabs.filter((t) => t.kind === "text").map((t) => ({ tab: t, exists: onDisk.has(t.path) })));
+  }
+
+  /** Watcher batch (`fs://changed`): files changed outside KernTeX. */
+  async onDiskChange(changes: FsChange[]) {
+    const p = this.project;
+    if (!p || changes.length === 0) return;
+    // Refresh the tree only when files appeared or disappeared, not on every save.
+    const known = filePaths(p.tree);
+    const dirs = new Set<string>();
+    const walk = (ns: FileNode[]) => ns.forEach((n) => n.isDir && (dirs.add(n.path), walk(n.children)));
+    walk(p.tree);
+    if (changes.some((c) => c.exists !== (known.has(c.path) || dirs.has(c.path)))) await this.refreshTree();
+    else this.fsVersion++;
+    const hits: { tab: Tab; exists: boolean }[] = [];
+    for (const t of this.tabs) {
+      if (t.kind !== "text") continue;
+      // A deleted folder only reports itself, not the files inside.
+      const c = changes.find((c) => c.path === t.path) ?? changes.find((c) => !c.exists && t.path.startsWith(c.path + "/"));
+      if (!c) continue;
+      if (this.#saving.has(t.path)) this.#recheck.add(t.path);
+      else hits.push({ tab: t, exists: c.exists });
+    }
+    await this.#syncTabs(hits);
+  }
+
+  /**
+   * Brings open tabs in line with the disk. Unchanged tabs reload silently
+   * (cursor and scroll stay); tabs with unsaved edits get a conflict instead,
+   * so nothing is overwritten without asking.
+   */
+  async #syncTabs(items: { tab: Tab; exists: boolean }[]) {
+    const p = this.project;
+    if (!p || items.length === 0) return;
+    let reloaded = false;
     let reopened = false;
-    for (const t of [...this.tabs]) {
-      if (t.kind !== "text" || t.dirty) continue;
-      let text: string;
-      try {
-        text = await api.readFile(p.root, t.path);
-      } catch {
-        // Gone (deleted by the pull): close the tab without saving it back.
+    const conflicts: string[] = [];
+    for (const { tab: t, exists } of items) {
+      let disk: string | null = null;
+      if (exists) {
+        try {
+          disk = await api.readFile(p.root, t.path);
+        } catch {
+          continue; // e.g. locked mid-write; the next event brings it
+        }
+      }
+      if (!this.tabs.includes(t)) continue;
+      if (disk === t.saved) {
+        // Our own save, or the outside change was undone.
+        if (t.conflict) t.conflict = null;
+        continue;
+      }
+      if (t.dirty || t.conflict) {
+        if (t.conflict?.disk !== disk) {
+          t.conflict = { disk };
+          conflicts.push(t.path);
+        }
+        continue;
+      }
+      if (disk == null) {
+        // Deleted outside (e.g. checkout of a branch without it), nothing unsaved: close it.
         this.tabs.splice(this.tabs.indexOf(t), 1);
         this.editor?.close(t.path);
         if (this.active === t.path) this.active = null;
+        toast({ kind: "info", source: "File system", title: `“${t.path}” was deleted outside KernTeX`, body: "Its tab was closed." });
         continue;
       }
-      if (text === t.saved) continue;
-      t.saved = text;
-      this.editor?.replaceAll(t.path, text);
-      // Tabs in the background lose their editor state on replaceAll; recreate it.
-      if (this.editor && !this.editor.has(t.path)) {
-        this.editor.open(t.path, text);
-        reopened = true;
-      }
+      t.saved = disk;
+      if (!this.#applyDisk(t.path, disk)) reopened = true;
+      t.dirty = false;
+      reloaded = true;
     }
     if (!this.active && this.tabs[0]) this.activate(this.tabs[0].path);
     else if (reopened) {
       const show = this.tabs.find((t) => t.path === this.active)?.kind === "text" ? this.active : this.lastTextTab;
       if (show && this.tabs.some((t) => t.path === show)) this.editor?.open(show, "");
     }
+    if (reloaded) this.loadRefs();
+    if (conflicts.length) this.#toastConflict(conflicts[0], conflicts.length);
+  }
+
+  #toastConflict(path: string, count = 1) {
+    const deleted = this.tabs.find((t) => t.path === path)?.conflict?.disk === null;
+    toast(
+      {
+        kind: "warning",
+        source: "File system",
+        title: count > 1 ? `${count} open files were changed outside KernTeX` : `“${path}” was ${deleted ? "deleted" : "changed"} outside KernTeX`,
+        body: "You have unsaved edits, so KernTeX won't save over the other version. Choose which one to keep.",
+        action: { label: "Show", run: () => this.openFile(path) },
+      },
+      10000,
+    );
+  }
+
+  /** Puts `text` into the editor as one undoable step (cursor and scroll stay). False if the tab had to be recreated. */
+  #applyDisk(path: string, text: string): boolean {
+    if (!this.editor) return true;
+    this.#applyingDisk = true;
+    try {
+      if (this.editor.applyText(path, text)) return true;
+      this.editor.open(path, text);
+      return false;
+    } finally {
+      this.#applyingDisk = false;
+    }
+  }
+
+  /** Conflict: save the editor's text over the version on disk. */
+  async keepMine(path: string) {
+    const tab = this.tabs.find((t) => t.path === path);
+    if (!tab?.conflict) return;
+    tab.conflict = null;
+    tab.dirty = true;
+    if (!(await this.saveFile(path, { force: true }))) return;
+    this.loadRefs();
+  }
+
+  /** Conflict: drop the unsaved edits and show the version on disk (closes the tab if it was deleted). */
+  async loadTheirs(path: string) {
+    const tab = this.tabs.find((t) => t.path === path);
+    if (!tab?.conflict) return;
+    const disk = tab.conflict.disk;
+    if (disk == null) {
+      tab.conflict = null;
+      tab.dirty = false;
+      await this.closeTab(path);
+      return;
+    }
+    tab.saved = disk;
+    tab.conflict = null;
+    this.#applyDisk(path, disk);
+    tab.dirty = false;
     this.loadRefs();
   }
 
@@ -338,10 +492,13 @@ class Workspace {
   async closeTab(path: string) {
     const tab = this.tabs.find((t) => t.path === path);
     if (!tab) return;
-    if (tab.kind === "text" && tab.dirty) {
-      await this.saveFile(path);
+    if (tab.kind === "text" && (tab.dirty || tab.conflict) && !(await this.saveFile(path))) {
+      // Keep the tab (and the edits) unless the user agrees to drop them.
+      if (!tab.conflict) return;
+      if (!(await confirmDialog(`“${path}” changed outside KernTeX while you had unsaved edits.\n\nClose it anyway? Your unsaved edits will be lost; the version on disk stays.`))) return;
     }
     const i = this.tabs.indexOf(tab);
+    if (i < 0) return;
     this.tabs.splice(i, 1);
     this.editor?.close(path);
     if (this.active === path) {
@@ -362,6 +519,7 @@ class Workspace {
     const tab = this.tabs.find((t) => t.path === path);
     if (!tab) return;
     tab.dirty = text !== tab.saved;
+    if (this.#applyingDisk) return;
     if (settings.autosave && tab.dirty) {
       clearTimeout(this.#autosaveTimer);
       this.#autosaveTimer = setTimeout(() => this.save({ compile: this.#autosaveShouldCompile(), quiet: true }), settings.autosaveDelayMs);
@@ -387,24 +545,44 @@ class Workspace {
     return false;
   }
 
-  async saveFile(path: string): Promise<boolean> {
+  /** `force`: overwrite even if the file changed on disk (conflict → "Keep mine"). */
+  async saveFile(path: string, opts: { force?: boolean } = {}): Promise<boolean> {
     const p = this.project;
     const tab = this.tabs.find((t) => t.path === path);
     if (!p || !tab || tab.kind !== "text") return true;
+    // Never save over a version changed outside until the user has chosen.
+    if (tab.conflict) return false;
     const text = this.editor?.text(path);
-    if (text == null || text === tab.saved) {
+    if (text == null || (text === tab.saved && !opts.force)) {
       tab.dirty = false;
       return true;
     }
+    this.#saving.add(path);
     try {
-      await api.writeFile(p.root, path, text);
+      await api.writeFile(p.root, path, text, opts.force ? null : contentTag(tab.saved));
       this.fsVersion++;
       tab.saved = text;
       tab.dirty = this.editor?.text(path) !== text;
       return true;
     } catch (e) {
-      toastError(toAppError(e));
+      const err = toAppError(e);
+      if (err.code === "changedOnDisk" || err.code === "deletedOnDisk") {
+        // The watcher missed it (or hasn't reported yet): same choice as for a watched change.
+        let disk: string | null = null;
+        if (err.code === "changedOnDisk") disk = await api.readFile(p.root, path).catch(() => null);
+        tab.conflict = { disk };
+        this.#toastConflict(path);
+      } else {
+        toastError(err);
+      }
       return false;
+    } finally {
+      this.#saving.delete(path);
+      // A change reported mid-save may be ours or someone else's: compare again now.
+      if (this.#recheck.delete(path)) {
+        const t = this.tabs.find((t) => t.path === path);
+        if (t) void this.#syncTabs([{ tab: t, exists: true }]);
+      }
     }
   }
 
@@ -418,7 +596,11 @@ class Workspace {
   async save(opts: { compile?: boolean; quiet?: boolean } = {}) {
     const hadChanges = this.dirtyCount > 0;
     const ok = await this.saveAll();
-    if (!ok) return;
+    if (!ok) {
+      const c = this.tabs.find((t) => t.conflict);
+      if (c && !opts.quiet) this.#toastConflict(c.path);
+      return;
+    }
     if (hadChanges) this.loadRefs();
     if (opts.compile ?? settings.compileOnSave) this.compile();
     else if (!opts.quiet) toast({ kind: "success", source: "KernTeX", title: "Saved" }, 1500);
@@ -426,7 +608,12 @@ class Workspace {
 
   async confirmDiscard(): Promise<boolean> {
     if (this.dirtyCount === 0) return true;
-    return this.saveAll();
+    if (await this.saveAll()) return true;
+    const conflicted = this.tabs.filter((t) => t.conflict).map((t) => t.path);
+    if (conflicted.length === 0) return false;
+    return confirmDialog(
+      `${conflicted.map((p) => `“${p}”`).join(", ")} changed outside KernTeX while you had unsaved edits.\n\nClose anyway? Your unsaved edits in ${conflicted.length === 1 ? "this file" : "these files"} will be lost; the version on disk stays.`,
+    );
   }
 
   async newFile(dir: string, name: string) {
@@ -608,7 +795,8 @@ class Workspace {
     }
     await this.saveAll();
     const firstRun = this.engine === "tectonic" && this.engines != null && !this.engines.tectonicCacheReady;
-    this.status = { state: "running", stage: "Starting", detail: null, startedAt: performance.now(), firstRun };
+    const t0 = performance.now();
+    this.status = { state: "running", stage: "Starting", detail: null, startedAt: t0, firstRun, lastChangeAt: t0 };
     try {
       const result = await api.compile({ root: p.root, mainFile: main, engine: this.engine, flavor: this.flavor });
       if (this.project !== p) return null;

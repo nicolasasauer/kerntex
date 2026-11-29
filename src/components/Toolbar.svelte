@@ -32,6 +32,15 @@
     warnings: ws.diagnostics.filter((d) => d.severity === "warning").length,
   });
 
+  /** No new file for this long while downloading: reassure that it isn't stuck. */
+  const STALL_MS = 30_000;
+
+  const download = $derived.by(() => {
+    if (ws.status.state !== "running") return null;
+    const m = ws.status.stage.match(/^Downloading packages(?: \((\d+)\))?/);
+    return m ? { count: m[1] ? Number(m[1]) : null } : null;
+  });
+
   function secs(ms: number) {
     return ms < 10000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms / 1000) + " s";
   }
@@ -72,19 +81,26 @@
   {#if ws.project}
     <div class="center">
       {#if ws.status.state === "running"}
+        {@const stalled = ws.status.firstRun && now - ws.status.lastChangeAt > STALL_MS && !ws.status.stage.startsWith("Typesetting")}
         <button class="btn danger compile" onclick={() => ws.cancelCompile()} title="Stop compiling (Esc)">
           <Square size={14} fill="currentColor" /> Stop
         </button>
         <div class="status running" role="status" aria-live="polite">
           <span class="spinner"></span>
           <span class="stage">
-            {#if ws.status.firstRun && ws.status.stage.startsWith("Downloading")}
-              First run: downloading TeX packages – this happens once
+            {#if download}
+              {ws.status.firstRun ? "First run: downloading TeX packages" : "Downloading packages"}{download.count ? ` (${download.count})` : ""}
             {:else}
               {ws.status.stage}
             {/if}
           </span>
-          {#if ws.status.detail}<span class="detail muted">{ws.status.detail}</span>{/if}
+          {#if stalled}
+            <span class="detail wide muted">Still downloading — this only happens on the first compile</span>
+          {:else if ws.status.detail}
+            <span class="detail muted">{ws.status.detail}</span>
+          {:else if ws.status.firstRun && !ws.status.stage.startsWith("Typesetting")}
+            <span class="detail muted">this happens once</span>
+          {/if}
           <span class="time muted">{secs(Math.max(0, now - ws.status.startedAt))}</span>
         </div>
       {:else}
@@ -266,6 +282,10 @@
     max-width: 220px;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .detail.wide {
+    max-width: 380px;
   }
   .time {
     font-variant-numeric: tabular-nums;

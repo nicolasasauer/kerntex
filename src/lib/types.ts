@@ -7,6 +7,14 @@ export interface AppError {
   title: string;
   detail: string | null;
   hint: string | null;
+  /** Set for errors the UI handles specially. */
+  code?: "changedOnDisk" | "deletedOnDisk";
+}
+
+/** A path that changed on disk outside KernTeX (`fs://changed`). */
+export interface FsChange {
+  path: string;
+  exists: boolean;
 }
 
 export interface FileNode {
