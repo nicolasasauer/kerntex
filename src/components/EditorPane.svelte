@@ -8,6 +8,8 @@
   import { fmt } from "../lib/commands.svelte";
   import FilePreview from "./FilePreview.svelte";
   import Image from "@lucide/svelte/icons/image";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import ConflictDialog from "./ConflictDialog.svelte";
 
   let host: HTMLDivElement | undefined = $state();
   const activeTab = $derived(ws.tabs.find((t) => t.path === ws.active));
@@ -54,6 +56,7 @@
           onauxclick={(e) => e.button === 1 && ws.closeTab(tab.path)}
         >
           {#if tab.kind === "preview"}<Image size={13} />{/if}
+          {#if tab.conflict}<span class="conflict-icon" title="Changed outside KernTeX"><TriangleAlert size={13} /></span>{/if}
           {name(tab.path)}
           {#if ws.mainFile === tab.path}<span class="main-tag">main</span>{/if}
         </button>
@@ -64,6 +67,27 @@
       </div>
     {/each}
   </div>
+  {#if activeTab?.conflict}
+    {@const deleted = activeTab.conflict.disk === null}
+    {@const path = activeTab.path}
+    <div class="conflict" role="alert">
+      <TriangleAlert size={16} />
+      <p>
+        <strong>“{name(path)}” was {deleted ? "deleted" : "changed"} outside KernTeX</strong>
+        <span class="muted">(e.g. by Git or another program) while you had unsaved edits. KernTeX won't save until you choose.</span>
+      </p>
+      <div class="conflict-actions">
+        {#if deleted}
+          <button class="btn small" onclick={() => ws.loadTheirs(path)} title="Discard your unsaved edits">Close file</button>
+          <button class="btn small primary" onclick={() => ws.keepMine(path)} title="Save your version again">Keep mine</button>
+        {:else}
+          <button class="btn small" onclick={() => (ws.comparing = path)}>Compare</button>
+          <button class="btn small" onclick={() => ws.loadTheirs(path)} title="Discard your unsaved edits">Load version on disk</button>
+          <button class="btn small primary" onclick={() => ws.keepMine(path)} title="Save your version over the one on disk">Keep mine</button>
+        {/if}
+      </div>
+    </div>
+  {/if}
   <div class="host" class:hidden={!ws.active || activeTab?.kind !== "text"} bind:this={host}></div>
   {#if activeTab?.kind === "preview"}
     {#key activeTab.path}<FilePreview path={activeTab.path} />{/key}
@@ -75,6 +99,10 @@
     </div>
   {/if}
 </div>
+{#if ws.comparing}
+  {@const p = ws.comparing}
+  <ConflictDialog path={p} onClose={() => (ws.comparing = null)} />
+{/if}
 
 <style>
   .pane {
@@ -176,6 +204,40 @@
   }
   .close.dirty:hover :global(svg) {
     display: block;
+  }
+  .conflict-icon {
+    display: inline-flex;
+    color: var(--warning);
+  }
+  .conflict {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--warning-soft);
+    border-bottom: 1px solid var(--border);
+    color: var(--text);
+    font-size: 12.5px;
+  }
+  .conflict > :global(svg) {
+    flex: none;
+    color: var(--warning);
+  }
+  .conflict p {
+    flex: 1;
+    margin: 0;
+    min-width: 0;
+  }
+  .conflict-actions {
+    flex: none;
+    display: flex;
+    gap: 6px;
+  }
+  .btn.small {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
   }
   .host {
     flex: 1;

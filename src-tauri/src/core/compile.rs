@@ -242,10 +242,10 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
     let t_err = std::thread::spawn(move || read_lines(stderr, tx2));
 
     let mut log = String::new();
-    let mut pass = 0u32;
+    let mut counts = ProgressCounts::default();
     let status = loop {
         while let Ok(line) = rx.try_recv() {
-            if let Some(p) = progress_for(&line, req.engine, &mut pass, start) {
+            if let Some(p) = progress_for(&line, req.engine, &mut counts, start) {
                 on_progress(p);
             }
             if log.len() < 4_000_000 {
@@ -321,7 +321,7 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
         // Tectonic's log has no "This is …" banner; its engine is XeTeX-based.
         details.program = Some("XeTeX engine built into Tectonic".into());
     }
-    details.passes = pass;
+    details.passes = counts.pass;
     details.engine_path = Some(engine_path);
     details.out_dir = Some(out_dir.display().to_string());
     details.log_path = existing(&log_file);
@@ -459,18 +459,40 @@ fn missing_engine_hint(engine: Engine) -> &'static str {
     }
 }
 
+/// What `progress_for` has seen so far in one build.
+#[derive(Default)]
+struct ProgressCounts {
+    /// TeX passes started.
+    pass: u32,
+    /// Files Tectonic downloaded (packages, fonts, formats).
+    downloads: u32,
+}
+
 /// Maps engine chatter to user-facing progress steps.
-fn progress_for(line: &str, engine: Engine, pass: &mut u32, start: Instant) -> Option<Progress> {
+fn progress_for(line: &str, engine: Engine, counts: &mut ProgressCounts, start: Instant) -> Option<Progress> {
     let elapsed_ms = start.elapsed().as_millis() as u64;
     let p = |stage: String, detail: Option<String>| Some(Progress { stage, detail, elapsed_ms });
     match engine {
         Engine::Tectonic => {
             let note = line.strip_prefix("note: ")?;
-            if note.starts_with("downloading") {
-                p("Downloading packages".into(), note.strip_prefix("downloading ").map(|s| s.to_string()))
+            if let Some(url) = note.strip_prefix("connecting to ") {
+                // First compile: Tectonic contacts its package server before anything else.
+                let host = url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url);
+                p("Connecting to the package server".into(), Some(host.to_string()))
+            } else if note.starts_with("downloading index") {
+                p("Downloading the package index".into(), None)
+            } else if let Some(name) = note.strip_prefix("downloading ") {
+                // No sizes or totals are reported, so count files instead of faking a percentage.
+                counts.downloads += 1;
+                p(format!("Downloading packages ({})", counts.downloads), Some(name.trim().to_string()))
+            } else if note.starts_with("generating format") {
+                p("Preparing the LaTeX format".into(), Some("only on the first compile".into()))
             } else if note.starts_with("Running TeX") || note.starts_with("Rerunning TeX") {
-                *pass += 1;
-                p(format!("Typesetting (pass {pass})"), note.strip_prefix("Rerunning TeX because ").map(|s| format!("because {s}")))
+                counts.pass += 1;
+                p(
+                    format!("Typesetting (pass {})", counts.pass),
+                    note.strip_prefix("Rerunning TeX because ").map(|s| format!("because {s}")),
+                )
             } else if note.contains("bibtex") || note.contains("biber") {
                 p("Processing bibliography".into(), None)
             } else if note.contains("xdvipdfmx") {
@@ -485,8 +507,8 @@ fn progress_for(line: &str, engine: Engine, pass: &mut u32, start: Instant) -> O
                 if rule.contains("bib") || rule.contains("biber") {
                     return p("Processing bibliography".into(), Some(rule.to_string()));
                 }
-                *pass += 1;
-                p(format!("Typesetting (pass {pass})"), Some(rule.to_string()))
+                counts.pass += 1;
+                p(format!("Typesetting (pass {})", counts.pass), Some(rule.to_string()))
             } else if line.starts_with("Latexmk: All targets") && line.contains("up-to-date") {
                 p("Already up to date".into(), None)
             } else {
@@ -503,14 +525,41 @@ mod tests {
     #[test]
     fn progress_mapping() {
         let s = Instant::now();
-        let mut pass = 0;
-        assert_eq!(progress_for("note: Running TeX ...", Engine::Tectonic, &mut pass, s).unwrap().stage, "Typesetting (pass 1)");
-        assert_eq!(
-            progress_for("note: downloading amsmath.sty", Engine::Tectonic, &mut pass, s).unwrap().detail.as_deref(),
-            Some("amsmath.sty")
-        );
-        assert_eq!(progress_for("Run number 1 of rule 'pdflatex'", Engine::Latexmk, &mut pass, s).unwrap().stage, "Typesetting (pass 2)");
-        assert!(progress_for("random", Engine::Latexmk, &mut pass, s).is_none());
+        let mut c = ProgressCounts::default();
+        let mut step = |line: &str, engine| progress_for(line, engine, &mut c, s).map(|p| (p.stage, p.detail));
+        assert_eq!(step("note: Running TeX ...", Engine::Tectonic).unwrap().0, "Typesetting (pass 1)");
+        assert_eq!(step("Run number 1 of rule 'pdflatex'", Engine::Latexmk).unwrap().0, "Typesetting (pass 2)");
+        assert!(step("random", Engine::Latexmk).is_none());
+    }
+
+    /// Start of a first Tectonic 0.15 run with an empty cache (the first two
+    /// lines are verbatim output; the rest follows Tectonic's `note:` format).
+    #[test]
+    fn first_run_download_progress() {
+        let out = "note: \"version 2\" Tectonic command-line interface activated\n\
+                   note: connecting to https://relay.fullyjustified.net/default_bundle_v33.tar\n\
+                   note: resolved to https://data1.fullyjustified.net/tlextras-2022.0r0.tar\n\
+                   note: downloading index https://data1.fullyjustified.net/tlextras-2022.0r0.tar.index.gz\n\
+                   note: downloaded index\n\
+                   note: downloading SHA256SUM\n\
+                   note: downloading xelatex.fmt\n\
+                   note: generating format \"latex\"\n\
+                   note: Running TeX ...\n\
+                   note: downloading article.cls\n\
+                   note: downloading amsmath.sty\n";
+        let s = Instant::now();
+        let mut c = ProgressCounts::default();
+        let steps: Vec<(String, Option<String>)> =
+            out.lines().filter_map(|l| progress_for(l, Engine::Tectonic, &mut c, s)).map(|p| (p.stage, p.detail)).collect();
+        let st = |i: usize| (steps[i].0.as_str(), steps[i].1.as_deref());
+        assert_eq!(steps.len(), 8, "{steps:?}");
+        assert_eq!(st(0), ("Connecting to the package server", Some("relay.fullyjustified.net")));
+        assert_eq!(st(1), ("Downloading the package index", None));
+        assert_eq!(st(2), ("Downloading packages (1)", Some("SHA256SUM")));
+        assert_eq!(st(3), ("Downloading packages (2)", Some("xelatex.fmt")));
+        assert_eq!(st(4).0, "Preparing the LaTeX format");
+        assert_eq!(st(5).0, "Typesetting (pass 1)");
+        assert_eq!(st(7), ("Downloading packages (4)", Some("amsmath.sty")));
     }
 
     /// End-to-end test; runs only where latexmk is installed.

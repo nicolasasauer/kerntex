@@ -5,7 +5,7 @@
 //! single gate that turns them into absolute paths and refuses anything
 //! that would escape the project folder.
 
-use super::error::{AppError, ErrorSource, Result};
+use super::error::{AppError, ErrorSource, Result, CHANGED_ON_DISK, DELETED_ON_DISK};
 use super::settings::{self, BuildHints, ProjectSettings};
 use serde::Serialize;
 use std::fs;
@@ -14,7 +14,7 @@ use std::path::{Component, Path, PathBuf};
 /// Folder KernTeX writes build output into (inside the project).
 pub const BUILD_DIR: &str = ".kerntex";
 
-const SKIP_DIRS: &[&str] = &[".git", ".svn", "node_modules", BUILD_DIR, ".vscode", ".idea"];
+pub(crate) const SKIP_DIRS: &[&str] = &[".git", ".svn", "node_modules", BUILD_DIR, ".vscode", ".idea"];
 
 /// Files LaTeX generates; shown dimmed in the tree, dropped by "clean" export.
 pub const AUX_EXTENSIONS: &[&str] = &[
@@ -277,6 +277,43 @@ pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {
     })
 }
 
+/// Short fingerprint of a file's content: byte length plus FNV-1a (32 bit).
+/// The UI computes the same tag (`contentTag` in `workspace.svelte.ts`) for the
+/// text it loaded, so a save can tell whether the file changed in between.
+pub fn content_tag(bytes: &[u8]) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for &b in bytes {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("{}-{h:08x}", bytes.len())
+}
+
+/// Like [`write_text`], but refuses to overwrite a file that changed (or was
+/// deleted) on disk since it was loaded. `expected` is the [`content_tag`] of
+/// the text the editor started from; `None` saves unconditionally ("Keep mine").
+pub fn write_text_checked(root: &Path, rel: &str, content: &str, expected: Option<&str>) -> Result<()> {
+    if let Some(expected) = expected {
+        let abs = resolve(root, rel)?;
+        match fs::read(&abs) {
+            Ok(bytes) if content_tag(&bytes) != expected => {
+                return Err(AppError::new(ErrorSource::FileSystem, format!("“{rel}” was changed outside KernTeX"))
+                    .detail("Saving would overwrite those changes, so KernTeX didn't save.")
+                    .hint("Choose which version to keep: compare them, keep yours, or load the version on disk.")
+                    .code(CHANGED_ON_DISK))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(AppError::new(ErrorSource::FileSystem, format!("“{rel}” was deleted outside KernTeX"))
+                    .detail("KernTeX didn't save, so the file stays deleted for now.")
+                    .hint("Keep your version to save it again, or close the file.")
+                    .code(DELETED_ON_DISK))
+            }
+            _ => {}
+        }
+    }
+    write_text(root, rel, content)
+}
+
 pub fn create_file(root: &Path, rel: &str) -> Result<()> {
     let abs = resolve(root, rel)?;
     if abs.exists() {
@@ -421,6 +458,31 @@ mod tests {
         write_text(&root, "a.tex", "hällo").unwrap();
         assert_eq!(read_text(&root, "a.tex").unwrap(), "hällo");
         assert!(!root.join("a.tex.kerntex-tmp").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn checked_write_refuses_external_changes() {
+        let root = tmp();
+        write_text(&root, "a.tex", "hällo").unwrap();
+        // Same value as `contentTag("hällo")` in the frontend.
+        assert_eq!(content_tag("hällo".as_bytes()), "6-51c9743d");
+        let loaded = content_tag(b"h\xc3\xa4llo");
+        write_text_checked(&root, "a.tex", "mine", Some(&loaded)).unwrap();
+        assert_eq!(read_text(&root, "a.tex").unwrap(), "mine");
+
+        fs::write(root.join("a.tex"), "theirs").unwrap();
+        let err = write_text_checked(&root, "a.tex", "mine 2", Some(&content_tag(b"mine"))).unwrap_err();
+        assert_eq!(err.code, Some(CHANGED_ON_DISK));
+        assert_eq!(read_text(&root, "a.tex").unwrap(), "theirs", "never overwrite");
+
+        fs::remove_file(root.join("a.tex")).unwrap();
+        let err = write_text_checked(&root, "a.tex", "mine 2", Some(&content_tag(b"theirs"))).unwrap_err();
+        assert_eq!(err.code, Some(DELETED_ON_DISK));
+        assert!(!root.join("a.tex").exists());
+
+        write_text_checked(&root, "a.tex", "kept", None).unwrap();
+        assert_eq!(read_text(&root, "a.tex").unwrap(), "kept");
         fs::remove_dir_all(root).ok();
     }
 

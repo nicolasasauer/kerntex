@@ -12,7 +12,7 @@ npm run setup:tectonic
 npm run tauri dev
 ```
 
-For UI-only work, `npm run dev` serves the interface in a normal browser at http://localhost:1420 with an in-memory mock backend (`src/lib/mock/`). Add `?demo` to the URL to open the example project right away, or `?demo=problems` to also fill the problems panel with made-up warnings.
+For UI-only work, `npm run dev` serves the interface in a normal browser at http://localhost:1420 with an in-memory mock backend (`src/lib/mock/`). Add `?demo` to the URL to open the example project right away, or `?demo=problems` to also fill the problems panel with made-up warnings. `?demo=firstrun` simulates Tectonic's one-time package download on the first compile. To try the file watcher, run `__mock.externalEdit("main.tex", "new text")` in the browser console (pass `null` to delete the file).
 
 ## Project layout
 

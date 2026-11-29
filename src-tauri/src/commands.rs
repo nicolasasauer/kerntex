@@ -9,15 +9,18 @@ use crate::core::project::{self, FileNode, ProjectInfo, BUILD_DIR};
 use crate::core::refs::{self, ProjectRefs};
 use crate::core::settings::{self, ProjectSettings};
 use crate::core::templates::{self, Template};
+use crate::core::watch::{self, ProjectWatcher};
 use crate::mcp::{self, Hub};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 pub struct AppState {
     pub compile: CancelHandle,
     pub git: GitCancel,
+    /// Watches the open project for changes made outside KernTeX.
+    pub watcher: Mutex<Option<ProjectWatcher>>,
 }
 
 /// Runs blocking core work off the main thread.
@@ -60,9 +63,33 @@ pub async fn read_file(root: String, path: String) -> Result<String> {
     blocking(move || project::read_text(Path::new(&root), &path)).await
 }
 
+/// `expected`: content tag of the text the editor loaded; the save is refused
+/// if the file changed on disk since (see `project::write_text_checked`).
 #[tauri::command]
-pub async fn write_file(root: String, path: String, content: String) -> Result<()> {
-    blocking(move || project::write_text(Path::new(&root), &path, &content)).await
+pub async fn write_file(root: String, path: String, content: String, expected: Option<String>) -> Result<()> {
+    blocking(move || project::write_text_checked(Path::new(&root), &path, &content, expected.as_deref())).await
+}
+
+/// Starts watching `root` (replacing any earlier watch); batches of changes
+/// arrive as `fs://changed` events.
+#[tauri::command]
+pub fn watch_project(app: AppHandle, state: State<'_, AppState>, root: String) -> Result<()> {
+    let mut slot = state.watcher.lock().unwrap();
+    if slot.as_ref().is_some_and(|w| w.root() == Path::new(&root)) {
+        return Ok(());
+    }
+    *slot = None;
+    let event_root = root.clone();
+    let w = watch::watch(Path::new(&root), move |changes| {
+        let _ = app.emit("fs://changed", serde_json::json!({ "root": event_root, "changes": changes }));
+    })?;
+    *slot = Some(w);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn unwatch_project(state: State<'_, AppState>) {
+    *state.watcher.lock().unwrap() = None;
 }
 
 #[tauri::command]
