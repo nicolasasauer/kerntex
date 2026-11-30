@@ -69,7 +69,9 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
             }
             j += 1;
         }
-        if let Some((file, ln, msg)) = split_file_line(rest) {
+        if severity == Severity::Warning && is_font_request(rest) {
+            // XeTeX reporting each font it loads, not a problem.
+        } else if let Some((file, ln, msg)) = split_file_line(rest) {
             message = msg.to_string();
             push(&mut out, severity, source_for(&message, "LaTeX"), Some(file), Some(ln), message);
         } else if !is_tectonic_noise(&message) {
@@ -84,7 +86,25 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
         }
         i = j;
     }
+    // "The engine failed" only repeats a real error reported above.
+    if out.iter().any(|d| d.severity == Severity::Error && d.file.is_some()) {
+        out.retain(|d| !(d.file.is_none() && is_engine_gave_up(&d.message)));
+    }
     finish(out)
+}
+
+/// `[file:line: ]Requested font "…" at 10.95pt` (also split over two lines,
+/// leaving `libertine.sty:308:` alone) and its `-> name` follow-up.
+fn is_font_request(rest: &str) -> bool {
+    let msg = split_file_line(rest).map(|(_, _, m)| m).unwrap_or(rest).trim();
+    msg.is_empty()
+        || msg.starts_with("Requested font")
+        || msg.starts_with("-> ")
+        || (msg.ends_with(':') && split_file_line(&format!("{msg} x")).is_some())
+}
+
+fn is_engine_gave_up(msg: &str) -> bool {
+    msg.starts_with("something bad happened inside") || msg.contains("engine had an unrecoverable error")
 }
 
 /// Classic TeX log, written with `-file-line-error` and a long `max_print_line`.
@@ -522,6 +542,8 @@ pub fn hint_for(msg: &str) -> Option<String> {
         "A special Unicode character can't be typeset with pdfLaTeX. Replace it with a LaTeX command, or switch the engine to XeLaTeX/LuaLaTeX (Tectonic supports Unicode natively).".to_string()
     } else if m.contains("Font") && m.contains("not found") || m.contains("The font") && m.contains("cannot be found") {
         "This font isn't installed. Install it on your system or pick another font in \\setmainfont{…}.".to_string()
+    } else if m.contains("Font expansion does not work with xetex") {
+        "Tectonic is based on XeTeX, which can't do microtype's font expansion. Load it as \\usepackage[expansion=false]{microtype} (protrusion still works), or switch the engine to latexmk with pdfLaTeX in Settings if TeX Live or MiKTeX is installed.".to_string()
     } else if m.contains("Option clash") {
         "The same package is loaded twice with different options. Load it once with all options, or use \\PassOptionsToPackage{…}{…} before \\documentclass.".to_string()
     } else if m.contains("Can be used only in preamble") {
@@ -590,6 +612,21 @@ impl FileStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Real first compile of a KOMA-Script thesis on Windows (Tectonic 0.15,
+    /// empty cache; only the user's path was anonymized).
+    #[test]
+    fn tectonic_first_run_windows() {
+        let out = include_str!("testdata/tectonic-first-run-windows.txt");
+        let d = parse_tectonic(out);
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].severity, Severity::Error);
+        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("thesis.tex"), Some(77)));
+        assert!(d[0].hint.as_deref().unwrap().contains("expansion=false"));
+        // Without a located error, the generic message stays so something is shown.
+        let bare = parse_tectonic("error: something bad happened inside XeTeX; its output follows:\n");
+        assert_eq!(bare.len(), 1);
+    }
 
     #[test]
     fn tectonic_located_error() {

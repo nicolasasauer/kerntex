@@ -1,0 +1,208 @@
+note: "version 2" Tectonic command-line interface activated
+note: Running TeX ...
+note: downloading babel.sty
+note: downloading scrbook.cls
+note: downloading translations.sty
+note: downloading scrkbase.sty
+note: downloading scrbase.sty
+note: downloading scrlfile.sty
+note: downloading scrlfile-hook.sty
+note: downloading scrlogo.sty
+note: downloading tocbasic.sty
+note: downloading typearea.sty
+note: downloading footmisc.sty
+note: downloading scrsize11pt.clo
+Fontconfig error: Cannot load default config file: No such file: (null)
+note: downloading inputenc.sty
+note: downloading libertine.sty
+note: downloading ifxetex.sty
+note: downloading ifluatex.sty
+note: downloading xkeyval.sty
+note: downloading xkeyval.tex
+note: downloading xkvutils.tex
+note: downloading textcomp.sty
+note: downloading fontspec.sty
+note: downloading fontspec-xetex.sty
+note: downloading fontspec.cfg
+warning: libertine.sty:308: 
+Requested font "[LinLibertine_R.otf]/OT" at 10.94997pt
+note: downloading LinLibertine_R.otf
+warning: libertine.sty:308: Requested font "[LinLibertine_R.otf]/OT" at 10.95003pt
+warning: libertine.sty:308: Requested font "[LinLibertine_R.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: libertine.sty:308: Requested font "[LinLibertine_RB.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinLibertine_RB.otf
+warning: libertine.sty:308: Requested font "[LinLibertine_RI.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinLibertine_RI.otf
+warning: libertine.sty:308: Requested font "[LinLibertine_RBI.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinLibertine_RBI.otf
+warning: libertine.sty:308: Requested font "[LinLibertine_R.otf]/OT:script=latn;language=dflt;+tnum;+lnum;mapping=tex-text;" at 10.95pt
+warning: libertine.sty:319: Requested font "[LinBiolinum_R.otf]/OT" at 10.94997pt
+note: downloading LinBiolinum_R.otf
+warning: libertine.sty:319: Requested font "[LinBiolinum_R.otf]/OT" at 10.95003pt
+warning: libertine.sty:319: Requested font "[LinBiolinum_R.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: libertine.sty:319: Requested font "[LinBiolinum_RB.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinBiolinum_RB.otf
+warning: libertine.sty:319: Requested font "[LinBiolinum_RI.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinBiolinum_RI.otf
+warning: libertine.sty:319: Requested font "[LinBiolinum_RBO.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinBiolinum_RBO.otf
+warning: libertine.sty:338: Requested font "[LinLibertine_RZ.otf]/OT" at 10.94997pt
+note: downloading LinLibertine_RZ.otf
+warning: libertine.sty:338: Requested font "[LinLibertine_RZ.otf]/OT" at 10.95003pt
+warning: libertine.sty:338: Requested font "[LinLibertine_RZ.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: libertine.sty:338: Requested font "[LinLibertine_RZI.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinLibertine_RZI.otf
+warning: libertine.sty:361: Requested font "[LinLibertine_DR.otf]/OT" at 10.94997pt
+note: downloading LinLibertine_DR.otf
+warning: libertine.sty:361: Requested font "[LinLibertine_DR.otf]/OT" at 10.95003pt
+warning: libertine.sty:361: Requested font "[LinLibertine_DR.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: libertine.sty:427: Requested font "[LinLibertine_M.otf]/OT" at 10.94997pt
+note: downloading LinLibertine_M.otf
+warning: libertine.sty:427: Requested font "[LinLibertine_M.otf]/OT" at 10.95003pt
+warning: libertine.sty:427: Requested font "[LinLibertine_M.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: libertine.sty:427: Requested font "[LinLibertine_MB.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinLibertine_MB.otf
+warning: libertine.sty:427: Requested font "[LinLibertine_MO.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinLibertine_MO.otf
+warning: libertine.sty:427: Requested font "[LinLibertine_MBO.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinLibertine_MBO.otf
+warning: libertine.sty:436: Requested font "[LinBiolinum_K.otf]/OT" at 10.94997pt
+note: downloading LinBiolinum_K.otf
+warning: libertine.sty:436: Requested font "[LinBiolinum_K.otf]/OT" at 10.95003pt
+warning: libertine.sty:436: Requested font "[LinBiolinum_K.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: libertine.sty:437: Requested font "[LinLibertine_I.otf]/OT" at 10.94997pt
+note: downloading LinLibertine_I.otf
+warning: libertine.sty:437: Requested font "[LinLibertine_I.otf]/OT" at 10.95003pt
+warning: libertine.sty:437: Requested font "[LinLibertine_I.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading LinLibertine_R.tex
+note: downloading LinBiolinum_R.tex
+note: downloading LinBiolinum_K.tex
+note: downloading LinLibertine_I.tex
+note: downloading LKey.tex
+note: downloading newtxmath.sty
+note: downloading centernot.sty
+note: downloading binhex.tex
+note: downloading sourcesanspro.sty
+warning: sourcesanspro.sty:123: Requested font "[SourceSansPro-Regular.otf]/OT" at 10.94997pt
+note: downloading SourceSansPro-Regular.otf
+warning: sourcesanspro.sty:123: Requested font "[SourceSansPro-Regular.otf]/OT" at 10.95003pt
+warning: sourcesanspro.sty:123: Requested font "[SourceSansPro-Regular.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: sourcesanspro.sty:123: Requested font "[SourceSansPro-Bold.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-Bold.otf
+warning: sourcesanspro.sty:123: Requested font "[SourceSansPro-RegularIt.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-RegularIt.otf
+warning: sourcesanspro.sty:123: Requested font "[SourceSansPro-BoldIt.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-BoldIt.otf
+warning: sourcesanspro.sty:141: Requested font "[SourceSansPro-Light.otf]/OT" at 10.94997pt
+note: downloading SourceSansPro-Light.otf
+warning: sourcesanspro.sty:141: Requested font "[SourceSansPro-Light.otf]/OT" at 10.95003pt
+warning: sourcesanspro.sty:141: Requested font "[SourceSansPro-Light.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: sourcesanspro.sty:141: Requested font "[SourceSansPro-Semibold.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-Semibold.otf
+warning: sourcesanspro.sty:141: Requested font "[SourceSansPro-LightIt.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-LightIt.otf
+warning: sourcesanspro.sty:141: Requested font "[SourceSansPro-SemiboldIt.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-SemiboldIt.otf
+warning: sourcesanspro.sty:149: Requested font "[SourceSansPro-ExtraLight.otf]/OT" at 10.94997pt
+note: downloading SourceSansPro-ExtraLight.otf
+warning: sourcesanspro.sty:149: Requested font "[SourceSansPro-ExtraLight.otf]/OT" at 10.95003pt
+warning: sourcesanspro.sty:149: Requested font "[SourceSansPro-ExtraLight.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+warning: sourcesanspro.sty:149: Requested font "[SourceSansPro-Black.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-Black.otf
+warning: sourcesanspro.sty:149: Requested font "[SourceSansPro-ExtraLightIt.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-ExtraLightIt.otf
+warning: sourcesanspro.sty:149: Requested font "[SourceSansPro-BlackIt.otf]/OT:script=latn;language=dflt;" at 10.95003pt
+note: downloading SourceSansPro-BlackIt.otf
+note: downloading beramono.sty
+note: downloading enumitem.sty
+note: downloading scrsize12pt.clo
+warning: scrsize12pt.clo:110: Requested font "[LinLibertine_R.otf]/OT:script=latn;language=dflt;+tnum;+lnum;mapping=tex-text;" at 12.0pt
+note: downloading ifdraft.sty
+note: downloading wallpaper.sty
+note: downloading calc.sty
+note: downloading eso-pic.sty
+note: downloading import.sty
+note: downloading txtbabel.def
+note: downloading ngerman.ldf
+note: downloading ngermanb.ldf
+note: downloading english.ldf
+note: downloading csquotes.sty
+note: downloading csquotes.def
+note: downloading csquotes.cfg
+note: downloading extdash.sty
+note: downloading longtable.sty
+note: downloading array.sty
+note: downloading appendix.sty
+warning: hyperref.sty:4873: Requested font "pzdr" at 0.00002pt
+warning: hyperref.sty:4873:  -> pzdr
+note: downloading blindtext.sty
+note: downloading xspace.sty
+note: downloading omlnxlmi.fd
+note: downloading untxexa.fd
+note: downloading lmsntxsy.fd
+note: downloading lmxntxexx.fd
+note: downloading translations-basic-dictionary-english.trsl
+note: downloading translations-basic-dictionary-german.trsl
+error: thesis.tex:77: Package microtype Error: Font expansion does not work with xetex.
+
+See the microtype package documentation for explanation.
+Type  H <return>  for immediate help
+note: Writing `C:\Users\demo\Documents\thesis\.kerntex\out\thesis.log` (74.9248046875 KiB)
+error: something bad happened inside XeTeX; its output follows:
+
+===============================================================================
+(thesis.tex
+LaTeX2e <2021-11-15> patch level 1
+L3 programming layer <2022-02-24> (sdqthesis.cls
+Document Class: sdqthesis 2024-06-07 v1.6 Student thesis class
+(translations.sty (etoolbox.sty) (pdftexcmds.sty (infwarerr.sty) (iftex.sty)
+(ltxcmds.sty))) (scrbook.cls
+Document Class: scrbook 2021/11/13 v3.35 KOMA-Script document class (book)
+(scrkbase.sty (scrbase.sty (scrlfile.sty (scrlfile-hook.sty (scrlogo.sty)))
+(keyval.sty))) (tocbasic.sty) (scrsize11pt.clo) (typearea.sty)) (fontenc.sty
+(t1lmr.fd)) (inputenc.sty
+
+Package inputenc Warning: inputenc package ignored with utf8 based engines.
+
+) (libertine.sty (ifxetex.sty) (ifluatex.sty) (xkeyval.sty (xkeyval (xkvutils))
+) (textcomp.sty) (fontspec.sty (xparse.sty (expl3.sty (l3backend-xetex.def)))
+(fontspec-xetex.sty (fontenc.sty) (fontspec.cfg))) (LinLibertine_R)
+(LinBiolinum_R) (LinBiolinum_K) (LinLibertine_I) (LKey)) (newtxmath.sty
+`newtxmath' v1.71, 2022/01/16 Math macros based originally on txfonts (msharpe)
+(amsmath.sty
+For additional information on amsmath, use the `?' option.
+(amstext.sty (amsgen.sty)) (amsbsy.sty) (amsopn.sty)) (ifthen.sty)
+(centernot.sty) (binhex)
+amsthm NOT loaded
+) (sourcesanspro.sty) (beramono.sty) (microtype.sty (microtype-xetex.def)
+(microtype.cfg)) (enumitem.sty) (scrsize12pt.clo) (ifdraft.sty) (wallpaper.sty
+(calc.sty) (eso-pic.sty (xcolor.sty (color.cfg) (xetex.def))) (graphicx.sty
+(graphics.sty (trig.sty) (graphics.cfg)))) (import.sty) (babel.sty (xebabel.def
+ (txtbabel.def)) (ngerman.ldf (ngermanb.ldf)) (english.ldf)) (csquotes.sty
+(csquotes.def) (csquotes.cfg)) (extdash.sty) (booktabs.sty) (longtable.sty)
+(array.sty) (appendix.sty) (url.sty) (hyperref.sty (kvsetkeys.sty)
+(kvdefinekeys.sty) (pdfescape.sty) (hycolor.sty) (letltxmacro.sty) (auxhook.sty
+) (kvoptions.sty) (pd1enc.def) (intcalc.sty) (etexcmds.sty) (puenc.def)
+(bitset.sty (bigintcalc.sty)) (atbegshi-ltx.sty)) (hxetex.def (stringenc.sty)
+(rerunfilecheck.sty (atveryend-ltx.sty) (uniquecounter.sty)))) (biblatex.sty
+(logreq.sty (logreq.def)) (blx-dm.def) (blx-unicode.def) (blx-compat.def)
+(biblatex.def) (numeric.bbx (standard.bbx)) (numeric.cbx) (biblatex.cfg)
+(blx-case-expl3.sty)) (blindtext.sty (xspace.sty))
+No file thesis.aux.
+(omlnxlmi.fd) (ts1cmr.fd) (untxexa.fd) (lmsntxsy.fd) (lmxntxexx.fd)
+(translations-basic-dictionary-english.trsl)
+(translations-basic-dictionary-german.trsl)
+
+! Package microtype Error: Font expansion does not work with xetex.
+
+See the microtype package documentation for explanation.
+Type  H <return>  for immediate help.
+ ...                                              
+                                                  
+l.77 \begin{document}
+                     
+No pages of output.
+Transcript written on thesis.log.
+===============================================================================
+error: the XeTeX engine had an unrecoverable error
+caused by: halted on potentially-recoverable error as specified

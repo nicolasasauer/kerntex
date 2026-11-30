@@ -562,6 +562,17 @@ mod tests {
         assert_eq!(st(7), ("Downloading packages (4)", Some("amsmath.sty")));
     }
 
+    /// Real first compile on Windows: every downloaded file counts up.
+    #[test]
+    fn first_run_download_count_real_log() {
+        let out = include_str!("testdata/tectonic-first-run-windows.txt");
+        let s = Instant::now();
+        let mut c = ProgressCounts::default();
+        let last = out.lines().filter_map(|l| progress_for(l, Engine::Tectonic, &mut c, s)).last().unwrap();
+        assert_eq!(last.stage, format!("Downloading packages ({})", out.matches("note: downloading ").count()));
+        assert_eq!(last.detail.as_deref(), Some("translations-basic-dictionary-german.trsl"));
+    }
+
     /// End-to-end test; runs only where latexmk is installed.
     #[test]
     fn latexmk_end_to_end() {
