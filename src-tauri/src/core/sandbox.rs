@@ -407,6 +407,56 @@ mod tests {
         assert_eq!(command_line(&c), OsString::from(r#""t.exe" "with space\\""#));
     }
 
+    /// Child half of `known_folders_resolve_inside_the_sandbox`: prints what
+    /// Windows answers for the folders Tectonic looks up at start-up.
+    #[test]
+    #[ignore = "run inside the sandbox by known_folders_resolve_inside_the_sandbox"]
+    fn known_folders_probe() {
+        use windows_sys::Win32::System::Com::CoTaskMemFree;
+        use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY};
+        for (name, id) in [("local", &FOLDERID_LocalAppData), ("roaming", &FOLDERID_RoamingAppData)] {
+            for flags in [0, KF_FLAG_DONT_VERIFY as u32] {
+                let mut p = std::ptr::null_mut();
+                // SAFETY: `p` receives a string we free with CoTaskMemFree.
+                let hr = unsafe { SHGetKnownFolderPath(id, flags as _, std::ptr::null_mut(), &mut p) };
+                let path = if hr == 0 {
+                    let len = (0..).take_while(|&i| unsafe { *p.add(i) } != 0).count();
+                    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, len) })
+                } else {
+                    String::new()
+                };
+                unsafe { CoTaskMemFree(p.cast()) };
+                println!("PROBE {name} flags={flags:#x} hr={hr:#010x} path={path}");
+            }
+        }
+    }
+
+    /// Tectonic 0.17 exits at start-up unless both AppData folders resolve.
+    #[test]
+    fn known_folders_resolve_inside_the_sandbox() {
+        if disabled_by_user() {
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let dir = std::env::temp_dir().join(format!("kerntex-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cmd = Command::new(&exe);
+        cmd.args(["--exact", "core::sandbox::tests::known_folders_probe", "--ignored", "--nocapture", "--test-threads=1"])
+            .current_dir(&dir);
+        let policy = Policy { read: vec![], write: vec![dir.as_path()], program: &exe };
+        let mut child = spawn(&cmd, &policy).unwrap();
+        let mut out = String::new();
+        io::Read::read_to_string(child.stdout.as_mut().unwrap(), &mut out).unwrap();
+        while child.try_wait().unwrap().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        eprintln!("{out}");
+        for name in ["local", "roaming"] {
+            assert!(out.contains(&format!("PROBE {name} flags=0x0 hr=0x00000000")), "{name} doesn't resolve:\n{out}");
+        }
+    }
+
     #[test]
     fn environment_applies_changes() {
         let mut c = Command::new("x");
