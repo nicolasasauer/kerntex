@@ -7,6 +7,7 @@
 //!   plus `LaTeX Warning: ... on input line 12.` style warnings.
 
 use serde::Serialize;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
@@ -41,7 +42,19 @@ pub struct Diagnostic {
 pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let lines: Vec<&str> = output.lines().collect();
+    // After an error Tectonic prints the TeX transcript, whose `l.12 …` lines
+    // show the source up to the offending spot.
+    let mut contexts: Vec<Option<(u32, &str)>> = lines
+        .iter()
+        .filter_map(|l| {
+            let rest = l.strip_prefix("l.")?;
+            let (num, snippet) = rest.split_once(' ')?;
+            Some(Some((num.parse().ok()?, snippet.trim())))
+        })
+        .collect();
     let mut i = 0;
+    // The output file Tectonic is writing (`note: Writing `x` (2 KiB)`), for a write error right after.
+    let mut writing: Option<&str> = None;
     while i < lines.len() {
         let line = lines[i].trim_end();
         // Tectonic prints the TeX warnings of every pass. Those of an earlier pass
@@ -49,6 +62,11 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
         // has run); real ones are printed again by the final pass.
         if line.starts_with("note: Rerunning TeX") {
             out.retain(|d: &Diagnostic| !(d.severity == Severity::Warning && d.file.is_some()));
+            i += 1;
+            continue;
+        }
+        if let Some(name) = line.strip_prefix("note: Writing `").and_then(|r| r.rsplit_once("` (")).map(|(n, _)| n) {
+            writing = Some(name);
             i += 1;
             continue;
         }
@@ -60,17 +78,29 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
             i += 1;
             continue;
         };
-        // Tectonic indents continuation lines ("caused by:", context).
+        // Continuation lines: indented context, and "caused by:" (indented or not).
         let mut message = rest.to_string();
         let mut j = i + 1;
-        while j < lines.len() && lines[j].starts_with("    ") && !lines[j].trim().is_empty() {
+        while j < lines.len() && (lines[j].starts_with("    ") || lines[j].starts_with("caused by: ")) && !lines[j].trim().is_empty() {
             if let Some(cause) = lines[j].trim().strip_prefix("caused by: ") {
                 message = format!("{message}: {cause}");
             }
             j += 1;
         }
-        if let Some((file, ln, msg)) = split_file_line(rest) {
+        if let Some(blocked) = blocked_access(rest, &message, writing.take().filter(|_| severity == Severity::Error)) {
+            push(&mut out, Severity::Error, "KernTeX".into(), None, None, blocked);
+            i = j;
+            continue;
+        }
+        // Tectonic names included files without their extension (`chapters/intro:4: …`).
+        if let Some((file, ln, msg)) = split_file_line_with(rest, |f| looks_like_tex_path(f) || looks_like_bare_path(f)) {
             message = msg.to_string();
+            if severity == Severity::Error {
+                let ctx = contexts.iter_mut().find(|c| c.is_some_and(|(n, _)| n == ln)).and_then(Option::take);
+                if let Some((_, snippet)) = ctx {
+                    message = with_context(&message, snippet);
+                }
+            }
             push(&mut out, severity, source_for(&message, "LaTeX"), Some(file), Some(ln), message);
         } else if !is_tectonic_noise(&message) {
             let source = if message.contains("biber") {
@@ -87,10 +117,60 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
     finish(out)
 }
 
+/// Prefix of the message for a file the engine's sandbox kept it from.
+const BLOCKED: &str = "Blocked by the sandbox: the document tried to";
+
+/// A read or write the engine's sandbox refused, in plain words.
+///
+/// `rest` is the error line, `message` it with its causes, `writing` the
+/// output file Tectonic was writing just before an error.
+fn blocked_access(rest: &str, message: &str, writing: Option<&str>) -> Option<String> {
+    // "access denied" is localized; the OS error numbers aren't.
+    let denied = message.contains("(os error 5)") || message.contains("(os error 183)");
+    if !denied {
+        return None;
+    }
+    if let Some(name) = rest.strip_prefix("open of input ").and_then(|r| r.strip_suffix(" failed")) {
+        return Some(format!("{BLOCKED} read “{name}”, which is outside the project"));
+    }
+    // Tectonic names the output relative to the build folder: `out\../../x`.
+    let name = writing?;
+    let shown = name.rsplit_once("\\../").map_or(name.to_string(), |(_, r)| format!("../{r}"));
+    Some(format!("{BLOCKED} write “{shown}”, which is outside the build folder"))
+}
+
+/// Names the undefined command, or quotes the source near the error.
+fn with_context(message: &str, snippet: &str) -> String {
+    if snippet.is_empty() {
+        return message.to_string();
+    }
+    if message.starts_with("Undefined control sequence") {
+        // The snippet ends at the command TeX didn't know.
+        if let Some(idx) = snippet.rfind('\\') {
+            let cs = &snippet[idx..];
+            let name_len = cs[1..].chars().take_while(|c| c.is_alphabetic() || *c == '@').map(char::len_utf8).sum::<usize>();
+            let cs = if name_len == 0 { cs.chars().take(2).collect::<String>() } else { cs[..1 + name_len].to_string() };
+            return format!("Undefined control sequence {cs}");
+        }
+    }
+    if message.len() < 120 {
+        format!("{message} — near “{snippet}”")
+    } else {
+        message.to_string()
+    }
+}
+
 /// Classic TeX log, written with `-file-line-error` and a long `max_print_line`.
 pub fn parse_tex_log(log: &str) -> Vec<Diagnostic> {
+    parse_tex_log_in(log, None)
+}
+
+/// Like [`parse_tex_log`]. With `root`, files the log names without `./` or
+/// without an extension (as Tectonic does: `(chapters/intro`) are recognised
+/// as the project's own when they exist there.
+pub fn parse_tex_log_in(log: &str, root: Option<&Path>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut files = FileStack::default();
+    let mut files = FileStack { stack: vec![], root };
     let lines: Vec<&str> = log.lines().collect();
     let mut i = 0;
     while i < lines.len() {
@@ -143,7 +223,10 @@ pub fn parse_tex_log(log: &str) -> Vec<Diagnostic> {
             }
             let ln = extract_input_line(&message);
             let message = strip_input_line(&message);
-            let severity = if ["may have changed", "Rerun"].iter().any(|k| message.contains(k)) || is_bibtex_fallback(&message) {
+            // Notes about re-running (KernTeX re-runs by itself) and summaries of warnings listed one by one.
+            let severity = if ["may have changed", "Rerun", "(re)run", "There were undefined"].iter().any(|k| message.contains(k))
+                || is_bibtex_fallback(&message)
+            {
                 Severity::Info
             } else {
                 Severity::Warning
@@ -219,6 +302,10 @@ fn normalize_file(f: &str) -> String {
 /// `path/file.tex:12: message` → (file, 12, message). Paths may contain `:`
 /// on Windows (`C:/x.tex:3: ...`), so search for the `:<digits>: ` pattern.
 fn split_file_line(s: &str) -> Option<(String, u32, &str)> {
+    split_file_line_with(s, looks_like_tex_path)
+}
+
+fn split_file_line_with(s: &str, is_path: impl Fn(&str) -> bool) -> Option<(String, u32, &str)> {
     let bytes = s.as_bytes();
     let mut start = 0;
     while let Some(pos) = s[start..].find(':') {
@@ -226,7 +313,7 @@ fn split_file_line(s: &str) -> Option<(String, u32, &str)> {
         let digits_end = bytes[colon + 1..].iter().position(|b| !b.is_ascii_digit()).map(|p| colon + 1 + p)?;
         if digits_end > colon + 1 && bytes.get(digits_end) == Some(&b':') && bytes.get(digits_end + 1) == Some(&b' ') {
             let file = &s[..colon];
-            if file.is_empty() || !looks_like_tex_path(file) {
+            if file.is_empty() || !is_path(file) {
                 return None;
             }
             let ln = s[colon + 1..digits_end].parse().ok()?;
@@ -240,6 +327,27 @@ fn split_file_line(s: &str) -> Option<(String, u32, &str)> {
 fn looks_like_tex_path(file: &str) -> bool {
     let lower = file.to_lowercase();
     [".tex", ".sty", ".cls", ".bib", ".ltx", ".dtx", ".bbl", ".aux", ".def", ".cfg", ".clo", ".fd"].iter().any(|e| lower.ends_with(e))
+}
+
+/// A file name without extension, as Tectonic prints included files: no
+/// spaces or quotes, and no dot in the last part.
+fn looks_like_bare_path(file: &str) -> bool {
+    let last = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    !last.is_empty()
+        && !last.contains('.')
+        && !file.starts_with('-')
+        && !file.contains("://")
+        && !file.chars().any(|c| c.is_whitespace() || "`'\"()<>[]{}".contains(c))
+}
+
+/// `chapters/intro` → `chapters/intro.tex` when only the latter exists in the project.
+pub fn complete_extension(root: &Path, file: &str) -> String {
+    let has_ext = file.rsplit(['/', '\\']).next().is_some_and(|last| last.contains('.'));
+    if !has_ext && !root.join(file).is_file() && root.join(format!("{file}.tex")).is_file() {
+        format!("{file}.tex")
+    } else {
+        file.to_string()
+    }
 }
 
 fn warning_start(line: &str) -> Option<(String, &str)> {
@@ -292,6 +400,8 @@ fn is_tectonic_noise(msg: &str) -> bool {
         || msg.starts_with("the TeX engine had an error")
         || msg.starts_with("failed to run ")
         || msg.starts_with("an error occurred while processing")
+        || msg.starts_with("something bad happened inside")
+        || msg.starts_with("the XeTeX engine had")
 }
 
 /// biblatex's note that it runs BibTeX, not Biber ("fall-back BibTeX(8) backend").
@@ -355,7 +465,11 @@ pub fn hint_for(msg: &str) -> Option<String> {
     }()
     .unwrap_or_default();
 
-    let hint = if m.contains("Undefined control sequence") {
+    let hint = if m.starts_with(BLOCKED) && m.contains(" read ") {
+        "KernTeX runs the TeX engine in a sandbox that can only read the project, TeX's packages and system fonts, so documents can't reach your other files. Copy the file into the project and use a relative path such as images/logo.png.".to_string()
+    } else if m.starts_with(BLOCKED) {
+        "KernTeX runs the TeX engine in a sandbox that can only write into the build folder. Use a plain file name in \\openout (e.g. notes.txt, without ../ or C:/); it ends up in .kerntex/out.".to_string()
+    } else if m.contains("Undefined control sequence") {
         "This command isn't defined. Check its spelling, or load the package that provides it with \\usepackage{…} in the preamble."
             .to_string()
     } else if m.contains("Missing $ inserted") {
@@ -428,14 +542,28 @@ pub fn hint_for(msg: &str) -> Option<String> {
 /// Heuristic tracking of which file TeX is currently reading, from the
 /// `(./chapter.tex ... )` nesting in the log. Good enough to attribute
 /// warnings that only say "on input line N".
-#[derive(Default)]
-struct FileStack {
+struct FileStack<'a> {
     stack: Vec<Option<String>>,
+    /// Project folder, to recognise files named without `./` or extension.
+    root: Option<&'a Path>,
 }
 
-impl FileStack {
+impl FileStack<'_> {
     fn current(&self) -> Option<String> {
         self.stack.iter().rev().find_map(|f| f.clone())
+    }
+
+    /// The project file `name` stands for, if it is one.
+    fn user_file(&self, name: &str) -> Option<String> {
+        if (name.starts_with("./") || name.starts_with(".\\")) && looks_like_tex_path(name) {
+            return Some(name.to_string());
+        }
+        let root = self.root?;
+        if name.is_empty() || Path::new(name).is_absolute() || name.starts_with("..") {
+            return None;
+        }
+        let file = complete_extension(root, name);
+        root.join(&file).is_file().then_some(file)
     }
 
     fn scan(&mut self, line: &str) {
@@ -445,8 +573,8 @@ impl FileStack {
             match chars[i] {
                 '(' => {
                     let rest: String = chars[i + 1..].iter().take_while(|c| !c.is_whitespace() && **c != '(' && **c != ')').collect();
-                    let is_user_file = (rest.starts_with("./") || rest.starts_with(".\\")) && looks_like_tex_path(&rest);
-                    self.stack.push(if is_user_file { Some(rest.clone()) } else { None });
+                    let file = self.user_file(&rest);
+                    self.stack.push(file);
                     i += 1 + rest.chars().count();
                     continue;
                 }
@@ -472,6 +600,77 @@ mod tests {
         assert_eq!(d[0].file.as_deref(), Some("chapters/intro.tex"));
         assert_eq!(d[0].line, Some(12));
         assert!(d[0].hint.as_deref().unwrap().contains("\\usepackage"));
+    }
+
+    /// Real Tectonic 0.17 output for an undefined command in an \input file.
+    const TECTONIC_INCLUDED_ERROR: &str = "note: Running TeX ...\n\
+        error: kapitel/test/mcp_test:4: Undefined control sequence\n\
+        note: Writing `.kerntex/out\\bad.log` (2.099609375 KiB)\n\
+        error: something bad happened inside XeTeX; its output follows:\n\
+        \n\
+        ===============================================================================\n\
+        (bad.tex\n\
+        (ts1cmr.fd) (kapitel/test/mcp_test\n\
+        ! Undefined control sequence.\n\
+        l.4 Here \\foobarundefined\n\
+        \x20                        {} is.\n\
+        No pages of output.\n\
+        ===============================================================================\n\
+        error: the XeTeX engine had an unrecoverable error\n\
+        caused by: halted on potentially-recoverable error as specified\n";
+
+    #[test]
+    fn tectonic_error_in_included_file() {
+        let d = parse_tectonic(TECTONIC_INCLUDED_ERROR);
+        assert_eq!(d.len(), 1, "follow-up messages are not separate errors: {d:?}");
+        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("kapitel/test/mcp_test"), Some(4)));
+        assert_eq!(d[0].message, "Undefined control sequence \\foobarundefined");
+        assert!(d[0].hint.as_deref().unwrap().contains("\\usepackage"));
+        // Umlauts in the name, and no transcript to name the command.
+        let d = parse_tectonic("error: kapitel/Größen:2: Undefined control sequence\n");
+        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("kapitel/Größen"), Some(2)));
+        assert_eq!(d[0].message, "Undefined control sequence");
+        // Not every "x:1: y" is a file.
+        assert!(parse_tectonic("error: failed to fetch `a b`:12: oops\n").iter().all(|d| d.file.is_none()));
+    }
+
+    #[test]
+    fn names_the_undefined_command() {
+        assert_eq!(with_context("Undefined control sequence", "x \\foo"), "Undefined control sequence \\foo");
+        assert_eq!(with_context("Undefined control sequence", "\\mäh@x"), "Undefined control sequence \\mäh@x");
+        assert_eq!(with_context("Undefined control sequence", "a \\&"), "Undefined control sequence \\&");
+        assert_eq!(with_context("Missing $ inserted", "x^2"), "Missing $ inserted — near “x^2”");
+    }
+
+    #[test]
+    fn tectonic_log_warnings_with_files() {
+        let root = std::env::temp_dir().join(format!("kerntex-diag-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("kapitel/test")).unwrap();
+        std::fs::write(root.join("ok.tex"), "").unwrap();
+        std::fs::write(root.join("kapitel/test/warn.tex"), "").unwrap();
+        // Shape of a real Tectonic log: no `./`, included files without extension.
+        let log = "(ok.tex\n(size10.clo)\n\
+            LaTeX Warning: Reference `sec:nichtda' on page 1 undefined on input line 5.\n\n\
+            LaTeX Warning: Citation `gibtsnicht2099' on page 1 undefined on input line 5.\n\n\
+            (kapitel/test/warn\n\n\
+            LaTeX Warning: Reference `other:missing' on page 1 undefined on input line 1.\n\n\
+            ) [1\n\n] (ok.aux)\n\n\
+            LaTeX Warning: There were undefined references.\n\n\
+            Package biblatex Warning: Please (re)run BibTeX on the file(s):\n\
+            (biblatex)                ok\n\
+            (biblatex)                and rerun LaTeX afterwards.\n )\n";
+        let d = parse_tex_log_in(log, Some(&root));
+        let at = |m: &str| d.iter().find(|x| x.message.contains(m)).map(|x| (x.severity, x.file.clone(), x.line));
+        assert_eq!(at("sec:nichtda"), Some((Severity::Warning, Some("ok.tex".into()), Some(5))));
+        assert_eq!(at("gibtsnicht2099"), Some((Severity::Warning, Some("ok.tex".into()), Some(5))));
+        assert_eq!(at("other:missing"), Some((Severity::Warning, Some("kapitel/test/warn.tex".into()), Some(1))));
+        assert_eq!(at("There were undefined").map(|x| x.0), Some(Severity::Info));
+        assert_eq!(at("(re)run BibTeX").map(|x| x.0), Some(Severity::Info));
+        // Without the project folder, bundle files can't be told from the project's.
+        assert!(parse_tex_log(log).iter().all(|x| x.file.is_none()));
+        assert_eq!(complete_extension(&root, "kapitel/test/warn"), "kapitel/test/warn.tex");
+        assert_eq!(complete_extension(&root, "kapitel/nope"), "kapitel/nope");
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

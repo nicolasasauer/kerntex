@@ -9,7 +9,8 @@ use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use std::path::Path;
-use tokio::sync::mpsc;
+use std::sync::atomic::AtomicBool;
+use tokio::sync::{mpsc, Notify};
 
 /// Open editor buffers of the fake UI: path → text.
 type Buffers = Arc<Mutex<HashMap<String, String>>>;
@@ -22,8 +23,46 @@ impl Frontend for FakeFrontend {
     }
 }
 
+/// Plays the running build: with `hang` set, a compile never finishes on its own.
+#[derive(Default)]
+struct FakeBuild {
+    hang: AtomicBool,
+    running: AtomicBool,
+    stop: Notify,
+}
+
+#[derive(Clone)]
+struct FakeControl(Arc<FakeBuild>);
+
+impl CompileControl for FakeControl {
+    fn cancel(&self) -> bool {
+        let was_running = self.0.running.swap(false, Ordering::SeqCst);
+        if was_running {
+            self.0.stop.notify_one();
+        }
+        was_running
+    }
+    fn is_running(&self) -> bool {
+        self.0.running.load(Ordering::SeqCst)
+    }
+}
+
+fn canceled_result() -> CompileResult {
+    CompileResult {
+        ok: false,
+        canceled: true,
+        pdf_path: None,
+        diagnostics: vec![],
+        duration_ms: 1000,
+        log: String::new(),
+        engine_label: "Tectonic".into(),
+        details: BuildDetails::default(),
+    }
+}
+
 struct Harness {
     hub: Arc<Hub>,
+    build: Arc<FakeBuild>,
     client: RunningService<RoleClient, ()>,
     buffers: Buffers,
     root: PathBuf,
@@ -118,12 +157,25 @@ async fn harness(name: &str, enabled: bool, allow_edits: bool) -> Harness {
     });
     let buffers: Buffers = Arc::default();
     let events: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let build: Arc<FakeBuild> = Arc::default();
+    hub.set_compile_control(FakeControl(build.clone()));
     {
-        let (hub, buffers, root, events) = (hub.clone(), buffers.clone(), root.clone(), events.clone());
+        let (hub, buffers, root, events, build) = (hub.clone(), buffers.clone(), root.clone(), events.clone(), build.clone());
         tokio::spawn(async move {
             while let Some((event, payload)) = rx.recv().await {
                 if event == "mcp://request" {
                     let id = payload["id"].as_u64().unwrap();
+                    if payload["op"] == "compile" && build.hang.load(Ordering::SeqCst) {
+                        // Like an endless TeX loop: only a cancel ends it.
+                        build.running.store(true, Ordering::SeqCst);
+                        let (hub, build) = (hub.clone(), build.clone());
+                        tokio::spawn(async move {
+                            build.stop.notified().await;
+                            hub.record_compile(&Ok(canceled_result()));
+                            hub.respond(id, Ok(json!({})));
+                        });
+                        continue;
+                    }
                     let result = handle(&hub, &buffers, &root, payload["op"].as_str().unwrap(), &payload["args"]);
                     hub.respond(id, result);
                 } else {
@@ -135,7 +187,7 @@ async fn harness(name: &str, enabled: bool, allow_edits: bool) -> Harness {
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);
     tokio::spawn(hub.clone().serve_connection(server_io));
     let client = ().serve(client_io).await.expect("client connects");
-    Harness { hub, client, buffers, root, events }
+    Harness { hub, build, client, buffers, root, events }
 }
 
 impl Harness {
@@ -168,7 +220,7 @@ async fn lists_all_tools_with_schemas_and_hints() {
     let h = harness("tools", true, true).await;
     let tools = h.client.list_all_tools().await.unwrap();
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
-    assert_eq!(names, ["compile", "create_file", "edit_file", "get_diagnostics", "list_files", "read_file", "search"]);
+    assert_eq!(names, ["cancel_compile", "compile", "create_file", "edit_file", "get_diagnostics", "list_files", "read_file", "search"]);
     for t in &tools {
         assert!(t.description.as_ref().is_some_and(|d| !d.is_empty()), "{} has no description", t.name);
         assert!(t.output_schema.is_some(), "{} has no output schema", t.name);
@@ -279,6 +331,8 @@ async fn compiles_and_reports_diagnostics_errors_first() {
     assert_eq!(report["diagnostics"][0]["severity"], "error");
     assert_eq!(report["diagnostics"][0]["hint"], "Check the spelling of the command.");
     assert_eq!(report["pdf"], ".kerntex/out/main.pdf");
+    assert_eq!(report["project"], "thesis");
+    assert_eq!(report["timed_out"], false);
     let again = h.ok("get_diagnostics", json!({})).await;
     assert_eq!(again, report);
 }
@@ -304,4 +358,89 @@ async fn reports_clients_and_activity_to_the_ui_and_disconnects() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(h.hub.clients().is_empty(), "disconnect ends the connection");
+}
+
+#[tokio::test]
+async fn stops_a_build_that_makes_no_progress() {
+    let h = harness("timeout", true, true).await;
+    h.build.hang.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+    let report = h.ok("compile", json!({ "timeout_seconds": 1 })).await;
+    assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    assert_eq!(report["timed_out"], true);
+    assert_eq!(report["canceled"], true);
+    assert_eq!(report["ok"], false);
+    assert!(report["diagnostics"][0]["message"].as_str().unwrap().contains("no progress for 1 s and was stopped"), "{report}");
+    assert!(!h.build.running.load(Ordering::SeqCst), "the build was cancelled");
+    // get_diagnostics shows the stopped build.
+    assert_eq!(h.ok("get_diagnostics", json!({})).await["canceled"], true);
+}
+
+#[tokio::test]
+async fn progress_keeps_a_slow_build_alive() {
+    let h = harness("progress", true, true).await;
+    h.build.hang.store(true, Ordering::SeqCst);
+    let (hub, build) = (h.hub.clone(), h.build.clone());
+    // A long download: progress every 400 ms for 2 s, then the build ends.
+    tokio::spawn(async move {
+        for i in 0..5 {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            hub.compile_progress(&Progress { stage: "Downloading packages".into(), detail: Some(format!("pkg{i}.sty")), elapsed_ms: 0 });
+        }
+        FakeControl(build).cancel();
+    });
+    let report = h.ok("compile", json!({ "timeout_seconds": 1 })).await;
+    assert_eq!(report["timed_out"], false, "{report}");
+}
+
+#[tokio::test]
+async fn cancel_compile_stops_a_running_build() {
+    let h = harness("cancel", true, true).await;
+    assert_eq!(h.ok("cancel_compile", json!({})).await["stopped"], false);
+    h.build.running.store(true, Ordering::SeqCst);
+    assert_eq!(h.ok("cancel_compile", json!({})).await["stopped"], true);
+    assert!(!h.build.running.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn refuses_edits_after_the_user_opens_another_project() {
+    let h = harness("switch", true, true).await;
+    let read = h.ok("read_file", json!({ "path": "main.tex" })).await;
+    assert_eq!(read["project"], "thesis");
+    let rev = read["revision"].as_str().unwrap().to_string();
+
+    // The user opens another project that also has a main.tex.
+    let other = temp_project("switch-other");
+    h.hub.configure(Config {
+        enabled: true,
+        allow_edits: true,
+        project: Some(Project { root: other.clone(), name: "sudoku".into(), main_file: Some("main.tex".into()) }),
+    });
+    let edit = json!({ "path": "main.tex", "edits": [{ "old_text": "Hello world.", "new_text": "Changed." }] });
+    let msg = h.err("edit_file", edit.clone()).await;
+    assert!(msg.contains("“sudoku” is open now, not “thesis”"), "{msg}");
+    assert!(h.err("create_file", json!({ "path": "x.tex" })).await.contains("another project"));
+    assert!(!other.join("x.tex").exists());
+
+    // After reading in the new project, a revision from the old one is still refused …
+    h.ok("list_files", json!({})).await;
+    let mut with_old_rev = edit.clone();
+    with_old_rev["expected_revision"] = json!(rev);
+    let msg = h.err("edit_file", with_old_rev).await;
+    assert!(msg.contains("read in another project"), "{msg}");
+    // … but a plain edit now goes to the project the agent knows is open.
+    assert_eq!(h.ok("edit_file", edit).await["project"], "sudoku");
+    std::fs::remove_dir_all(other).ok();
+}
+
+#[tokio::test]
+async fn accepts_revisions_without_a_project_tag() {
+    let h = harness("oldrev", true, true).await;
+    h.ok("read_file", json!({ "path": "main.tex" })).await;
+    let text = std::fs::read_to_string(h.root.join("main.tex")).unwrap();
+    let bare = crate::core::edits::revision(&text);
+    let out = h
+        .ok("edit_file", json!({ "path": "main.tex", "expected_revision": bare, "edits": [{ "old_text": "Hello", "new_text": "Hi" }] }))
+        .await;
+    assert_eq!(out["edits_applied"], 1);
 }

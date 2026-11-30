@@ -28,13 +28,14 @@ const toolLabels: Record<string, string> = {
   create_file: "Created",
   search: "Searched for",
   compile: "Compiled",
+  cancel_compile: "Stopped the build",
   get_diagnostics: "Checked the problems",
 };
 
 export function describeActivity(a: McpActivity): string {
   const label = toolLabels[a.tool] ?? a.tool;
   if (!a.detail) return label;
-  return a.tool === "compile" ? `${label} (${a.detail})` : `${label} ${a.detail}`;
+  return a.tool === "compile" || a.tool === "cancel_compile" ? `${label} (${a.detail})` : `${label} ${a.detail}`;
 }
 
 /** Name of the first connected agent, e.g. "Claude Code". */

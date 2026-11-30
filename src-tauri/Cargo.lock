@@ -2872,6 +2872,7 @@ dependencies = [
  "typst-kit",
  "typst-layout",
  "typst-pdf",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
