@@ -38,10 +38,11 @@ Agent ──stdio──▶ kerntex-mcp ──named pipe / Unix socket──▶ K
 | `edit_file` | `path`, `edits: [{ old_text, new_text }]`, `expected_revision?` | Each `old_text` must occur exactly once. Applied in the editor as one undoable step; refused if the file changed since `expected_revision` |
 | `create_file` | `path`, `content` | Creates a new file (never overwrites); missing folders are created |
 | `search` | `query`, `case_sensitive?`, `max_results?` | Matching lines across text files, including unsaved changes |
-| `compile` | `timeout_seconds?` | Saves and compiles like the Compile button; sends progress notifications. Returns `ok`, duration, errors/warnings with file, line and hint. A build with no progress for `timeout_seconds` (default 120; package downloads count as progress) is stopped and reported with `timed_out` |
+| `compile` | `timeout_seconds?`, `min_severity?`, `max_diagnostics?` | Saves and compiles like the Compile button; sends progress notifications. Returns `ok`, duration, errors/warnings with file, line and hint. A build with no progress for `timeout_seconds` (default 120; package downloads count as progress) is stopped and reported with `timed_out` |
 | `cancel_compile` | — | Stops the running build, whoever started it |
-| `get_diagnostics` | — | The result of the last compile |
+| `get_diagnostics` | `min_severity?`, `max_diagnostics?` | The result of the last compile |
 
+- **Diagnostics:** errors first. Of many similar warnings three are listed and the rest counted; at most `max_diagnostics` entries (default 50, up to 200) are returned, every kind once before any twice. `errors` and `warnings` count everything, and `diagnostics_truncated` says when the list is shorter.
 - **Results:** every tool declares an `outputSchema` and returns `structuredContent`.
 - **Project switches:** results name the project. Once the user opens another project, `edit_file` and `create_file` are refused until the agent has read a file there, and a `revision` from the old project never matches.
 - **Errors:** failures come back as `isError: true` with a plain-language message saying what to do. If MCP is off, no project is open, or edits aren't allowed, the message says so.
