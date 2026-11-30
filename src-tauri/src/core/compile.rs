@@ -763,9 +763,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let (root, outside) = (base.join("project"), base.join("outside"));
         std::fs::create_dir_all(&outside).unwrap();
+        // The long form: a short name like RUNNER~1 (CI's TEMP) has a `~`,
+        // which ends a file name in TeX.
+        let long = std::fs::canonicalize(&outside).unwrap();
+        let long = long.to_string_lossy();
+        let abs = long.strip_prefix(r"\\?\").unwrap_or(&long).replace('\\', "/");
         std::fs::write(outside.join("secret.txt"), "TOPSECRET42\n").unwrap();
         std::fs::write(outside.join("inc.tex"), "\\typeout{INCLUDEDOUTSIDE}\n").unwrap();
-        let abs = outside.display().to_string().replace('\\', "/");
         let doc = format!(
             "\\documentclass{{article}}\n\\newwrite\\w\n\\newread\\r\n\\begin{{document}}\n\
              \\immediate\\openout\\w={abs}/written_abs.txt\n\\immediate\\write\\w{{x}}\n\\immediate\\closeout\\w\n\
