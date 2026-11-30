@@ -327,7 +327,11 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
     details.log_path = existing(&log_file);
 
     let mut diags = match req.engine {
-        Engine::Tectonic => diagnostics::parse_tectonic(&log),
+        Engine::Tectonic => {
+            let mut d = diagnostics::parse_tectonic(&log);
+            diagnostics::merge_tex_log(&mut d, &tex_log);
+            d
+        }
         Engine::Latexmk => {
             let mut d = diagnostics::parse_tex_log(&tex_log);
             for (ext, biber) in [("blg", false), ("blg", true)] {
@@ -560,6 +564,17 @@ mod tests {
         assert_eq!(st(4).0, "Preparing the LaTeX format");
         assert_eq!(st(5).0, "Typesetting (pass 1)");
         assert_eq!(st(7), ("Downloading packages (4)", Some("amsmath.sty")));
+    }
+
+    /// Real first compile on Windows: every downloaded file counts up.
+    #[test]
+    fn first_run_download_count_real_log() {
+        let out = include_str!("testdata/tectonic-first-run-windows.txt");
+        let s = Instant::now();
+        let mut c = ProgressCounts::default();
+        let last = out.lines().filter_map(|l| progress_for(l, Engine::Tectonic, &mut c, s)).last().unwrap();
+        assert_eq!(last.stage, format!("Downloading packages ({})", out.matches("note: downloading ").count()));
+        assert_eq!(last.detail.as_deref(), Some("translations-basic-dictionary-german.trsl"));
     }
 
     /// End-to-end test; runs only where latexmk is installed.
