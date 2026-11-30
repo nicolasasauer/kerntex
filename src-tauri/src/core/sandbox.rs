@@ -15,12 +15,18 @@
 //! Like every AppContainer it can still read what Windows opens to all apps:
 //! system files and fonts, Program Files, not the user's profile.
 //!
+//! Tectonic also looks up the roaming AppData folder at start-up (for its
+//! config file) and exits if it can't. Windows only answers that lookup when
+//! the caller may read the folder's attributes, so the container gets exactly
+//! that on `AppData\Roaming` itself: not its contents, not its sub-folders.
+//! If Tectonic's own config folder exists, the container may read it.
+//!
 //! The grants are access entries for the container's SID on those folders.
 //! They give nothing to other programs and stay in place for the next build.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -35,22 +41,31 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
 use windows_sys::Win32::Security::{
-    CopySid, CreateWellKnownSid, FreeSid, GetLengthSid, WinCapabilityInternetClientSid, ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE,
-    PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    CopySid, CreateWellKnownSid, FreeSid, GetLengthSid, GetSecurityDescriptorControl, InitializeSecurityDescriptor, SetFileSecurityW,
+    SetSecurityDescriptorControl, SetSecurityDescriptorDacl, WinCapabilityInternetClientSid, ACL, DACL_SECURITY_INFORMATION,
+    NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE, SE_DACL_AUTO_INHERITED,
+    SE_DACL_PROTECTED, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
-use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE};
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, SYNCHRONIZE,
+};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess, InitializeProcThreadAttributeList, TerminateProcess,
     UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
     STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
+use windows_sys::Win32::UI::Shell::{FOLDERID_RoamingAppData, SHGetKnownFolderPath};
 
 const CONTAINER: &str = "KernTeX.TeXEngine";
 /// `SE_GROUP_ENABLED` (winnt.h): the capability is in effect.
 const SE_GROUP_ENABLED: u32 = 0x4;
 const READ: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 const MODIFY: u32 = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE;
+/// Enough for Windows to confirm a folder exists, nothing more.
+const ATTRIBUTES: u32 = FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
 /// Set to `off` to run the engine without the sandbox (for documents that
 /// must read files outside the project).
@@ -145,6 +160,17 @@ fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
 /// Gives the container `mask` on `path` (and, for folders, everything in it),
 /// unless it already has it.
 fn grant(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
+    set_grant(path, sid, mask, true)
+}
+
+/// Gives the container `mask` on `path` alone: the entry isn't inherited, and
+/// nothing below `path` is visited (unlike `SetNamedSecurityInfoW`, which
+/// re-applies inheritance to every existing file under a folder).
+fn grant_here(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
+    set_grant(path, sid, mask, false)
+}
+
+fn set_grant(path: &Path, sid: PSID, mask: u32, inheritable: bool) -> Result<(), String> {
     let name = wide(path);
     let trustee = TRUSTEE_W {
         pMultipleTrustee: std::ptr::null_mut(),
@@ -176,13 +202,17 @@ fn grant(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
         let result = if have {
             Ok(())
         } else {
-            let inherit = if path.is_dir() { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { NO_INHERITANCE };
+            let inherit = if inheritable && path.is_dir() { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { NO_INHERITANCE };
             let entry =
                 EXPLICIT_ACCESS_W { grfAccessPermissions: mask, grfAccessMode: GRANT_ACCESS, grfInheritance: inherit, Trustee: trustee };
             let mut new_acl: *mut ACL = std::ptr::null_mut();
             let err = SetEntriesInAclW(1, &entry, dacl, &mut new_acl);
             if err != ERROR_SUCCESS {
                 Err(fail("prepare the permissions", err))
+            } else if !inheritable {
+                let result = set_dacl_here(&name, sd, new_acl).map_err(|code| fail("set the permissions", code));
+                LocalFree(new_acl as HLOCAL);
+                result
             } else {
                 let err = SetNamedSecurityInfoW(
                     name.as_ptr(),
@@ -206,6 +236,58 @@ fn grant(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
     }
 }
 
+/// Writes `dacl` to the file or folder `name` without touching what's in it,
+/// keeping the inheritance flags of its current descriptor `old`.
+///
+/// # Safety
+/// `name` is NUL-terminated, `old` a valid descriptor and `dacl` a valid ACL.
+unsafe fn set_dacl_here(name: &[u16], old: PSECURITY_DESCRIPTOR, dacl: *mut ACL) -> Result<(), u32> {
+    let last_error = || io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
+    let mut control = 0u16;
+    let mut revision = 0u32;
+    if GetSecurityDescriptorControl(old, &mut control, &mut revision) == 0 {
+        return Err(last_error());
+    }
+    let mut sd: SECURITY_DESCRIPTOR = std::mem::zeroed();
+    let psd = (&mut sd as *mut SECURITY_DESCRIPTOR).cast();
+    let keep = SE_DACL_AUTO_INHERITED | SE_DACL_PROTECTED;
+    if InitializeSecurityDescriptor(psd, SECURITY_DESCRIPTOR_REVISION) == 0
+        || SetSecurityDescriptorDacl(psd, 1, dacl, 0) == 0
+        || SetSecurityDescriptorControl(psd, keep, control & keep) == 0
+        || SetFileSecurityW(name.as_ptr(), DACL_SECURITY_INFORMATION, psd) == 0
+    {
+        return Err(last_error());
+    }
+    Ok(())
+}
+
+/// The user's roaming AppData folder, as Windows reports it to this process.
+fn roaming_app_data() -> Option<PathBuf> {
+    let mut p = std::ptr::null_mut();
+    // SAFETY: `p` receives a string we free with CoTaskMemFree, even on failure.
+    unsafe {
+        let hr = SHGetKnownFolderPath(&FOLDERID_RoamingAppData, 0, std::ptr::null_mut(), &mut p);
+        let path = (hr == 0).then(|| {
+            let len = (0..).take_while(|&i| *p.add(i) != 0).count();
+            PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(p, len)))
+        });
+        CoTaskMemFree(p.cast());
+        path
+    }
+}
+
+/// Lets Tectonic find its AppData folders at start-up (see the module docs).
+fn allow_app_data_lookup(sid: PSID) -> Result<(), String> {
+    let roaming = roaming_app_data().ok_or("couldn't find the AppData folder")?;
+    grant_here(&roaming, sid, ATTRIBUTES)?;
+    // Where Tectonic 0.17 reads config.toml (a missing folder is fine).
+    let config = roaming.join("TectonicProject").join("Tectonic");
+    if config.is_dir() {
+        grant(&config, sid, READ)?;
+    }
+    Ok(())
+}
+
 /// Grants what `policy` allows and starts `cmd` (program, arguments, working
 /// folder and environment) inside the container.
 pub fn spawn(cmd: &Command, policy: &Policy) -> Result<Child, String> {
@@ -219,6 +301,7 @@ pub fn spawn(cmd: &Command, policy: &Policy) -> Result<Child, String> {
     for p in &policy.write {
         grant(p, sid, MODIFY)?;
     }
+    allow_app_data_lookup(sid)?;
     // Installed engines are usually readable by all apps already; a copy in a
     // private folder (a development build) needs the grant.
     if grant(policy.program, sid, READ).is_err() {
