@@ -473,7 +473,12 @@ pub fn mark_follow_ups(diags: &mut [Diagnostic]) {
         let unresolved = ["Reference `", "Citation ", "LaTeX Warning: Reference `", "LaTeX Warning: Citation ", "There were undefined "];
         if d.severity == Severity::Warning && unresolved.iter().any(|p| m.starts_with(p)) && m.contains("undefined") {
             d.severity = Severity::Info;
-            d.hint = Some("Probably only a follow-up: the build stopped at an error before references and citations were resolved. Fix the errors and compile again.".to_string());
+            let follow_up = "Probably only a follow-up: the build stopped at an error before references and citations were resolved. Fix the errors and compile again.";
+            // Keep the usual advice: it may be a real typo after all.
+            d.hint = Some(match d.hint.take() {
+                Some(h) => format!("{follow_up} If it stays: {h}"),
+                None => follow_up.to_string(),
+            });
         }
     }
     diags.sort_by_key(|d| d.severity);
@@ -582,6 +587,13 @@ fn is_bare_input_path(file: &str, spaces: bool) -> bool {
         && file.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\') || spaces && c == ' ')
         && !file.starts_with(['-', ' '])
         && !file.ends_with(' ')
+}
+
+/// `my intro.tex`: the last part ends in a short extension of letters and digits.
+fn has_extension(file: &str) -> bool {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    name.rsplit_once('.')
+        .is_some_and(|(stem, ext)| !stem.is_empty() && (1..=8).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 fn warning_start(line: &str) -> Option<(String, &str)> {
@@ -822,9 +834,16 @@ impl FileStack<'_> {
         let ends: Vec<usize> = text.match_indices(' ').map(|(i, _)| i).chain([text.len()]).take(8).collect();
         // A single word is `user_file`'s business.
         ends.iter().skip(1).rev().map(|&end| &text[..end]).find_map(|name| {
-            let exists = !Path::new(name).is_absolute()
-                && !name.starts_with("..")
-                && (root.join(name).is_file() || is_bare_input_path(name, true) && root.join(format!("{name}.tex")).is_file());
+            if Path::new(name).is_absolute() || name.starts_with("..") {
+                return None;
+            }
+            // Ask the file system only about names that look like files: `(283.9pt too wide)`
+            // and other text in parentheses come up for every '(' in the log.
+            let exists = if is_bare_input_path(name, true) {
+                root.join(format!("{name}.tex")).is_file()
+            } else {
+                has_extension(name) && root.join(name).is_file()
+            };
             exists.then(|| name.to_string())
         })
     }
@@ -835,7 +854,7 @@ impl FileStack<'_> {
         while i < chars.len() {
             match chars[i] {
                 '(' => {
-                    let after: String = chars[i + 1..].iter().collect();
+                    let after: String = chars[i + 1..].iter().take_while(|c| **c != '(' && **c != ')').collect();
                     if let Some(name) = self.spaced_file(&after) {
                         i += 1 + name.chars().count();
                         self.stack.push(Some(name));
@@ -925,7 +944,12 @@ mod tests {
         let log = "(main.tex\n(chapters/mit space\nLaTeX Warning: Reference `x' on page 1 undefined on input line 1.\n\n))";
         let d = parse_tex_log_in(log, Some(&root));
         assert_eq!(d[0].file.as_deref(), Some("chapters/mit space.tex"), "{d:#?}");
-        std::fs::remove_dir_all(root).ok();
+        // Text in parentheses next to a spaced file name is not one.
+        let log = "(main.tex\n(chapters/mit space\nOverfull \\hbox (283.9pt too wide) in paragraph at lines 3--3\n))";
+        let d = parse_tex_log_in(log, Some(&root));
+        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("chapters/mit space.tex"), Some(3)), "{d:#?}");
+        assert!(!has_extension("283.9pt too wide") && !has_extension("283.9pt too") && has_extension("chapters/my intro.tex"));
+        std::fs::remove_dir_all(&root).ok();
         // Quoted document text in a log is not a file.
         assert!(parse_tex_log("\\TU/lmr/m/n/10 John 3:16: For\n").is_empty());
     }
@@ -959,6 +983,8 @@ mod tests {
         mark_follow_ups(&mut d);
         assert_eq!((d.len(), d[0].severity), (3, Severity::Error));
         assert!(d[1..].iter().all(|d| d.severity == Severity::Info && d.hint.as_deref().unwrap().contains("follow-up")), "{d:#?}");
+        // The usual advice stays, in case it is a real typo.
+        assert!(d[1..].iter().all(|d| d.hint.as_deref().unwrap().contains("If it stays: No ")), "{d:#?}");
     }
 
     #[test]
