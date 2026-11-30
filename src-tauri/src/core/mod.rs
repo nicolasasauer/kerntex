@@ -11,6 +11,8 @@ pub mod error;
 pub mod git;
 pub mod project;
 pub mod refs;
+#[cfg(windows)]
+pub mod sandbox;
 pub mod settings;
 pub mod templates;
 pub mod typst_engine;

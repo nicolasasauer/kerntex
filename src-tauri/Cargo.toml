@@ -38,6 +38,19 @@ interprocess = { version = "2.4", features = ["tokio"] }
 schemars = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] }
 
+[target.'cfg(windows)'.dependencies]
+# The TeX engine's AppContainer sandbox (core/sandbox.rs).
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Isolation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+] }
+
 [dev-dependencies]
 rmcp = { version = "3.11", default-features = false, features = ["client", "server", "macros"] }
 

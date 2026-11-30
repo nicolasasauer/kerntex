@@ -7,6 +7,7 @@
 //!   plus `LaTeX Warning: ... on input line 12.` style warnings.
 
 use serde::Serialize;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
@@ -44,11 +45,18 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
     // The external program Tectonic started last (biber, bibtex, xdvipdfmx …),
     // for errors that don't name it ("program not found").
     let mut tool: Option<&str> = None;
+    // The output file Tectonic is writing (`note: Writing `x` (2 KiB)`), for a write error right after.
+    let mut writing: Option<&str> = None;
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i].trim_end();
         if let Some(t) = external_tool(line) {
             tool = Some(t);
+        }
+        if let Some(name) = line.strip_prefix("note: Writing `").and_then(|r| r.rsplit_once("` (")).map(|(n, _)| n) {
+            writing = Some(name);
+            i += 1;
+            continue;
         }
         // Tectonic prints the TeX warnings of every pass. Those of an earlier pass
         // are often stale (undefined refs and citations widen lines until BibTeX
@@ -66,16 +74,18 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
             i += 1;
             continue;
         };
-        // Tectonic indents continuation lines ("caused by:", context).
+        // Continuation lines: indented context, and "caused by:" (indented or not).
         let mut message = rest.to_string();
         let mut j = i + 1;
-        while j < lines.len() && lines[j].starts_with("    ") && !lines[j].trim().is_empty() {
+        while j < lines.len() && (lines[j].starts_with("    ") || lines[j].starts_with("caused by: ")) && !lines[j].trim().is_empty() {
             if let Some(cause) = lines[j].trim().strip_prefix("caused by: ") {
                 message = format!("{message}: {cause}");
             }
             j += 1;
         }
-        if severity == Severity::Warning && is_font_request(rest) {
+        if let Some(blocked) = blocked_access(rest, &message, writing.take().filter(|_| severity == Severity::Error)) {
+            push(&mut out, Severity::Error, "KernTeX".into(), None, None, blocked);
+        } else if severity == Severity::Warning && is_font_request(rest) {
             // XeTeX reporting each font it loads, not a problem.
         } else if let Some((file, ln, msg)) = split_file_line(rest) {
             message = msg.to_string();
@@ -132,14 +142,42 @@ fn is_program_missing(msg: &str) -> bool {
     m.contains("program not found") || (m.contains("failed to") && m.contains("os error 2"))
 }
 
+/// Prefix of the message for a file the engine's sandbox kept it from.
+const BLOCKED: &str = "Blocked by the sandbox: the document tried to";
+
+/// A read or write the engine's sandbox (core/sandbox.rs) refused, in plain words.
+///
+/// `rest` is the error line, `message` it with its causes, `writing` the
+/// output file Tectonic was writing just before an error.
+fn blocked_access(rest: &str, message: &str, writing: Option<&str>) -> Option<String> {
+    // "access denied" is localized; the OS error numbers aren't.
+    if !(message.contains("(os error 5)") || message.contains("(os error 183)")) {
+        return None;
+    }
+    if let Some(name) = rest.strip_prefix("open of input ").and_then(|r| r.strip_suffix(" failed")) {
+        return Some(format!("{BLOCKED} read “{name}”, which is outside the project"));
+    }
+    // Tectonic names the output relative to the build folder: `out\../../x`.
+    let name = writing?;
+    let shown = name.rsplit_once("\\../").map_or(name.to_string(), |(_, r)| format!("../{r}"));
+    Some(format!("{BLOCKED} write “{shown}”, which is outside the build folder"))
+}
+
 fn is_engine_gave_up(msg: &str) -> bool {
     msg.starts_with("something bad happened inside") || msg.contains("engine had an unrecoverable error")
 }
 
 /// Classic TeX log, written with `-file-line-error` and a long `max_print_line`.
 pub fn parse_tex_log(log: &str) -> Vec<Diagnostic> {
+    parse_tex_log_in(log, None)
+}
+
+/// Like [`parse_tex_log`]. With `root`, files the log names without `./` (as
+/// Tectonic does: `(main.tex`, `(chapters/intro`) are recognised as the
+/// project's own when they exist there.
+pub fn parse_tex_log_in(log: &str, root: Option<&Path>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut files = FileStack::default();
+    let mut files = FileStack { stack: vec![], root };
     let lines: Vec<&str> = log.lines().collect();
     let mut i = 0;
     while i < lines.len() {
@@ -413,12 +451,12 @@ fn without_digits(s: &str) -> String {
 /// citations, "Please rerun", package warnings) and the source snippet of
 /// errors; its `.log` of the final pass has them. Adds the log's warnings that
 /// the console didn't report and enriches console errors with the snippet.
-pub fn merge_tex_log(diags: &mut Vec<Diagnostic>, tex_log: &str) {
+pub fn merge_tex_log(diags: &mut Vec<Diagnostic>, tex_log: &str, root: Option<&Path>) {
     let key = |d: &Diagnostic| {
         let m: String = d.message.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(30).collect();
         (d.line, m)
     };
-    for w in parse_tex_log(tex_log) {
+    for w in parse_tex_log_in(tex_log, root) {
         if w.severity == Severity::Error {
             continue; // the console reports every error already
         }
@@ -605,7 +643,11 @@ pub fn hint_for(msg: &str) -> Option<String> {
     }()
     .unwrap_or_default();
 
-    let hint = if m.contains("Undefined control sequence") {
+    let hint = if m.starts_with(BLOCKED) && m.contains(" read ") {
+        "KernTeX runs the TeX engine in a sandbox that can only read the project, TeX's packages and system fonts, so documents can't reach your other files. Copy the file into the project and use a relative path such as images/logo.png.".to_string()
+    } else if m.starts_with(BLOCKED) {
+        "KernTeX runs the TeX engine in a sandbox that can only write into the build folder. Use a plain file name in \\openout (e.g. notes.txt, without ../ or C:/); it ends up in .kerntex/out.".to_string()
+    } else if m.contains("Undefined control sequence") {
         "This command isn't defined. Check its spelling, or load the package that provides it with \\usepackage{…} in the preamble."
             .to_string()
     } else if m.contains("Missing $ inserted") {
@@ -687,14 +729,31 @@ pub fn hint_for(msg: &str) -> Option<String> {
 /// Heuristic tracking of which file TeX is currently reading, from the
 /// `(./chapter.tex ... )` nesting in the log. Good enough to attribute
 /// warnings that only say "on input line N".
-#[derive(Default)]
-struct FileStack {
+struct FileStack<'a> {
     stack: Vec<Option<String>>,
+    /// Project folder, to recognise files named without `./`.
+    root: Option<&'a Path>,
 }
 
-impl FileStack {
+impl FileStack<'_> {
     fn current(&self) -> Option<String> {
         self.stack.iter().rev().find_map(|f| f.clone())
+    }
+
+    /// The project file `name` stands for, if it is one.
+    fn user_file(&self, name: &str) -> Option<String> {
+        if (name.starts_with("./") || name.starts_with(".\\")) && looks_like_tex_path(name) {
+            return Some(name.to_string());
+        }
+        let root = self.root?;
+        if name.is_empty() || Path::new(name).is_absolute() || name.starts_with("..") {
+            return None;
+        }
+        if root.join(name).is_file() {
+            return Some(name.to_string());
+        }
+        // `(chapters/intro` for chapters/intro.tex; `normalize_file` adds the extension.
+        (is_bare_input_path(name) && root.join(format!("{name}.tex")).is_file()).then(|| name.to_string())
     }
 
     fn scan(&mut self, line: &str) {
@@ -704,8 +763,8 @@ impl FileStack {
             match chars[i] {
                 '(' => {
                     let rest: String = chars[i + 1..].iter().take_while(|c| !c.is_whitespace() && **c != '(' && **c != ')').collect();
-                    let is_user_file = (rest.starts_with("./") || rest.starts_with(".\\")) && looks_like_tex_path(&rest);
-                    self.stack.push(if is_user_file { Some(rest.clone()) } else { None });
+                    let file = self.user_file(&rest);
+                    self.stack.push(file);
                     i += 1 + rest.chars().count();
                     continue;
                 }
@@ -722,6 +781,49 @@ impl FileStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_refusals_in_plain_words() {
+        // Real Tectonic 0.17 output inside the sandbox (Windows, German).
+        let out = "warning: open of input C:/Users/n/secret.txt failed\n\
+            caused by: Zugriff verweigert (os error 5)\n\
+            note: Writing `C:\\p\\.kerntex\\out\\main.aux` (32 B)\n\
+            note: Writing `C:\\p\\.kerntex\\out\\../../../escaped.txt` (2 B)\n\
+            error: Eine Datei kann nicht erstellt werden, wenn sie bereits vorhanden ist. (os error 183)\n";
+        let d = parse_tectonic(out);
+        assert_eq!(d.len(), 2, "{d:#?}");
+        assert!(d.iter().all(|d| d.severity == Severity::Error && d.hint.as_deref().is_some_and(|h| h.contains("sandbox"))));
+        assert!(d.iter().any(|d| d.message == format!("{BLOCKED} read “C:/Users/n/secret.txt”, which is outside the project")), "{d:#?}");
+        assert!(
+            d.iter().any(|d| d.message == format!("{BLOCKED} write “../../../escaped.txt”, which is outside the build folder")),
+            "{d:#?}"
+        );
+        // An ordinary missing input is not a sandbox refusal.
+        assert!(parse_tectonic("warning: open of input x.png failed\ncaused by: not found (os error 2)\n")
+            .iter()
+            .all(|d| !d.message.starts_with(BLOCKED)));
+    }
+
+    #[test]
+    fn tectonic_log_warnings_get_their_files() {
+        let root = std::env::temp_dir().join(format!("kerntex-diag-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("kapitel/test")).unwrap();
+        std::fs::write(root.join("ok.tex"), "").unwrap();
+        std::fs::write(root.join("kapitel/test/warn.tex"), "").unwrap();
+        // Shape of a real Tectonic log: no `./`, included files without extension.
+        let log = "(ok.tex\n(size10.clo)\n\
+            LaTeX Warning: Reference `sec:nichtda' on page 1 undefined on input line 5.\n\n\
+            (kapitel/test/warn\n\n\
+            LaTeX Warning: Reference `other:missing' on page 1 undefined on input line 1.\n\n\
+            ) [1\n\n] (ok.aux)\n )\n";
+        let d = parse_tex_log_in(log, Some(&root));
+        let at = |m: &str| d.iter().find(|x| x.message.contains(m)).map(|x| (x.file.clone(), x.line));
+        assert_eq!(at("sec:nichtda"), Some((Some("ok.tex".into()), Some(5))), "{d:#?}");
+        assert_eq!(at("other:missing"), Some((Some("kapitel/test/warn.tex".into()), Some(1))), "{d:#?}");
+        // Without the project folder, the bundle's files can't be told from the project's.
+        assert!(parse_tex_log(log).iter().all(|x| x.file.is_none()));
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn error_in_input_file_without_extension() {
@@ -757,7 +859,7 @@ mod tests {
         let console = "note: Running TeX ...\nerror: kapitel/a:4: Undefined control sequence\n";
         let log = "(main.tex (kapitel/a.tex\n! Undefined control sequence.\nl.4 Text \\foo\n                bar\n)\nLaTeX Warning: Reference `sec:nichtda' on page 1 undefined on input line 9.\n\nLaTeX Warning: Citation `gibtsnicht2099' on page 1 undefined on input line 10.\n\nLaTeX Warning: There were undefined references.\n)";
         let mut d = parse_tectonic(console);
-        merge_tex_log(&mut d, log);
+        merge_tex_log(&mut d, log, None);
         assert_eq!(d[0].severity, Severity::Error);
         assert!(d[0].message.contains("near “Text \\foo”"), "{}", d[0].message);
         let msgs: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
@@ -765,7 +867,7 @@ mod tests {
         assert!(msgs.iter().any(|m| m.contains("gibtsnicht2099")), "{msgs:?}");
         // Merging again adds nothing twice.
         let n = d.len();
-        merge_tex_log(&mut d, log);
+        merge_tex_log(&mut d, log, None);
         assert_eq!(d.len(), n);
     }
 

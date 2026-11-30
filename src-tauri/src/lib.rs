@@ -14,6 +14,7 @@ pub fn run() {
         .manage(commands::AppState::default())
         .setup(|app| {
             let hub = mcp::Hub::new(commands::TauriFrontend(app.handle().clone()));
+            hub.set_compile_control(app.state::<commands::AppState>().compile.clone());
             app.manage(hub.clone());
             tauri::async_runtime::spawn(hub.listen());
             Ok(())

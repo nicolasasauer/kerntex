@@ -39,6 +39,22 @@ pub trait Frontend: Send + Sync + 'static {
     fn emit(&self, event: &str, payload: Value);
 }
 
+/// Stops the build that is running, whoever started it.
+pub trait CompileControl: Send + Sync + 'static {
+    /// False if nothing was running.
+    fn cancel(&self) -> bool;
+    fn is_running(&self) -> bool;
+}
+
+impl CompileControl for crate::core::compile::CancelHandle {
+    fn cancel(&self) -> bool {
+        crate::core::compile::CancelHandle::cancel(self)
+    }
+    fn is_running(&self) -> bool {
+        crate::core::compile::CancelHandle::is_running(self)
+    }
+}
+
 /// The project the user has open.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -70,6 +86,9 @@ struct Client {
     name: String,
     disconnect: CancellationToken,
     calls: VecDeque<Instant>,
+    /// The project this agent last read from: edits are refused once the
+    /// user has opened another one, so they can't land in the wrong project.
+    seen_project: Option<Project>,
 }
 
 /// Tool calls allowed per client within [`RATE_WINDOW`].
@@ -88,6 +107,7 @@ pub struct Hub {
     last_compile: Mutex<Option<(u64, CompileReport)>>,
     compile_generation: AtomicU64,
     progress: broadcast::Sender<Progress>,
+    compile_control: Mutex<Option<Arc<dyn CompileControl>>>,
 }
 
 impl Hub {
@@ -102,7 +122,22 @@ impl Hub {
             last_compile: Mutex::default(),
             compile_generation: AtomicU64::new(0),
             progress: broadcast::channel(64).0,
+            compile_control: Mutex::default(),
         })
+    }
+
+    /// Lets agents stop a build (a timed-out `compile`, `cancel_compile`).
+    pub fn set_compile_control(&self, control: impl CompileControl) {
+        *self.compile_control.lock().unwrap() = Some(Arc::new(control));
+    }
+
+    /// Stops the running build. False if none was running.
+    pub fn cancel_compile(&self) -> bool {
+        self.compile_control.lock().unwrap().clone().is_some_and(|c| c.cancel())
+    }
+
+    pub fn compile_running(&self) -> bool {
+        self.compile_control.lock().unwrap().clone().is_some_and(|c| c.is_running())
     }
 
     // ---------- Configuration (from the UI) ----------
@@ -151,7 +186,8 @@ impl Hub {
 
     pub fn record_compile(&self, result: &Result<CompileResult, AppError>) {
         let root = self.config().project.map(|p| p.root);
-        let report = CompileReport::new(result, root.as_deref());
+        let mut report = CompileReport::new(result, root.as_deref());
+        report.project = self.config().project.map(|p| p.name);
         let generation = self.compile_generation.fetch_add(1, Ordering::SeqCst) + 1;
         *self.last_compile.lock().unwrap() = Some((generation, report));
     }
@@ -198,6 +234,7 @@ impl Hub {
             name: "AI assistant".into(),
             disconnect: disconnect.clone(),
             calls: VecDeque::new(),
+            seen_project: None,
         });
         self.emit_clients();
         (id, disconnect)
@@ -226,6 +263,16 @@ impl Hub {
 
     fn client_name(&self, id: u64) -> String {
         self.clients.lock().unwrap().iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_else(|| "AI assistant".into())
+    }
+
+    fn seen_project(&self, id: u64) -> Option<Project> {
+        self.clients.lock().unwrap().iter().find(|c| c.id == id).and_then(|c| c.seen_project.clone())
+    }
+
+    fn set_seen_project(&self, id: u64, project: &Project) {
+        if let Some(c) = self.clients.lock().unwrap().iter_mut().find(|c| c.id == id) {
+            c.seen_project = Some(project.clone());
+        }
     }
 
     /// Sliding-window rate limit per client. False when the limit is hit.

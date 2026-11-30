@@ -82,10 +82,44 @@ pub struct EngineStatus {
     pub typst_version: String,
 }
 
+/// The running engine: a normal process, or one in the sandbox.
+enum EngineChild {
+    Plain(Child),
+    #[cfg(windows)]
+    Sandboxed(super::sandbox::Child),
+}
+
+impl EngineChild {
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        match self {
+            EngineChild::Plain(c) => c.try_wait(),
+            #[cfg(windows)]
+            EngineChild::Sandboxed(c) => c.try_wait(),
+        }
+    }
+
+    fn kill(&mut self) {
+        match self {
+            EngineChild::Plain(c) => kill_tree(c),
+            // Tectonic runs BibTeX and xdvipdfmx in-process: there is no tree.
+            #[cfg(windows)]
+            EngineChild::Sandboxed(c) => c.kill(),
+        }
+    }
+
+    fn take_output(&mut self) -> (Box<dyn Read + Send>, Box<dyn Read + Send>) {
+        match self {
+            EngineChild::Plain(c) => (Box::new(c.stdout.take().unwrap()), Box::new(c.stderr.take().unwrap())),
+            #[cfg(windows)]
+            EngineChild::Sandboxed(c) => (Box::new(c.stdout.take().unwrap()), Box::new(c.stderr.take().unwrap())),
+        }
+    }
+}
+
 /// Shared handle so a running build can be cancelled from another thread.
 #[derive(Default, Clone)]
 pub struct CancelHandle {
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<EngineChild>>>,
     pub(super) canceled: Arc<AtomicBool>,
     /// An in-process build (Typst) is running; it can't be killed, only abandoned.
     pub(super) in_process: Arc<AtomicBool>,
@@ -96,7 +130,7 @@ impl CancelHandle {
     pub fn cancel(&self) -> bool {
         if let Some(child) = self.child.lock().unwrap().as_mut() {
             self.canceled.store(true, Ordering::SeqCst);
-            kill_tree(child);
+            child.kill();
             return true;
         }
         if self.in_process.load(Ordering::SeqCst) {
@@ -214,25 +248,20 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
     let start = Instant::now();
     on_progress(Progress { stage: "Starting engine".into(), detail: Some(label.clone()), elapsed_ms: 0 });
 
-    let child = cmd
-        .current_dir(&root)
+    cmd.current_dir(&root)
         .env("max_print_line", "10000") // stop TeX wrapping log lines at 79 chars; >~30000 breaks BibTeX
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
-            AppError::new(ErrorSource::Engine, format!("Couldn't start {label}"))
-                .detail(e.to_string())
-                .hint(missing_engine_hint(req.engine))
-        })?;
+        .stderr(Stdio::piped());
+    let (child, unsandboxed) = spawn_engine(&mut cmd, req.engine, &root, &out_dir).map_err(|e| {
+        AppError::new(ErrorSource::Engine, format!("Couldn't start {label}")).detail(e.to_string()).hint(missing_engine_hint(req.engine))
+    })?;
 
     let (stdout, stderr) = {
         cancel.canceled.store(false, Ordering::SeqCst);
         let mut slot = cancel.child.lock().unwrap();
         *slot = Some(child);
-        let c = slot.as_mut().unwrap();
-        (c.stdout.take().unwrap(), c.stderr.take().unwrap())
+        slot.as_mut().unwrap().take_output()
     };
 
     // Collect both streams; stderr lines also drive progress updates.
@@ -315,7 +344,8 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
 
     // Both engines leave the TeX log in the output folder (Tectonic via --keep-logs).
     let log_file = out_dir.join(format!("{stem}.log"));
-    let tex_log = std::fs::read_to_string(&log_file).unwrap_or_default();
+    // Lossy: one odd byte (an 8-bit file name, a broken character) mustn't hide the whole log.
+    let tex_log = std::fs::read(&log_file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     let mut details = buildinfo::parse_log(&tex_log);
     if details.program.is_none() && req.engine == Engine::Tectonic {
         // Tectonic's log has no "This is …" banner; its engine is XeTeX-based.
@@ -329,7 +359,7 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
     let mut diags = match req.engine {
         Engine::Tectonic => {
             let mut d = diagnostics::parse_tectonic(&log);
-            diagnostics::merge_tex_log(&mut d, &tex_log);
+            diagnostics::merge_tex_log(&mut d, &tex_log, Some(&root));
             d
         }
         Engine::Latexmk => {
@@ -355,6 +385,20 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
     }
 
     diagnostics::locate_missing_files(&mut diags, |f| project::read_text(&root, f).ok());
+
+    if let Some(reason) = unsandboxed {
+        diags.push(Diagnostic {
+            severity: Severity::Warning,
+            source: "KernTeX".into(),
+            file: None,
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            message: format!("The TeX engine ran without its sandbox: {reason}"),
+            hint: Some("Without the sandbox a document can read and write files outside the project. Usually the project is on a drive without file permissions (FAT, exFAT, some network drives): move it to an NTFS drive.".into()),
+        });
+    }
 
     let has_errors = diags.iter().any(|d| d.severity == Severity::Error);
     if !status.success() && !has_errors {
@@ -382,6 +426,37 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
         engine_label: label,
         details,
     })
+}
+
+/// Starts the engine. Tectonic runs in the sandbox on Windows; if that can't
+/// be set up it runs without, and the reason is returned for a warning.
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn spawn_engine(cmd: &mut Command, engine: Engine, root: &Path, out_dir: &Path) -> std::io::Result<(EngineChild, Option<String>)> {
+    #[cfg(windows)]
+    if engine == Engine::Tectonic && !super::sandbox::disabled_by_user() {
+        use super::sandbox;
+        let tmp = sandbox::temp_dir(out_dir);
+        let cache = tectonic_cache_dir();
+        // The sandbox may not see the folder Tectonic would look up, so name it.
+        if let Some(cache) = &cache {
+            if std::env::var_os("TECTONIC_CACHE_DIR").is_none() {
+                cmd.env("TECTONIC_CACHE_DIR", cache);
+            }
+        }
+        cmd.env("TEMP", &tmp).env("TMP", &tmp);
+        let program = PathBuf::from(cmd.get_program());
+        let mut write = vec![out_dir, tmp.as_path()];
+        write.extend(cache.as_deref());
+        let policy = sandbox::Policy { read: vec![root], write, program: &program };
+        match sandbox::spawn(cmd, &policy) {
+            Ok(child) => return Ok((EngineChild::Sandboxed(child), None)),
+            Err(reason) => {
+                cmd.env_remove("TEMP").env_remove("TMP");
+                return Ok((EngineChild::Plain(cmd.spawn()?), Some(reason)));
+            }
+        }
+    }
+    Ok((EngineChild::Plain(cmd.spawn()?), None))
 }
 
 fn existing(p: &Path) -> Option<String> {
@@ -676,6 +751,66 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    /// A document can't read or write the user's files outside the project.
+    #[cfg(windows)]
+    #[test]
+    fn tectonic_sandbox_blocks_files_outside_the_project() {
+        if find_tectonic().is_none() || crate::core::sandbox::disabled_by_user() {
+            eprintln!("Tectonic not found or sandbox off; skipping");
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("kerntex-sandbox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("project"), base.join("outside"));
+        std::fs::create_dir_all(&outside).unwrap();
+        // The long form: a short name like RUNNER~1 (CI's TEMP) has a `~`,
+        // which ends a file name in TeX.
+        let long = std::fs::canonicalize(&outside).unwrap();
+        let long = long.to_string_lossy();
+        let abs = long.strip_prefix(r"\\?\").unwrap_or(&long).replace('\\', "/");
+        std::fs::write(outside.join("secret.txt"), "TOPSECRET42\n").unwrap();
+        std::fs::write(outside.join("inc.tex"), "\\typeout{INCLUDEDOUTSIDE}\n").unwrap();
+        let doc = format!(
+            "\\documentclass{{article}}\n\\newwrite\\w\n\\newread\\r\n\\begin{{document}}\n\
+             \\immediate\\openout\\w={abs}/written_abs.txt\n\\immediate\\write\\w{{x}}\n\\immediate\\closeout\\w\n\
+             \\immediate\\openout\\w=../../../written_rel.txt\n\\immediate\\write\\w{{x}}\n\\immediate\\closeout\\w\n\
+             \\openin\\r={abs}/secret.txt\n\\ifeof\\r\\else\\read\\r to\\x\\typeout{{LEAK=\\x}}\\fi\n\
+             \\IfFileExists{{{abs}/secret.txt}}{{\\typeout{{EXISTS}}}}{{}}\n\
+             \\IfFileExists{{../outside/inc.tex}}{{\\input{{../outside/inc.tex}}}}{{}}\n\
+             Inside.\n\\end{{document}}\n"
+        );
+        project::write_text(&root, "main.tex", &doc).unwrap();
+        let req = CompileRequest {
+            root: root.display().to_string(),
+            main_file: "main.tex".into(),
+            engine: Engine::Tectonic,
+            flavor: TexFlavor::Xelatex,
+        };
+        let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
+        let tex_log = std::fs::read_to_string(root.join(BUILD_DIR).join("out/main.log")).unwrap_or_default();
+        let everything = format!("{}\n{tex_log}", res.log);
+        assert!(!res.diagnostics.iter().any(|d| d.message.contains("without its sandbox")), "{:?}", res.diagnostics);
+        assert!(!outside.join("written_abs.txt").exists(), "absolute \\openout escaped");
+        assert!(!base.join("written_rel.txt").exists() && !root.join("written_rel.txt").exists(), "relative \\openout escaped");
+        for leak in ["TOPSECRET42", "EXISTS", "INCLUDEDOUTSIDE"] {
+            assert!(!everything.contains(leak), "{leak} got through:\n{everything}");
+        }
+        // Both are reported in plain words. (Which write Tectonic tries first
+        // varies; it stops at the first one refused.)
+        let blocked = |what: &str| {
+            res.diagnostics.iter().any(|d| d.message.starts_with(&format!("Blocked by the sandbox: the document tried to {what}")))
+        };
+        assert!(blocked("read") && blocked("write"), "{:?}", res.diagnostics);
+        assert!(!res.ok);
+
+        // A plain \openout name still works: it lands in the build folder.
+        project::write_text(&root, "main.tex", "\\documentclass{article}\n\\newwrite\\w\n\\begin{document}\n\\immediate\\openout\\w=notes.txt\n\\immediate\\write\\w{fine}\n\\immediate\\closeout\\w\nInside.\n\\end{document}\n").unwrap();
+        let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
+        assert!(res.ok && res.pdf_path.is_some(), "{:?}\n{}", res.diagnostics, res.log);
+        assert!(root.join(BUILD_DIR).join("out/notes.txt").is_file());
+        std::fs::remove_dir_all(base).ok();
+    }
+
     /// The bundled engine must build the welcome project (runs where Tectonic
     /// is available, e.g. in CI after `npm run setup:tectonic`).
     #[test]
@@ -713,6 +848,31 @@ mod tests {
         let err = res.diagnostics.iter().find(|d| d.severity == Severity::Error).expect("an error");
         assert_eq!((err.file.as_deref(), err.line), (Some("broken.tex"), Some(3)), "{:?}", res.diagnostics);
         assert!(err.hint.is_some());
+
+        // An error in an \input file is located there, and names the command.
+        project::write_text(&root, "parts/bad.tex", "One.\n\nThree \\nosuchmacro{} here.\n").unwrap();
+        project::write_text(&root, "inc.tex", "\\documentclass{article}\n\\begin{document}\n\\input{parts/bad}\n\\end{document}\n")
+            .unwrap();
+        let res = compile(&CompileRequest { main_file: "inc.tex".into(), ..req.clone() }, &CancelHandle::default(), |_| {}).unwrap();
+        let errors: Vec<_> = res.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!((errors[0].file.as_deref(), errors[0].line), (Some("parts/bad.tex"), Some(3)));
+        assert!(errors[0].message.contains("\\nosuchmacro"), "{:?}", errors[0]);
+
+        // A successful build still reports undefined references and citations.
+        project::write_text(&root, "parts/refs.tex", "And \\ref{also:missing}.\n").unwrap();
+        project::write_text(
+            &root,
+            "refs.tex",
+            "\\documentclass{article}\n\\begin{document}\nSee \\ref{sec:missing}\nand \\cite{nokey2099}.\n\\input{parts/refs}\n\\end{document}\n",
+        )
+        .unwrap();
+        let res = compile(&CompileRequest { main_file: "refs.tex".into(), ..req }, &CancelHandle::default(), |_| {}).unwrap();
+        assert!(res.ok, "{:?}", res.diagnostics);
+        let at = |m: &str| res.diagnostics.iter().find(|d| d.message.contains(m)).map(|d| (d.severity, d.file.clone(), d.line));
+        assert_eq!(at("sec:missing"), Some((Severity::Warning, Some("refs.tex".into()), Some(3))), "{:?}", res.diagnostics);
+        assert_eq!(at("nokey2099"), Some((Severity::Warning, Some("refs.tex".into()), Some(4))), "{:?}", res.diagnostics);
+        assert_eq!(at("also:missing"), Some((Severity::Warning, Some("parts/refs.tex".into()), Some(1))), "{:?}", res.diagnostics);
         std::fs::remove_dir_all(base).ok();
     }
 }

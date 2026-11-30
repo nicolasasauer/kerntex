@@ -34,14 +34,16 @@ Agent ──stdio──▶ kerntex-mcp ──named pipe / Unix socket──▶ K
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `list_files` | `include_generated?` | Files of the project and the main file |
-| `read_file` | `path`, `start_line?`, `end_line?` | Text as the editor shows it (unsaved changes included), `revision`, line count |
+| `read_file` | `path`, `start_line?`, `end_line?` | Text as the editor shows it (unsaved changes included), `revision` (tagged with the project), line count |
 | `edit_file` | `path`, `edits: [{ old_text, new_text }]`, `expected_revision?` | Each `old_text` must occur exactly once. Applied in the editor as one undoable step; refused if the file changed since `expected_revision` |
 | `create_file` | `path`, `content` | Creates a new file (never overwrites); missing folders are created |
 | `search` | `query`, `case_sensitive?`, `max_results?` | Matching lines across text files, including unsaved changes |
-| `compile` | — | Saves and compiles like the Compile button; sends progress notifications. Returns `ok`, duration, errors/warnings with file, line and hint |
+| `compile` | `timeout_seconds?` | Saves and compiles like the Compile button; sends progress notifications. Returns `ok`, duration, errors/warnings with file, line and hint. A build with no progress for `timeout_seconds` (default 120; package downloads count as progress) is stopped and reported with `timed_out` |
+| `cancel_compile` | — | Stops the running build, whoever started it |
 | `get_diagnostics` | — | The result of the last compile |
 
 - **Results:** every tool declares an `outputSchema` and returns `structuredContent`.
+- **Project switches:** results name the project. Once the user opens another project, `edit_file` and `create_file` are refused until the agent has read a file there, and a `revision` from the old project never matches.
 - **Errors:** failures come back as `isError: true` with a plain-language message saying what to do. If MCP is off, no project is open, or edits aren't allowed, the message says so.
 - **Hints for clients:** read-only tools carry `readOnlyHint`.
 
@@ -52,6 +54,10 @@ Agent ──stdio──▶ kerntex-mcp ──named pipe / Unix socket──▶ K
 - **Visible and undoable.** Agent edits appear live in the editor, show a short notice, and are undone with `Ctrl+Z`. They're written to disk with the next save, autosave or compile, like the user's own typing. The activity list in *AI assistants* shows every call.
 - **Read-only mode.** *Allow changes to files* off: agents can read and compile, but not edit or create files.
 - **No shell, no network.** The tools can't run commands or fetch URLs; `compile` runs the configured engine only. A rate limit caps tool calls per agent.
+- **Sandboxed engine (Windows, Tectonic).** TeX itself can open any path (`\openout`, `\input`, `\openin`), and Tectonic has no switch to stop it. So on Windows Tectonic runs in an AppContainer (`src-tauri/src/core/sandbox.rs`) that may read the project, write only `.kerntex/out`, use its package cache and download packages. Writes elsewhere and reads of the user's other files are refused by Windows and reported as “Blocked by the sandbox”. Like every app container it can still read what Windows opens to all apps (system files, fonts, Program Files).
+  - The first sandboxed build adds access entries for the container to the project folder, `.kerntex/out` and Tectonic's cache; they stay for later builds and grant nothing to other programs.
+  - If the sandbox can't be set up (e.g. a FAT or exFAT drive without permissions), the build runs without it and shows a warning. `KERNTEX_ENGINE_SANDBOX=off` turns it off for documents that must read files outside the project.
+  - Not sandboxed yet: latexmk (TeX Live's default `openout_any = p` already limits its writes) and Tectonic on macOS and Linux.
 - **One click to disconnect** from the toolbar or the command palette.
 
 ## Building from source
