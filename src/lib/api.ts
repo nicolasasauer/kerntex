@@ -3,7 +3,7 @@
 
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
-  ProjectRefs, ProjectSettings, Progress, Template, GitStatus, CommitInfo, PullResult, GitProgress,
+  ProjectRefs, ProjectSettings, Progress, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
 } from "./types";
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -54,7 +54,12 @@ export const api = {
   readTree: (root: string) => call<FileNode[]>("read_tree", { root }),
   projectExists: (root: string) => call<boolean>("project_exists", { root }),
   readFile: (root: string, path: string) => call<string>("read_file", { root, path }),
-  writeFile: (root: string, path: string, content: string) => call<void>("write_file", { root, path, content }),
+  /** `expected`: content tag of the text the editor loaded; refused (code "changedOnDisk"/"deletedOnDisk") if the file changed since. */
+  writeFile: (root: string, path: string, content: string, expected: string | null = null) => call<void>("write_file", { root, path, content, expected }),
+  watchProject: (root: string) => call<void>("watch_project", { root }),
+  unwatchProject: () => call<void>("unwatch_project"),
+  onFsChanged: async (cb: (e: { root: string; changes: FsChange[] }) => void) =>
+    (await load()).listen("fs://changed", (p) => cb(p as { root: string; changes: FsChange[] })),
   createFile: (root: string, path: string) => call<void>("create_file", { root, path }),
   createDir: (root: string, path: string) => call<void>("create_dir", { root, path }),
   renamePath: (root: string, from: string, to: string) => call<void>("rename_path", { root, from, to }),

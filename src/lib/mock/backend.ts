@@ -8,6 +8,7 @@ import articleTex from "../../../src-tauri/templates/article.tex?raw";
 import samplePdfUrl from "./sample.pdf?url";
 import exampleImageUrl from "../../../src-tauri/templates/welcome/images/example.png?url";
 import sampleDetails from "./details.json";
+import { contentTag } from "../workspace.svelte";
 import type { BuildDetails, CiteRef, CompileRequest, CompileResult, Diagnostic, FileNode, ProjectInfo } from "../types";
 
 const emptyDetails: BuildDetails = { program: null, format: null, documentClass: null, packages: [], passes: 0, enginePath: null, outDir: null, logPath: null };
@@ -26,6 +27,8 @@ let settings: Record<string, unknown> = { version: 1 };
 const listeners = new Map<string, ((p: unknown) => void)[]>();
 let cancelFlag = false;
 const demoProblems = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "problems";
+// `?demo=firstrun`: the first compile simulates Tectonic's one-time package download.
+let demoFirstRun = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "firstrun";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const err = (title: string, hint?: string) => ({ source: "fileSystem", title, detail: null, hint: hint ?? null });
@@ -64,10 +67,23 @@ function emit(event: string, payload: unknown) {
   listeners.get(event)?.forEach((cb) => cb(payload));
 }
 
+/** Dev console: `__mock.externalEdit("main.tex", "…")` simulates another program changing (null: deleting) a file. */
+function externalEdit(path: string, text: string | null) {
+  if (text == null) files.delete(path);
+  else files.set(path, text);
+  emit("fs://changed", { root: ROOT, changes: [{ path, exists: text != null }] });
+}
+if (typeof window !== "undefined") (window as any).__mock = { externalEdit, read: (p: string) => files.get(p) };
+
 async function compile(req: CompileRequest): Promise<CompileResult> {
   cancelFlag = false;
   const start = performance.now();
-  const stages: [string, string | null, number][] = req.engine === "tectonic"
+  const downloads: [string, string | null, number][] = demoFirstRun
+    ? [["Connecting to the package server", "relay.fullyjustified.net", 600], ["Downloading the package index", null, 900],
+       ...["SHA256SUM", "xelatex.fmt", "article.cls", "amsmath.sty", "hyperref.sty", "biblatex.sty"].map((f, i): [string, string, number] => [`Downloading packages (${i + 1})`, f, 700])]
+    : [];
+  demoFirstRun = false;
+  const stages: [string, string | null, number][] = downloads.length ? [...downloads, ["Typesetting (pass 1)", null, 500], ["Writing PDF", null, 200]] : req.engine === "tectonic"
     ? [["Starting engine", "Tectonic", 80], ["Typesetting (pass 1)", null, 500], ["Processing bibliography", null, 250], ["Typesetting (pass 2)", "because of changed references", 400], ["Writing PDF", null, 200]]
     : [["Starting engine", "latexmk (pdfLaTeX)", 80], ["Typesetting (pass 1)", "pdflatex", 500], ["Processing bibliography", "bibtex", 250], ["Typesetting (pass 2)", "pdflatex", 400]];
   for (const [stage, detail, ms] of stages) {
@@ -93,7 +109,9 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
     diagnostics.push({ severity: "info", source: "hyperref", file: "main.tex", line: 31, message: "Token not allowed in a PDF string (Unicode): removing `\\textsf'", hint: null });
   }
   const ok = !diagnostics.some((d) => d.severity === "error");
-  return { ok, canceled: false, pdfPath: `${ROOT}/.kerntex/out/main.pdf`, diagnostics, durationMs: Math.round(performance.now() - start), log: "This is a mock log.\n(./main.tex\nLaTeX Warning: ...\n)", engineLabel: req.engine === "tectonic" ? "Tectonic" : "latexmk (pdfLaTeX)", details: sampleDetails as BuildDetails };
+  // The simulated time, not the measured one, so screenshots don't vary between runs.
+  const durationMs = stages.reduce((sum, [, , ms]) => sum + ms, 0);
+  return { ok, canceled: false, pdfPath: `${ROOT}/.kerntex/out/main.pdf`, diagnostics, durationMs, log: "This is a mock log.\n(./main.tex\nLaTeX Warning: ...\n)", engineLabel: req.engine === "tectonic" ? "Tectonic" : "latexmk (pdfLaTeX)", details: sampleDetails as BuildDetails };
 }
 
 export async function invoke<T>(cmd: string, args: Record<string, any> = {}): Promise<T> {
@@ -105,7 +123,7 @@ export async function invoke<T>(cmd: string, args: Record<string, any> = {}): Pr
 async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
   switch (cmd) {
     case "detect_engines":
-      return { tectonic: "/opt/kerntex/tectonic", latexmk: "/usr/bin/latexmk", tectonicCacheReady: true, tectonicVersion: "Tectonic 0.17.0", latexmkVersion: "Latexmk, John Collins, 31 Jan. 2024. Version 4.83", tectonicCacheDir: "/home/demo/.cache/Tectonic" };
+      return { tectonic: "/opt/kerntex/tectonic", latexmk: "/usr/bin/latexmk", tectonicCacheReady: !demoFirstRun, tectonicVersion: "Tectonic 0.17.0", latexmkVersion: "Latexmk, John Collins, 31 Jan. 2024. Version 4.83", tectonicCacheDir: "/home/demo/.cache/Tectonic" };
     case "project_exists":
       return true;
     case "welcome_project":
@@ -124,7 +142,14 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       if (a.path.endsWith(".png")) throw err(`“${a.path}” isn't a text file`, "KernTeX can only edit UTF-8 text.");
       return files.get(a.path);
     case "write_file":
+      if (a.expected != null) {
+        if (!files.has(a.path)) throw { ...err(`“${a.path}” was deleted outside KernTeX`), code: "deletedOnDisk" };
+        if (contentTag(files.get(a.path)!) !== a.expected) throw { ...err(`“${a.path}” was changed outside KernTeX`), code: "changedOnDisk" };
+      }
       files.set(a.path, a.content);
+      return null;
+    case "watch_project":
+    case "unwatch_project":
       return null;
     case "create_file":
       if (files.has(a.path)) throw err(`Couldn't create “${a.path}”`, "Something with this name already exists. Choose a different name.");
@@ -237,7 +262,8 @@ export async function listen(event: string, cb: (p: unknown) => void) {
 
 const gitRepo = { repo: !new URLSearchParams(location.search).has("nogit"), remoteUrl: "https://github.com/demo/welcome-to-kerntex.git" as string | null, ahead: 0, identity: true };
 const committed = new Map(files);
-committed.set("main.tex", welcomeTex.replace("\\section{", "\\section{Old ").replace(/\n[^\n]*\n/, "\n"));
+// The last commit had an older heading and sentence: a small, typical diff.
+committed.set("main.tex", welcomeTex.replace("\\section{Structure}", "\\section{Document structure}").replace("The table of contents above is generated automatically.", "The table of contents is generated."));
 committed.delete("chapters/appendix.tex");
 let lastCommit = { hash: "3f2c1ab", subject: "Add bibliography", time: Math.floor(Date.now() / 1000) - 7200 };
 let gitCancel = false;

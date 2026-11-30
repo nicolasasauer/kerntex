@@ -12,7 +12,7 @@ npm run setup:tectonic
 npm run tauri dev
 ```
 
-For UI-only work, `npm run dev` serves the interface in a normal browser at http://localhost:1420 with an in-memory mock backend (`src/lib/mock/`). Add `?demo` to the URL to open the example project right away, or `?demo=problems` to also fill the problems panel with made-up warnings.
+For UI-only work, `npm run dev` serves the interface in a normal browser at http://localhost:1420 with an in-memory mock backend (`src/lib/mock/`). Add `?demo` to the URL to open the example project right away, or `?demo=problems` to also fill the problems panel with made-up warnings. `?demo=firstrun` simulates Tectonic's one-time package download on the first compile. To try the file watcher, run `__mock.externalEdit("main.tex", "new text")` in the browser console (pass `null` to delete the file).
 
 ## Project layout
 
@@ -45,6 +45,18 @@ Set `KERNTEX_TECTONIC=/path/to/tectonic` to run the Tectonic end-to-end test loc
 - For UI changes, check the result in light and dark mode (a screenshot in the PR helps).
 - New dependencies only when they clearly save work; justify each one in the PR description.
 - Log-parser changes need a test with a real log excerpt.
+
+## Screenshots
+
+The images in the README (`docs/screenshots/`) and for the Microsoft Store (`docs/store/`, 1920×1080) are taken automatically from the browser mock, so they can be refreshed whenever the UI changes:
+
+```sh
+npm i --no-save playwright && npx playwright install chromium   # once
+npm run screenshots              # all scenes
+npm run screenshots -- git dark  # only some
+```
+
+The scenes are defined in `scripts/screenshots.mjs`. The GitHub workflow *Screenshots* runs the same script (by hand, and after every release) and opens a pull request when the pictures changed.
 
 ## Style
 

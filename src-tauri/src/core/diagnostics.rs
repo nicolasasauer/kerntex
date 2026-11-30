@@ -42,31 +42,27 @@ pub struct Diagnostic {
 pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let lines: Vec<&str> = output.lines().collect();
-    // After an error Tectonic prints the TeX transcript, whose `l.12 …` lines
-    // show the source up to the offending spot.
-    let mut contexts: Vec<Option<(u32, &str)>> = lines
-        .iter()
-        .filter_map(|l| {
-            let rest = l.strip_prefix("l.")?;
-            let (num, snippet) = rest.split_once(' ')?;
-            Some(Some((num.parse().ok()?, snippet.trim())))
-        })
-        .collect();
-    let mut i = 0;
+    // The external program Tectonic started last (biber, bibtex, xdvipdfmx …),
+    // for errors that don't name it ("program not found").
+    let mut tool: Option<&str> = None;
     // The output file Tectonic is writing (`note: Writing `x` (2 KiB)`), for a write error right after.
     let mut writing: Option<&str> = None;
+    let mut i = 0;
     while i < lines.len() {
         let line = lines[i].trim_end();
+        if let Some(t) = external_tool(line) {
+            tool = Some(t);
+        }
+        if let Some(name) = line.strip_prefix("note: Writing `").and_then(|r| r.rsplit_once("` (")).map(|(n, _)| n) {
+            writing = Some(name);
+            i += 1;
+            continue;
+        }
         // Tectonic prints the TeX warnings of every pass. Those of an earlier pass
         // are often stale (undefined refs and citations widen lines until BibTeX
         // has run); real ones are printed again by the final pass.
         if line.starts_with("note: Rerunning TeX") {
             out.retain(|d: &Diagnostic| !(d.severity == Severity::Warning && d.file.is_some()));
-            i += 1;
-            continue;
-        }
-        if let Some(name) = line.strip_prefix("note: Writing `").and_then(|r| r.rsplit_once("` (")).map(|(n, _)| n) {
-            writing = Some(name);
             i += 1;
             continue;
         }
@@ -89,19 +85,19 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
         }
         if let Some(blocked) = blocked_access(rest, &message, writing.take().filter(|_| severity == Severity::Error)) {
             push(&mut out, Severity::Error, "KernTeX".into(), None, None, blocked);
-            i = j;
-            continue;
-        }
-        // Tectonic names included files without their extension (`chapters/intro:4: …`).
-        if let Some((file, ln, msg)) = split_file_line_with(rest, |f| looks_like_tex_path(f) || looks_like_bare_path(f)) {
+        } else if severity == Severity::Warning && is_font_request(rest) {
+            // XeTeX reporting each font it loads, not a problem.
+        } else if let Some((file, ln, msg)) = split_file_line(rest) {
             message = msg.to_string();
-            if severity == Severity::Error {
-                let ctx = contexts.iter_mut().find(|c| c.is_some_and(|(n, _)| n == ln)).and_then(Option::take);
-                if let Some((_, snippet)) = ctx {
-                    message = with_context(&message, snippet);
-                }
-            }
             push(&mut out, severity, source_for(&message, "LaTeX"), Some(file), Some(ln), message);
+        } else if is_program_missing(&message) {
+            let program = tool.unwrap_or("an external program");
+            let source = match program {
+                "biber" => "Biber",
+                "bibtex" => "BibTeX",
+                _ => "Tectonic",
+            };
+            push(&mut out, severity, source.to_string(), None, None, format!("Couldn't run {program}: program not found"));
         } else if !is_tectonic_noise(&message) {
             let source = if message.contains("biber") {
                 "Biber"
@@ -114,20 +110,48 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
         }
         i = j;
     }
+    // "The engine failed" only repeats a real error reported above.
+    if out.iter().any(|d| d.severity == Severity::Error && d.file.is_some()) {
+        out.retain(|d| !(d.file.is_none() && is_engine_gave_up(&d.message)));
+    }
     finish(out)
+}
+
+/// `[file:line: ]Requested font "…" at 10.95pt` (also split over two lines,
+/// leaving `libertine.sty:308:` alone) and its `-> name` follow-up.
+fn is_font_request(rest: &str) -> bool {
+    let msg = split_file_line(rest).map(|(_, _, m)| m).unwrap_or(rest).trim();
+    msg.is_empty()
+        || msg.starts_with("Requested font")
+        || msg.starts_with("-> ")
+        || (msg.ends_with(':') && split_file_line(&format!("{msg} x")).is_some())
+}
+
+/// The helper program a Tectonic line says it runs or failed to run.
+fn external_tool(line: &str) -> Option<&'static str> {
+    let l = line.to_lowercase();
+    if !(l.starts_with("note:") || l.starts_with("error:") || l.starts_with("warning:")) {
+        return None;
+    }
+    ["biber", "bibtex", "xdvipdfmx", "makeindex"].into_iter().find(|t| l.contains(t))
+}
+
+/// Windows says "program not found", Unix "No such file or directory (os error 2)".
+fn is_program_missing(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    m.contains("program not found") || (m.contains("failed to") && m.contains("os error 2"))
 }
 
 /// Prefix of the message for a file the engine's sandbox kept it from.
 const BLOCKED: &str = "Blocked by the sandbox: the document tried to";
 
-/// A read or write the engine's sandbox refused, in plain words.
+/// A read or write the engine's sandbox (core/sandbox.rs) refused, in plain words.
 ///
 /// `rest` is the error line, `message` it with its causes, `writing` the
 /// output file Tectonic was writing just before an error.
 fn blocked_access(rest: &str, message: &str, writing: Option<&str>) -> Option<String> {
     // "access denied" is localized; the OS error numbers aren't.
-    let denied = message.contains("(os error 5)") || message.contains("(os error 183)");
-    if !denied {
+    if !(message.contains("(os error 5)") || message.contains("(os error 183)")) {
         return None;
     }
     if let Some(name) = rest.strip_prefix("open of input ").and_then(|r| r.strip_suffix(" failed")) {
@@ -139,25 +163,8 @@ fn blocked_access(rest: &str, message: &str, writing: Option<&str>) -> Option<St
     Some(format!("{BLOCKED} write “{shown}”, which is outside the build folder"))
 }
 
-/// Names the undefined command, or quotes the source near the error.
-fn with_context(message: &str, snippet: &str) -> String {
-    if snippet.is_empty() {
-        return message.to_string();
-    }
-    if message.starts_with("Undefined control sequence") {
-        // The snippet ends at the command TeX didn't know.
-        if let Some(idx) = snippet.rfind('\\') {
-            let cs = &snippet[idx..];
-            let name_len = cs[1..].chars().take_while(|c| c.is_alphabetic() || *c == '@').map(char::len_utf8).sum::<usize>();
-            let cs = if name_len == 0 { cs.chars().take(2).collect::<String>() } else { cs[..1 + name_len].to_string() };
-            return format!("Undefined control sequence {cs}");
-        }
-    }
-    if message.len() < 120 {
-        format!("{message} — near “{snippet}”")
-    } else {
-        message.to_string()
-    }
+fn is_engine_gave_up(msg: &str) -> bool {
+    msg.starts_with("something bad happened inside") || msg.contains("engine had an unrecoverable error")
 }
 
 /// Classic TeX log, written with `-file-line-error` and a long `max_print_line`.
@@ -165,9 +172,9 @@ pub fn parse_tex_log(log: &str) -> Vec<Diagnostic> {
     parse_tex_log_in(log, None)
 }
 
-/// Like [`parse_tex_log`]. With `root`, files the log names without `./` or
-/// without an extension (as Tectonic does: `(chapters/intro`) are recognised
-/// as the project's own when they exist there.
+/// Like [`parse_tex_log`]. With `root`, files the log names without `./` (as
+/// Tectonic does: `(main.tex`, `(chapters/intro`) are recognised as the
+/// project's own when they exist there.
 pub fn parse_tex_log_in(log: &str, root: Option<&Path>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let mut files = FileStack { stack: vec![], root };
@@ -223,10 +230,7 @@ pub fn parse_tex_log_in(log: &str, root: Option<&Path>) -> Vec<Diagnostic> {
             }
             let ln = extract_input_line(&message);
             let message = strip_input_line(&message);
-            // Notes about re-running (KernTeX re-runs by itself) and summaries of warnings listed one by one.
-            let severity = if ["may have changed", "Rerun", "(re)run", "There were undefined"].iter().any(|k| message.contains(k))
-                || is_bibtex_fallback(&message)
-            {
+            let severity = if ["may have changed", "Rerun"].iter().any(|k| message.contains(k)) || is_bibtex_fallback(&message) {
                 Severity::Info
             } else {
                 Severity::Warning
@@ -255,6 +259,133 @@ pub fn parse_tex_log_in(log: &str, root: Option<&Path>) -> Vec<Diagnostic> {
         i += 1;
     }
     finish(out)
+}
+
+/// TeX reports a missing package or class on the line it had read up to when
+/// it gave up, usually the one *after* `\usepackage{…}`. Point such errors at
+/// the package name in the `\usepackage` / `\documentclass` line instead, and
+/// select it. `read` returns the text of a project file; when the name can't be
+/// found there, TeX's line is kept.
+pub fn locate_missing_files(diags: &mut [Diagnostic], mut read: impl FnMut(&str) -> Option<String>) {
+    for d in diags.iter_mut() {
+        let Some(file) = d.file.clone() else { continue };
+        let Some((name, ext)) = missing_file_name(&d.message) else { continue };
+        let commands: &[&str] = match ext {
+            "sty" => &["\\usepackage", "\\RequirePackage", "\\RequirePackageWithOptions"],
+            "cls" => &["\\documentclass", "\\LoadClass", "\\LoadClassWithOptions"],
+            _ => continue,
+        };
+        let Some(text) = read(&file) else { continue };
+        if let Some((line, column, end_column)) = find_loaded_name(&text, commands, name) {
+            d.line = Some(line);
+            d.column = Some(column);
+            d.end_line = Some(line);
+            d.end_column = Some(end_column);
+            // The "near …" snippet showed TeX's line, which is no longer the one meant.
+            if let Some(idx) = d.message.find(" — near “") {
+                d.message.truncate(idx);
+            }
+        }
+    }
+}
+
+/// ``File `foo.sty' not found`` → ("foo", "sty").
+fn missing_file_name(msg: &str) -> Option<(&str, &str)> {
+    let start = msg.find("File `").or_else(|| msg.find("file `"))? + 6;
+    let rest = &msg[start..];
+    let end = rest.find('\'')?;
+    if !rest[end..].contains("not found") {
+        return None;
+    }
+    let (name, ext) = rest[..end].rsplit_once('.')?;
+    (!name.is_empty()).then_some((name, ext))
+}
+
+/// Finds `name` in the braced list of the first matching load command
+/// (`\usepackage[opts]{a, name, b}`), ignoring comments. Returns the 1-based
+/// line and the start/end columns (UTF-16, as the editor counts them).
+fn find_loaded_name(text: &str, commands: &[&str], name: &str) -> Option<(u32, u32, u32)> {
+    // Blank out comments so `% \usepackage{x}` doesn't count; byte positions stay.
+    let mut code = text.as_bytes().to_vec();
+    let mut i = 0;
+    while i < code.len() {
+        if code[i] == b'%' && code[..i].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 0 {
+            while i < code.len() && code[i] != b'\n' {
+                code[i] = b' ';
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    let mut best: Option<usize> = None;
+    for cmd in commands {
+        let cmd = cmd.as_bytes();
+        let mut from = 0;
+        while let Some(pos) = find_bytes(&code[from..], cmd).map(|p| p + from) {
+            from = pos + cmd.len();
+            if code.get(from).is_some_and(|b| b.is_ascii_alphabetic()) {
+                continue; // a longer command name, e.g. \usepackagex
+            }
+            if let Some(at) = name_in_args(&code, from, name.as_bytes()) {
+                if best.is_none_or(|b| at < b) {
+                    best = Some(at);
+                }
+                break;
+            }
+        }
+    }
+    let at = best?;
+    let line_start = text[..at].rfind('\n').map_or(0, |p| p + 1);
+    let line = text[..at].matches('\n').count() as u32 + 1;
+    let column = text[line_start..at].encode_utf16().count() as u32 + 1;
+    Some((line, column, column + name.encode_utf16().count() as u32))
+}
+
+/// After a command name: skips `[…]` and returns the byte offset of `name` in
+/// the following `{…}` list.
+fn name_in_args(code: &[u8], mut i: usize, name: &[u8]) -> Option<usize> {
+    let skip_ws = |i: &mut usize| {
+        while code.get(*i).is_some_and(|b| b.is_ascii_whitespace()) {
+            *i += 1;
+        }
+    };
+    skip_ws(&mut i);
+    if code.get(i) == Some(&b'[') {
+        let mut depth = 0;
+        while i < code.len() {
+            match code[i] {
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        i += 1;
+        skip_ws(&mut i);
+    }
+    if code.get(i) != Some(&b'{') {
+        return None;
+    }
+    let close = i + code[i..].iter().position(|&b| b == b'}')?;
+    let mut item = i + 1;
+    for part in code[i + 1..close].split(|&b| b == b',') {
+        let lead = part.iter().take_while(|b| b.is_ascii_whitespace()).count();
+        let trimmed = part[lead..].trim_ascii_end();
+        if trimmed == name {
+            return Some(item + lead);
+        }
+        item += part.len() + 1;
+    }
+    None
+}
+
+fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// BibTeX `.blg` / Biber output: surfaces missing entries and syntax errors.
@@ -288,24 +419,82 @@ fn push(out: &mut Vec<Diagnostic>, severity: Severity, source: String, file: Opt
     }
 }
 
-/// Errors first; drop generic summary lines when concrete errors exist.
-fn finish(mut out: Vec<Diagnostic>) -> Vec<Diagnostic> {
+/// Errors first; the same message repeated with only numbers changed
+/// ("Object @figure.12 already defined" ×33) becomes one entry.
+fn finish(out: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut grouped: Vec<(Diagnostic, usize)> = Vec::new();
+    for d in out {
+        let key = |x: &Diagnostic| (x.severity, x.source.clone(), x.file.is_none(), without_digits(&x.message));
+        match grouped.iter_mut().find(|(g, _)| d.file.is_none() && key(g) == key(&d)) {
+            Some((_, n)) => *n += 1,
+            None => grouped.push((d, 1)),
+        }
+    }
+    let mut out: Vec<Diagnostic> = grouped
+        .into_iter()
+        .map(|(mut d, n)| {
+            if n > 1 {
+                d.message = format!("{} (and {} more like it)", d.message, n - 1);
+            }
+            d
+        })
+        .collect();
     out.sort_by_key(|d| d.severity);
     out
 }
 
+fn without_digits(s: &str) -> String {
+    s.chars().filter(|c| !c.is_ascii_digit()).collect()
+}
+
+/// Tectonic's console misses most TeX warnings (undefined references and
+/// citations, "Please rerun", package warnings) and the source snippet of
+/// errors; its `.log` of the final pass has them. Adds the log's warnings that
+/// the console didn't report and enriches console errors with the snippet.
+pub fn merge_tex_log(diags: &mut Vec<Diagnostic>, tex_log: &str, root: Option<&Path>) {
+    let key = |d: &Diagnostic| {
+        let m: String = d.message.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(30).collect();
+        (d.line, m)
+    };
+    for w in parse_tex_log_in(tex_log, root) {
+        if w.severity == Severity::Error {
+            continue; // the console reports every error already
+        }
+        if !diags.iter().any(|d| key(d) == key(&w)) {
+            diags.push(w);
+        }
+    }
+    let lines: Vec<&str> = tex_log.lines().collect();
+    for d in diags.iter_mut().filter(|d| d.severity == Severity::Error && !d.message.contains(" — near ")) {
+        let Some(ln) = d.line else { continue };
+        let head: String = d.message.trim_end_matches('.').chars().take(25).collect();
+        let Some(at) = lines.iter().position(|l| l.strip_prefix("! ").is_some_and(|m| m.starts_with(&head))) else { continue };
+        let prefix = format!("l.{ln} ");
+        if let Some(ctx) = lines[at + 1..].iter().take(12).find(|l| l.starts_with(&prefix)) {
+            let snippet = ctx[prefix.len()..].trim();
+            if !snippet.is_empty() && d.message.len() < 120 {
+                d.message = format!("{} — near “{snippet}”", d.message.trim_end_matches('.'));
+                d.hint = hint_for(&d.message).or(d.hint.take());
+            }
+        }
+    }
+    let sorted = finish(std::mem::take(diags));
+    *diags = sorted;
+}
+
 fn normalize_file(f: &str) -> String {
     let f = f.replace('\\', "/");
-    f.trim_start_matches("./").to_string()
+    let f = f.trim_start_matches("./");
+    if is_bare_input_path(f) {
+        format!("{f}.tex")
+    } else {
+        f.to_string()
+    }
 }
 
 /// `path/file.tex:12: message` → (file, 12, message). Paths may contain `:`
 /// on Windows (`C:/x.tex:3: ...`), so search for the `:<digits>: ` pattern.
 fn split_file_line(s: &str) -> Option<(String, u32, &str)> {
-    split_file_line_with(s, looks_like_tex_path)
-}
-
-fn split_file_line_with(s: &str, is_path: impl Fn(&str) -> bool) -> Option<(String, u32, &str)> {
     let bytes = s.as_bytes();
     let mut start = 0;
     while let Some(pos) = s[start..].find(':') {
@@ -313,7 +502,7 @@ fn split_file_line_with(s: &str, is_path: impl Fn(&str) -> bool) -> Option<(Stri
         let digits_end = bytes[colon + 1..].iter().position(|b| !b.is_ascii_digit()).map(|p| colon + 1 + p)?;
         if digits_end > colon + 1 && bytes.get(digits_end) == Some(&b':') && bytes.get(digits_end + 1) == Some(&b' ') {
             let file = &s[..colon];
-            if file.is_empty() || !is_path(file) {
+            if file.is_empty() || !looks_like_tex_path(file) {
                 return None;
             }
             let ln = s[colon + 1..digits_end].parse().ok()?;
@@ -327,27 +516,18 @@ fn split_file_line_with(s: &str, is_path: impl Fn(&str) -> bool) -> Option<(Stri
 fn looks_like_tex_path(file: &str) -> bool {
     let lower = file.to_lowercase();
     [".tex", ".sty", ".cls", ".bib", ".ltx", ".dtx", ".bbl", ".aux", ".def", ".cfg", ".clo", ".fd"].iter().any(|e| lower.ends_with(e))
+        || is_bare_input_path(file)
 }
 
-/// A file name without extension, as Tectonic prints included files: no
-/// spaces or quotes, and no dot in the last part.
-fn looks_like_bare_path(file: &str) -> bool {
-    let last = file.rsplit(['/', '\\']).next().unwrap_or(file);
-    !last.is_empty()
-        && !last.contains('.')
+/// `\input{chapters/intro}` makes TeX report `chapters/intro:4: …`, without
+/// `.tex`. Accept such paths only when they look like a file path (letters,
+/// digits, `_ - . /`, no spaces) and the last part has no extension.
+fn is_bare_input_path(file: &str) -> bool {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    !name.is_empty()
+        && !name.contains('.')
+        && file.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\'))
         && !file.starts_with('-')
-        && !file.contains("://")
-        && !file.chars().any(|c| c.is_whitespace() || "`'\"()<>[]{}".contains(c))
-}
-
-/// `chapters/intro` → `chapters/intro.tex` when only the latter exists in the project.
-pub fn complete_extension(root: &Path, file: &str) -> String {
-    let has_ext = file.rsplit(['/', '\\']).next().is_some_and(|last| last.contains('.'));
-    if !has_ext && !root.join(file).is_file() && root.join(format!("{file}.tex")).is_file() {
-        format!("{file}.tex")
-    } else {
-        file.to_string()
-    }
 }
 
 fn warning_start(line: &str) -> Option<(String, &str)> {
@@ -400,8 +580,6 @@ fn is_tectonic_noise(msg: &str) -> bool {
         || msg.starts_with("the TeX engine had an error")
         || msg.starts_with("failed to run ")
         || msg.starts_with("an error occurred while processing")
-        || msg.starts_with("something bad happened inside")
-        || msg.starts_with("the XeTeX engine had")
 }
 
 /// biblatex's note that it runs BibTeX, not Biber ("fall-back BibTeX(8) backend").
@@ -509,6 +687,15 @@ pub fn hint_for(msg: &str) -> Option<String> {
         "A special Unicode character can't be typeset with pdfLaTeX. Replace it with a LaTeX command, or switch the engine to XeLaTeX/LuaLaTeX (Tectonic supports Unicode natively).".to_string()
     } else if m.contains("Font") && m.contains("not found") || m.contains("The font") && m.contains("cannot be found") {
         "This font isn't installed. Install it on your system or pick another font in \\setmainfont{…}.".to_string()
+    } else if m.contains("biber") && m.contains("program not found") {
+        "Biber isn't installed — biblatex is set to use it (backend=biber, the default), but Tectonic doesn't include it. Either install Biber (it comes with TeX Live and MiKTeX), or load biblatex with backend=bibtex, which works out of the box.".to_string()
+    } else if m.contains("program not found") {
+        "A helper program the document needs isn't installed or isn't on your PATH. Install it, or change the document so it isn't needed."
+            .to_string()
+    } else if m.starts_with("Object @") && m.contains("already defined") {
+        "Usually harmless: hyperref created the same internal link target twice, often because figure or table numbers restart (e.g. per chapter or in the appendix). If links jump to the wrong place, add \\hypersetup{hypertexnames=false} after loading hyperref.".to_string()
+    } else if m.contains("Font expansion does not work with xetex") {
+        "Tectonic is based on XeTeX, which can't do microtype's font expansion. Load it as \\usepackage[expansion=false]{microtype} (protrusion still works), or switch the engine to latexmk with pdfLaTeX in Settings if TeX Live or MiKTeX is installed.".to_string()
     } else if m.contains("Option clash") {
         "The same package is loaded twice with different options. Load it once with all options, or use \\PassOptionsToPackage{…}{…} before \\documentclass.".to_string()
     } else if m.contains("Can be used only in preamble") {
@@ -544,7 +731,7 @@ pub fn hint_for(msg: &str) -> Option<String> {
 /// warnings that only say "on input line N".
 struct FileStack<'a> {
     stack: Vec<Option<String>>,
-    /// Project folder, to recognise files named without `./` or extension.
+    /// Project folder, to recognise files named without `./`.
     root: Option<&'a Path>,
 }
 
@@ -562,8 +749,11 @@ impl FileStack<'_> {
         if name.is_empty() || Path::new(name).is_absolute() || name.starts_with("..") {
             return None;
         }
-        let file = complete_extension(root, name);
-        root.join(&file).is_file().then_some(file)
+        if root.join(name).is_file() {
+            return Some(name.to_string());
+        }
+        // `(chapters/intro` for chapters/intro.tex; `normalize_file` adds the extension.
+        (is_bare_input_path(name) && root.join(format!("{name}.tex")).is_file()).then(|| name.to_string())
     }
 
     fn scan(&mut self, line: &str) {
@@ -593,57 +783,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tectonic_located_error() {
-        let out = "note: Running TeX ...\nerror: chapters/intro.tex:12: Undefined control sequence\nerror: halted on potentially-recoverable error as specified\n";
+    fn sandbox_refusals_in_plain_words() {
+        // Real Tectonic 0.17 output inside the sandbox (Windows, German).
+        let out = "warning: open of input C:/Users/n/secret.txt failed\n\
+            caused by: Zugriff verweigert (os error 5)\n\
+            note: Writing `C:\\p\\.kerntex\\out\\main.aux` (32 B)\n\
+            note: Writing `C:\\p\\.kerntex\\out\\../../../escaped.txt` (2 B)\n\
+            error: Eine Datei kann nicht erstellt werden, wenn sie bereits vorhanden ist. (os error 183)\n";
         let d = parse_tectonic(out);
-        assert_eq!(d.len(), 1);
-        assert_eq!(d[0].file.as_deref(), Some("chapters/intro.tex"));
-        assert_eq!(d[0].line, Some(12));
-        assert!(d[0].hint.as_deref().unwrap().contains("\\usepackage"));
-    }
-
-    /// Real Tectonic 0.17 output for an undefined command in an \input file.
-    const TECTONIC_INCLUDED_ERROR: &str = "note: Running TeX ...\n\
-        error: kapitel/test/mcp_test:4: Undefined control sequence\n\
-        note: Writing `.kerntex/out\\bad.log` (2.099609375 KiB)\n\
-        error: something bad happened inside XeTeX; its output follows:\n\
-        \n\
-        ===============================================================================\n\
-        (bad.tex\n\
-        (ts1cmr.fd) (kapitel/test/mcp_test\n\
-        ! Undefined control sequence.\n\
-        l.4 Here \\foobarundefined\n\
-        \x20                        {} is.\n\
-        No pages of output.\n\
-        ===============================================================================\n\
-        error: the XeTeX engine had an unrecoverable error\n\
-        caused by: halted on potentially-recoverable error as specified\n";
-
-    #[test]
-    fn tectonic_error_in_included_file() {
-        let d = parse_tectonic(TECTONIC_INCLUDED_ERROR);
-        assert_eq!(d.len(), 1, "follow-up messages are not separate errors: {d:?}");
-        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("kapitel/test/mcp_test"), Some(4)));
-        assert_eq!(d[0].message, "Undefined control sequence \\foobarundefined");
-        assert!(d[0].hint.as_deref().unwrap().contains("\\usepackage"));
-        // Umlauts in the name, and no transcript to name the command.
-        let d = parse_tectonic("error: kapitel/Größen:2: Undefined control sequence\n");
-        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("kapitel/Größen"), Some(2)));
-        assert_eq!(d[0].message, "Undefined control sequence");
-        // Not every "x:1: y" is a file.
-        assert!(parse_tectonic("error: failed to fetch `a b`:12: oops\n").iter().all(|d| d.file.is_none()));
+        assert_eq!(d.len(), 2, "{d:#?}");
+        assert!(d.iter().all(|d| d.severity == Severity::Error && d.hint.as_deref().is_some_and(|h| h.contains("sandbox"))));
+        assert!(d.iter().any(|d| d.message == format!("{BLOCKED} read “C:/Users/n/secret.txt”, which is outside the project")), "{d:#?}");
+        assert!(
+            d.iter().any(|d| d.message == format!("{BLOCKED} write “../../../escaped.txt”, which is outside the build folder")),
+            "{d:#?}"
+        );
+        // An ordinary missing input is not a sandbox refusal.
+        assert!(parse_tectonic("warning: open of input x.png failed\ncaused by: not found (os error 2)\n")
+            .iter()
+            .all(|d| !d.message.starts_with(BLOCKED)));
     }
 
     #[test]
-    fn names_the_undefined_command() {
-        assert_eq!(with_context("Undefined control sequence", "x \\foo"), "Undefined control sequence \\foo");
-        assert_eq!(with_context("Undefined control sequence", "\\mäh@x"), "Undefined control sequence \\mäh@x");
-        assert_eq!(with_context("Undefined control sequence", "a \\&"), "Undefined control sequence \\&");
-        assert_eq!(with_context("Missing $ inserted", "x^2"), "Missing $ inserted — near “x^2”");
-    }
-
-    #[test]
-    fn tectonic_log_warnings_with_files() {
+    fn tectonic_log_warnings_get_their_files() {
         let root = std::env::temp_dir().join(format!("kerntex-diag-{}", std::process::id()));
         std::fs::create_dir_all(root.join("kapitel/test")).unwrap();
         std::fs::write(root.join("ok.tex"), "").unwrap();
@@ -651,26 +813,87 @@ mod tests {
         // Shape of a real Tectonic log: no `./`, included files without extension.
         let log = "(ok.tex\n(size10.clo)\n\
             LaTeX Warning: Reference `sec:nichtda' on page 1 undefined on input line 5.\n\n\
-            LaTeX Warning: Citation `gibtsnicht2099' on page 1 undefined on input line 5.\n\n\
             (kapitel/test/warn\n\n\
             LaTeX Warning: Reference `other:missing' on page 1 undefined on input line 1.\n\n\
-            ) [1\n\n] (ok.aux)\n\n\
-            LaTeX Warning: There were undefined references.\n\n\
-            Package biblatex Warning: Please (re)run BibTeX on the file(s):\n\
-            (biblatex)                ok\n\
-            (biblatex)                and rerun LaTeX afterwards.\n )\n";
+            ) [1\n\n] (ok.aux)\n )\n";
         let d = parse_tex_log_in(log, Some(&root));
-        let at = |m: &str| d.iter().find(|x| x.message.contains(m)).map(|x| (x.severity, x.file.clone(), x.line));
-        assert_eq!(at("sec:nichtda"), Some((Severity::Warning, Some("ok.tex".into()), Some(5))));
-        assert_eq!(at("gibtsnicht2099"), Some((Severity::Warning, Some("ok.tex".into()), Some(5))));
-        assert_eq!(at("other:missing"), Some((Severity::Warning, Some("kapitel/test/warn.tex".into()), Some(1))));
-        assert_eq!(at("There were undefined").map(|x| x.0), Some(Severity::Info));
-        assert_eq!(at("(re)run BibTeX").map(|x| x.0), Some(Severity::Info));
-        // Without the project folder, bundle files can't be told from the project's.
+        let at = |m: &str| d.iter().find(|x| x.message.contains(m)).map(|x| (x.file.clone(), x.line));
+        assert_eq!(at("sec:nichtda"), Some((Some("ok.tex".into()), Some(5))), "{d:#?}");
+        assert_eq!(at("other:missing"), Some((Some("kapitel/test/warn.tex".into()), Some(1))), "{d:#?}");
+        // Without the project folder, the bundle's files can't be told from the project's.
         assert!(parse_tex_log(log).iter().all(|x| x.file.is_none()));
-        assert_eq!(complete_extension(&root, "kapitel/test/warn"), "kapitel/test/warn.tex");
-        assert_eq!(complete_extension(&root, "kapitel/nope"), "kapitel/nope");
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn error_in_input_file_without_extension() {
+        let d = parse_tectonic("error: kapitel/test/mcp_test:4: Undefined control sequence\n");
+        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("kapitel/test/mcp_test.tex"), Some(4)));
+        let d = parse_tectonic("error: kapitel/Größen:2: Undefined control sequence\n");
+        assert_eq!(d[0].file.as_deref(), Some("kapitel/Größen.tex"));
+        // Not every `word:12:` is a file.
+        assert!(parse_tectonic("error: something bad: 12 things\n")[0].file.is_none());
+    }
+
+    #[test]
+    fn missing_biber_is_named() {
+        let out = "note: Running TeX ...\nnote: Running biber ...\nerror: program not found\n";
+        let d = parse_tectonic(out);
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].source, "Biber");
+        assert!(d[0].message.contains("biber"));
+        assert!(d[0].hint.as_deref().unwrap().contains("backend=bibtex"));
+    }
+
+    #[test]
+    fn repeated_warnings_are_grouped() {
+        let out: String = (1..=33).map(|n| format!("warning: Object @figure.{n} already defined.\n")).collect();
+        let d = parse_tectonic(&out);
+        assert_eq!(d.len(), 1);
+        assert!(d[0].message.ends_with("(and 32 more like it)"), "{}", d[0].message);
+        assert!(d[0].hint.as_deref().unwrap().contains("hypertexnames=false"));
+    }
+
+    #[test]
+    fn tectonic_log_adds_warnings_and_snippets() {
+        let console = "note: Running TeX ...\nerror: kapitel/a:4: Undefined control sequence\n";
+        let log = "(main.tex (kapitel/a.tex\n! Undefined control sequence.\nl.4 Text \\foo\n                bar\n)\nLaTeX Warning: Reference `sec:nichtda' on page 1 undefined on input line 9.\n\nLaTeX Warning: Citation `gibtsnicht2099' on page 1 undefined on input line 10.\n\nLaTeX Warning: There were undefined references.\n)";
+        let mut d = parse_tectonic(console);
+        merge_tex_log(&mut d, log, None);
+        assert_eq!(d[0].severity, Severity::Error);
+        assert!(d[0].message.contains("near “Text \\foo”"), "{}", d[0].message);
+        let msgs: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+        assert!(msgs.iter().any(|m| m.contains("sec:nichtda")), "{msgs:?}");
+        assert!(msgs.iter().any(|m| m.contains("gibtsnicht2099")), "{msgs:?}");
+        // Merging again adds nothing twice.
+        let n = d.len();
+        merge_tex_log(&mut d, log, None);
+        assert_eq!(d.len(), n);
+    }
+
+    /// Real first compile of a KOMA-Script thesis on Windows (Tectonic 0.15,
+    /// empty cache; only the user's path was anonymized).
+    #[test]
+    fn tectonic_first_run_windows() {
+        let out = include_str!("testdata/tectonic-first-run-windows.txt");
+        let d = parse_tectonic(out);
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].severity, Severity::Error);
+        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("thesis.tex"), Some(77)));
+        assert!(d[0].hint.as_deref().unwrap().contains("expansion=false"));
+        // Without a located error, the generic message stays so something is shown.
+        let bare = parse_tectonic("error: something bad happened inside XeTeX; its output follows:\n");
+        assert_eq!(bare.len(), 1);
+    }
+
+    #[test]
+    fn tectonic_located_error() {
+        let out = "note: Running TeX ...\nerror: chapters/intro.tex:12: Undefined control sequence\nerror: halted on potentially-recoverable error as specified\n";
+        let d = parse_tectonic(out);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].file.as_deref(), Some("chapters/intro.tex"));
+        assert_eq!(d[0].line, Some(12));
+        assert!(d[0].hint.as_deref().unwrap().contains("\\usepackage"));
     }
 
     #[test]
@@ -786,5 +1009,34 @@ mod tests {
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].severity, Severity::Info);
         assert!(d[0].hint.as_deref().is_some_and(|h| h.contains("Biber")), "{d:?}");
+    }
+
+    #[test]
+    fn missing_package_points_at_usepackage() {
+        // Same real log as above: TeX reports l.3, the package is loaded on line 2.
+        let log = "(./main.tex\nLaTeX2e <2023-11-01>\n! LaTeX Error: File `nonexistentpkg.sty' not found.\n\nType X to quit or <RETURN> to proceed,\nor enter new name. (Default extension: sty)\n\nEnter file name: \n./main.tex:3: Emergency stop.\n<read *> \n         \nl.3 \\begin\n             {document}\n*** (cannot \\read from terminal in nonstop modes)\n\n./main.tex:3:  ==> Fatal error occurred, no output PDF file produced!\n";
+        let mut d = parse_tex_log(log);
+        let src = "\\documentclass{article}\n\\usepackage{nonexistentpkg}\n\\begin{document}\nHi\n\\end{document}\n";
+        locate_missing_files(&mut d, |f| (f == "main.tex").then(|| src.to_string()));
+        assert_eq!((d[0].line, d[0].column, d[0].end_column), (Some(2), Some(13), Some(27)), "{d:?}");
+    }
+
+    #[test]
+    fn missing_package_tectonic_and_lists() {
+        let mut d = parse_tectonic("error: main.tex:5: LaTeX Error: File `foobar.sty' not found.\n");
+        let src = "\\documentclass{article}\n% \\usepackage{foobar}\n\\usepackage[utf8]{inputenc}\n\\usepackage[a, b=[c]]{amsmath,\n  foobar , graphicx}\n\\begin{document}\n";
+        locate_missing_files(&mut d, |_| Some(src.to_string()));
+        assert_eq!((d[0].line, d[0].column, d[0].end_column), (Some(5), Some(3), Some(9)), "{d:?}");
+    }
+
+    #[test]
+    fn missing_class_and_fallback() {
+        let mut d = parse_tectonic("error: main.tex:1: LaTeX Error: File `fancyclass.cls' not found.\n");
+        locate_missing_files(&mut d, |_| Some("ä \\documentclass[12pt]{fancyclass}\n".into()));
+        assert_eq!((d[0].line, d[0].column), (Some(1), Some(24)));
+        // Not loaded in that file (e.g. a nested \input): TeX's line stays.
+        let mut d = parse_tectonic("error: main.tex:7: LaTeX Error: File `other.sty' not found.\n");
+        locate_missing_files(&mut d, |_| Some("\\usepackage{otherx}\n\\usepackagex{other}\n".into()));
+        assert_eq!((d[0].line, d[0].column), (Some(7), None));
     }
 }

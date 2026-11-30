@@ -5,7 +5,7 @@
 //! single gate that turns them into absolute paths and refuses anything
 //! that would escape the project folder.
 
-use super::error::{AppError, ErrorSource, Result};
+use super::error::{AppError, ErrorSource, Result, CHANGED_ON_DISK, DELETED_ON_DISK};
 use super::settings::{self, BuildHints, ProjectSettings};
 use serde::Serialize;
 use std::fs;
@@ -14,7 +14,7 @@ use std::path::{Component, Path, PathBuf};
 /// Folder KernTeX writes build output into (inside the project).
 pub const BUILD_DIR: &str = ".kerntex";
 
-const SKIP_DIRS: &[&str] = &[".git", ".svn", "node_modules", BUILD_DIR, ".vscode", ".idea"];
+pub(crate) const SKIP_DIRS: &[&str] = &[".git", ".svn", "node_modules", BUILD_DIR, ".vscode", ".idea"];
 
 /// Files LaTeX generates; shown dimmed in the tree, dropped by "clean" export.
 pub const AUX_EXTENSIONS: &[&str] = &[
@@ -79,15 +79,18 @@ pub fn is_generated(name: &str) -> bool {
     AUX_EXTENSIONS.iter().any(|ext| lower.ends_with(&format!(".{ext}")))
 }
 
-/// Turns a project-relative path into an absolute one, rejecting absolute
-/// paths and `..` so nothing outside the project can be touched.
+/// Turns a project-relative path into an absolute one. `..` is resolved by
+/// name (`chapters/../main.tex` is `main.tex`); absolute paths and anything
+/// that would leave the project folder are refused.
 pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
-    let rel_path = Path::new(rel);
-    let mut out = root.to_path_buf();
-    for comp in rel_path.components() {
+    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
+    for comp in Path::new(rel).components() {
         match comp {
-            Component::Normal(c) => out.push(c),
+            Component::Normal(c) => parts.push(c),
             Component::CurDir => {}
+            Component::ParentDir if !parts.is_empty() => {
+                parts.pop();
+            }
             _ => {
                 return Err(AppError::new(ErrorSource::App, "Path outside the project was refused")
                     .detail(rel.to_string())
@@ -95,7 +98,37 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
             }
         }
     }
+    let mut out = root.to_path_buf();
+    out.extend(parts);
     Ok(out)
+}
+
+/// Names Windows can't store (and that sync tools and Overleaf choke on).
+/// On Windows, `a:b` would even create a hidden stream on a file `a`.
+pub fn check_new_name(rel: &str) -> Result<()> {
+    const RESERVED: &[&str] = &[
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4",
+        "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+    for part in rel.split(['/', '\\']).filter(|p| !p.is_empty() && *p != "." && *p != "..") {
+        let bad_char = part.chars().find(|c| matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control());
+        let stem = part.split('.').next().unwrap_or(part).to_lowercase();
+        let problem = if let Some(c) = bad_char {
+            Some(format!("contains “{}”", if c.is_control() { "a control character".to_string() } else { c.to_string() }))
+        } else if RESERVED.contains(&stem.as_str()) {
+            Some(format!("“{stem}” is a reserved name on Windows"))
+        } else if part.ends_with('.') || part.ends_with(' ') {
+            Some("ends with a dot or space".to_string())
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            return Err(AppError::new(ErrorSource::FileSystem, format!("“{part}” isn't a valid file name"))
+                .detail(format!("The name {problem}."))
+                .hint("Use letters, digits, - and _ (e.g. chapter-2.tex). Avoid : * ? \" < > | — Windows doesn't allow them."));
+        }
+    }
+    Ok(())
 }
 
 pub fn to_rel(root: &Path, abs: &Path) -> Option<String> {
@@ -257,10 +290,33 @@ fn collect_tex(nodes: &[FileNode], out: &mut Vec<String>) {
 pub fn read_text(root: &Path, rel: &str) -> Result<String> {
     let abs = resolve(root, rel)?;
     let bytes = fs::read(&abs).map_err(|e| AppError::io("open", &abs, e))?;
+    if let Some(kind) = binary_kind(&bytes) {
+        return Err(AppError::new(ErrorSource::FileSystem, format!("“{rel}” is a binary file ({kind}), not text"))
+            .hint("Images and PDFs can be used from LaTeX (e.g. \\includegraphics), but not opened as text."));
+    }
     String::from_utf8(bytes).map_err(|_| {
         AppError::new(ErrorSource::FileSystem, format!("“{rel}” isn't a text file"))
             .hint("KernTeX can only edit UTF-8 text. If this is an older Latin-1 file, convert it to UTF-8 (most editors offer “Save with encoding”).")
     })
+}
+
+/// What kind of binary file `bytes` is, by its signature or a NUL byte.
+fn binary_kind(bytes: &[u8]) -> Option<&'static str> {
+    const SIGNATURES: &[(&[u8], &str)] = &[
+        (b"\x89PNG", "PNG image"),
+        (b"\xff\xd8\xff", "JPEG image"),
+        (b"GIF8", "GIF image"),
+        (b"%PDF", "PDF"),
+        (b"PK\x03\x04", "ZIP archive"),
+        (b"\x1f\x8b", "gzip archive"),
+        (b"RIFF", "RIFF/WebP file"),
+        (b"II*\0", "TIFF image"),
+        (b"MM\0*", "TIFF image"),
+    ];
+    if let Some((_, kind)) = SIGNATURES.iter().find(|(sig, _)| bytes.starts_with(sig)) {
+        return Some(kind);
+    }
+    bytes.iter().take(8192).any(|&b| b == 0).then_some("unknown format")
 }
 
 /// Atomic write: temp file + rename, so a crash never leaves a half-written file.
@@ -277,7 +333,45 @@ pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {
     })
 }
 
+/// Short fingerprint of a file's content: byte length plus FNV-1a (32 bit).
+/// The UI computes the same tag (`contentTag` in `workspace.svelte.ts`) for the
+/// text it loaded, so a save can tell whether the file changed in between.
+pub fn content_tag(bytes: &[u8]) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for &b in bytes {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("{}-{h:08x}", bytes.len())
+}
+
+/// Like [`write_text`], but refuses to overwrite a file that changed (or was
+/// deleted) on disk since it was loaded. `expected` is the [`content_tag`] of
+/// the text the editor started from; `None` saves unconditionally ("Keep mine").
+pub fn write_text_checked(root: &Path, rel: &str, content: &str, expected: Option<&str>) -> Result<()> {
+    if let Some(expected) = expected {
+        let abs = resolve(root, rel)?;
+        match fs::read(&abs) {
+            Ok(bytes) if content_tag(&bytes) != expected => {
+                return Err(AppError::new(ErrorSource::FileSystem, format!("“{rel}” was changed outside KernTeX"))
+                    .detail("Saving would overwrite those changes, so KernTeX didn't save.")
+                    .hint("Choose which version to keep: compare them, keep yours, or load the version on disk.")
+                    .code(CHANGED_ON_DISK))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(AppError::new(ErrorSource::FileSystem, format!("“{rel}” was deleted outside KernTeX"))
+                    .detail("KernTeX didn't save, so the file stays deleted for now.")
+                    .hint("Keep your version to save it again, or close the file.")
+                    .code(DELETED_ON_DISK))
+            }
+            _ => {}
+        }
+    }
+    write_text(root, rel, content)
+}
+
 pub fn create_file(root: &Path, rel: &str) -> Result<()> {
+    check_new_name(rel)?;
     let abs = resolve(root, rel)?;
     if abs.exists() {
         return Err(AppError::io("create", &abs, std::io::ErrorKind::AlreadyExists.into()));
@@ -286,11 +380,13 @@ pub fn create_file(root: &Path, rel: &str) -> Result<()> {
 }
 
 pub fn create_dir(root: &Path, rel: &str) -> Result<()> {
+    check_new_name(rel)?;
     let abs = resolve(root, rel)?;
     fs::create_dir(&abs).map_err(|e| AppError::io("create the folder", &abs, e))
 }
 
 pub fn rename(root: &Path, from: &str, to: &str) -> Result<()> {
+    check_new_name(to)?;
     let a = resolve(root, from)?;
     let b = resolve(root, to)?;
     if b.exists() {
@@ -395,7 +491,34 @@ mod tests {
         let root = Path::new("/p");
         assert!(resolve(root, "../etc/passwd").is_err());
         assert!(resolve(root, "/etc/passwd").is_err());
+        assert!(resolve(root, "a/../../x").is_err());
         assert_eq!(resolve(root, "a/./b.tex").unwrap(), Path::new("/p/a/b.tex"));
+        assert_eq!(resolve(root, "chapters/../main.tex").unwrap(), Path::new("/p/main.tex"));
+    }
+
+    #[test]
+    fn refuses_names_windows_cant_store() {
+        for bad in ["kapitel/bad:name?.tex", "a/stream:x.tex", "CON.tex", "x/nul", "trailing.", "a\u{7}b.tex", "q\"x.tex"] {
+            assert!(check_new_name(bad).is_err(), "{bad}");
+        }
+        for good in ["kapitel/Größen.tex", "chapter-2.tex", ".gitignore", "a/../b.tex", "console.tex"] {
+            assert!(check_new_name(good).is_ok(), "{good}");
+        }
+        let root = tmp();
+        assert!(create_file(&root, "kapitel/bad:name?.tex").is_err());
+        assert!(!root.join("kapitel").exists(), "nothing left behind");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn binary_files_say_so() {
+        let root = tmp();
+        fs::write(root.join("logo.png"), b"\x89PNG\r\n\x1a\n\0\0").unwrap();
+        let e = read_text(&root, "logo.png").unwrap_err();
+        assert!(e.title.contains("binary file (PNG image)"), "{}", e.title);
+        fs::write(root.join("latin1.tex"), b"Gr\xf6\xdfe").unwrap();
+        assert!(read_text(&root, "latin1.tex").unwrap_err().hint.unwrap().contains("UTF-8"));
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]
@@ -421,6 +544,31 @@ mod tests {
         write_text(&root, "a.tex", "hällo").unwrap();
         assert_eq!(read_text(&root, "a.tex").unwrap(), "hällo");
         assert!(!root.join("a.tex.kerntex-tmp").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn checked_write_refuses_external_changes() {
+        let root = tmp();
+        write_text(&root, "a.tex", "hällo").unwrap();
+        // Same value as `contentTag("hällo")` in the frontend.
+        assert_eq!(content_tag("hällo".as_bytes()), "6-51c9743d");
+        let loaded = content_tag(b"h\xc3\xa4llo");
+        write_text_checked(&root, "a.tex", "mine", Some(&loaded)).unwrap();
+        assert_eq!(read_text(&root, "a.tex").unwrap(), "mine");
+
+        fs::write(root.join("a.tex"), "theirs").unwrap();
+        let err = write_text_checked(&root, "a.tex", "mine 2", Some(&content_tag(b"mine"))).unwrap_err();
+        assert_eq!(err.code, Some(CHANGED_ON_DISK));
+        assert_eq!(read_text(&root, "a.tex").unwrap(), "theirs", "never overwrite");
+
+        fs::remove_file(root.join("a.tex")).unwrap();
+        let err = write_text_checked(&root, "a.tex", "mine 2", Some(&content_tag(b"theirs"))).unwrap_err();
+        assert_eq!(err.code, Some(DELETED_ON_DISK));
+        assert!(!root.join("a.tex").exists());
+
+        write_text_checked(&root, "a.tex", "kept", None).unwrap();
+        assert_eq!(read_text(&root, "a.tex").unwrap(), "kept");
         fs::remove_dir_all(root).ok();
     }
 

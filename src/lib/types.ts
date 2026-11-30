@@ -7,6 +7,14 @@ export interface AppError {
   title: string;
   detail: string | null;
   hint: string | null;
+  /** Set for errors the UI handles specially. */
+  code?: "changedOnDisk" | "deletedOnDisk";
+}
+
+/** A path that changed on disk outside KernTeX (`fs://changed`). */
+export interface FsChange {
+  path: string;
+  exists: boolean;
 }
 
 export interface FileNode {
@@ -48,7 +56,7 @@ export interface Diagnostic {
   source: string;
   file: string | null;
   line: number | null;
-  /** 1-based exact position, where the engine reports it (Typst). */
+  /** 1-based exact position, where known (Typst; LaTeX missing-package errors). */
   column?: number;
   endLine?: number;
   endColumn?: number;
