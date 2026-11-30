@@ -363,7 +363,7 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
             d
         }
         Engine::Latexmk => {
-            let mut d = diagnostics::parse_tex_log(&tex_log);
+            let mut d = diagnostics::parse_tex_log_in(&tex_log, Some(&root));
             for (ext, biber) in [("blg", false), ("blg", true)] {
                 if let Ok(b) = std::fs::read_to_string(out_dir.join(format!("{stem}.{ext}"))) {
                     if b.contains("biber") == biber {
@@ -384,6 +384,7 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
         }
     }
 
+    diagnostics::mark_follow_ups(&mut diags);
     diagnostics::locate_missing_files(&mut diags, |f| project::read_text(&root, f).ok());
 
     if let Some(reason) = unsandboxed {

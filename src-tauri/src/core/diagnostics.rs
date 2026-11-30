@@ -87,7 +87,7 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
             push(&mut out, Severity::Error, "KernTeX".into(), None, None, blocked);
         } else if severity == Severity::Warning && is_font_request(rest) {
             // XeTeX reporting each font it loads, not a problem.
-        } else if let Some((file, ln, msg)) = split_file_line(rest) {
+        } else if let Some((file, ln, msg)) = split_console_line(rest) {
             message = msg.to_string();
             push(&mut out, severity, source_for(&message, "LaTeX"), Some(file), Some(ln), message);
         } else if is_program_missing(&message) {
@@ -120,11 +120,11 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
 /// `[file:line: ]Requested font "…" at 10.95pt` (also split over two lines,
 /// leaving `libertine.sty:308:` alone) and its `-> name` follow-up.
 fn is_font_request(rest: &str) -> bool {
-    let msg = split_file_line(rest).map(|(_, _, m)| m).unwrap_or(rest).trim();
+    let msg = split_console_line(rest).map(|(_, _, m)| m).unwrap_or(rest).trim();
     msg.is_empty()
         || msg.starts_with("Requested font")
         || msg.starts_with("-> ")
-        || (msg.ends_with(':') && split_file_line(&format!("{msg} x")).is_some())
+        || (msg.ends_with(':') && split_console_line(&format!("{msg} x")).is_some())
 }
 
 /// The helper program a Tectonic line says it runs or failed to run.
@@ -423,7 +423,8 @@ fn push(out: &mut Vec<Diagnostic>, severity: Severity, source: String, file: Opt
 /// ("Object @figure.12 already defined" ×33) becomes one entry.
 fn finish(out: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let mut grouped: Vec<(Diagnostic, usize)> = Vec::new();
-    for d in out {
+    for mut d in out {
+        place_generated(&mut d);
         let key = |x: &Diagnostic| (x.severity, x.source.clone(), x.file.is_none(), without_digits(&x.message));
         match grouped.iter_mut().find(|(g, _)| d.file.is_none() && key(g) == key(&d)) {
             Some((_, n)) => *n += 1,
@@ -443,6 +444,41 @@ fn finish(out: Vec<Diagnostic>) -> Vec<Diagnostic> {
     out
 }
 
+/// A file LaTeX writes itself (table of contents, list of figures …).
+fn is_generated_list(file: &str) -> bool {
+    let lower = file.to_lowercase();
+    [".toc", ".lof", ".lot", ".aux"].iter().any(|e| lower.ends_with(e))
+}
+
+/// Such a file is in the build folder, and its line numbers say nothing about
+/// the source: name it in the message instead of pointing at a source line.
+fn place_generated(d: &mut Diagnostic) {
+    let Some(file) = d.file.take_if(|f| is_generated_list(f)) else { return };
+    let line = d.line.take().map_or(String::new(), |l| format!(", line {l}"));
+    d.message = format!("{} (in the generated file {file}{line})", d.message.trim_end_matches('.'));
+    d.hint.get_or_insert_with(|| {
+        "LaTeX generates this file from your headings, captions and labels. Look for the one that causes the problem.".to_string()
+    });
+}
+
+/// After an error TeX stops early, so BibTeX and the later passes never run and
+/// references and citations that are fine look undefined. Keeps them as notes
+/// that say so. Call once all diagnostics of a build are collected.
+pub fn mark_follow_ups(diags: &mut [Diagnostic]) {
+    if !diags.iter().any(|d| d.severity == Severity::Error) {
+        return;
+    }
+    for d in diags.iter_mut() {
+        let m = &d.message;
+        let unresolved = ["Reference `", "Citation ", "LaTeX Warning: Reference `", "LaTeX Warning: Citation ", "There were undefined "];
+        if d.severity == Severity::Warning && unresolved.iter().any(|p| m.starts_with(p)) && m.contains("undefined") {
+            d.severity = Severity::Info;
+            d.hint = Some("Probably only a follow-up: the build stopped at an error before references and citations were resolved. Fix the errors and compile again.".to_string());
+        }
+    }
+    diags.sort_by_key(|d| d.severity);
+}
+
 fn without_digits(s: &str) -> String {
     s.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
@@ -453,7 +489,11 @@ fn without_digits(s: &str) -> String {
 /// the console didn't report and enriches console errors with the snippet.
 pub fn merge_tex_log(diags: &mut Vec<Diagnostic>, tex_log: &str, root: Option<&Path>) {
     let key = |d: &Diagnostic| {
-        let m: String = d.message.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(30).collect();
+        // The log's box warnings are cut before "in paragraph at lines …".
+        let said = d.message.split(" in paragraph").next().unwrap_or_default();
+        let said = said.split(" in alignment").next().unwrap_or_default().split(" detected at").next().unwrap_or_default();
+        let said = said.split(" (in the generated file").next().unwrap_or_default();
+        let m: String = said.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(30).collect();
         (d.line, m)
     };
     for w in parse_tex_log_in(tex_log, root) {
@@ -485,7 +525,7 @@ pub fn merge_tex_log(diags: &mut Vec<Diagnostic>, tex_log: &str, root: Option<&P
 fn normalize_file(f: &str) -> String {
     let f = f.replace('\\', "/");
     let f = f.trim_start_matches("./");
-    if is_bare_input_path(f) {
+    if is_bare_input_path(f, true) {
         format!("{f}.tex")
     } else {
         f.to_string()
@@ -495,6 +535,18 @@ fn normalize_file(f: &str) -> String {
 /// `path/file.tex:12: message` → (file, 12, message). Paths may contain `:`
 /// on Windows (`C:/x.tex:3: ...`), so search for the `:<digits>: ` pattern.
 fn split_file_line(s: &str) -> Option<(String, u32, &str)> {
+    split_path_line(s, false)
+}
+
+/// [`split_file_line`] for Tectonic's console, where the text after `error: ` /
+/// `warning: ` starts with the path: there an included file may also have spaces
+/// and no extension (`chapters/my intro:4: …`). Not safe for log lines, which
+/// quote the document's text.
+fn split_console_line(s: &str) -> Option<(String, u32, &str)> {
+    split_path_line(s, true)
+}
+
+fn split_path_line(s: &str, spaces: bool) -> Option<(String, u32, &str)> {
     let bytes = s.as_bytes();
     let mut start = 0;
     while let Some(pos) = s[start..].find(':') {
@@ -502,7 +554,7 @@ fn split_file_line(s: &str) -> Option<(String, u32, &str)> {
         let digits_end = bytes[colon + 1..].iter().position(|b| !b.is_ascii_digit()).map(|p| colon + 1 + p)?;
         if digits_end > colon + 1 && bytes.get(digits_end) == Some(&b':') && bytes.get(digits_end + 1) == Some(&b' ') {
             let file = &s[..colon];
-            if file.is_empty() || !looks_like_tex_path(file) {
+            if file.is_empty() || !(looks_like_tex_path(file) || spaces && is_bare_input_path(file, true)) {
                 return None;
             }
             let ln = s[colon + 1..digits_end].parse().ok()?;
@@ -515,19 +567,21 @@ fn split_file_line(s: &str) -> Option<(String, u32, &str)> {
 
 fn looks_like_tex_path(file: &str) -> bool {
     let lower = file.to_lowercase();
-    [".tex", ".sty", ".cls", ".bib", ".ltx", ".dtx", ".bbl", ".aux", ".def", ".cfg", ".clo", ".fd"].iter().any(|e| lower.ends_with(e))
-        || is_bare_input_path(file)
+    [".tex", ".sty", ".cls", ".bib", ".ltx", ".dtx", ".bbl", ".def", ".cfg", ".clo", ".fd"].iter().any(|e| lower.ends_with(e))
+        || is_generated_list(file)
+        || is_bare_input_path(file, false)
 }
 
 /// `\input{chapters/intro}` makes TeX report `chapters/intro:4: …`, without
 /// `.tex`. Accept such paths only when they look like a file path (letters,
-/// digits, `_ - . /`, no spaces) and the last part has no extension.
-fn is_bare_input_path(file: &str) -> bool {
+/// digits, `_ - . /`, and spaces if `spaces`) and the last part has no extension.
+fn is_bare_input_path(file: &str, spaces: bool) -> bool {
     let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
     !name.is_empty()
         && !name.contains('.')
-        && file.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\'))
-        && !file.starts_with('-')
+        && file.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\') || spaces && c == ' ')
+        && !file.starts_with(['-', ' '])
+        && !file.ends_with(' ')
 }
 
 fn warning_start(line: &str) -> Option<(String, &str)> {
@@ -753,7 +807,26 @@ impl FileStack<'_> {
             return Some(name.to_string());
         }
         // `(chapters/intro` for chapters/intro.tex; `normalize_file` adds the extension.
-        (is_bare_input_path(name) && root.join(format!("{name}.tex")).is_file()).then(|| name.to_string())
+        // LaTeX's own lists live in the build folder; `finish` words them.
+        if is_generated_list(name) {
+            return Some(name.to_string());
+        }
+        (is_bare_input_path(name, true) && root.join(format!("{name}.tex")).is_file()).then(|| name.to_string())
+    }
+
+    /// The log writes names with spaces unquoted (`(chapters/my intro`): the
+    /// longest run of words after `(` that is a file in the project.
+    fn spaced_file(&self, after: &str) -> Option<String> {
+        let root = self.root?;
+        let text = after.split(['(', ')']).next().unwrap_or_default().trim_end();
+        let ends: Vec<usize> = text.match_indices(' ').map(|(i, _)| i).chain([text.len()]).take(8).collect();
+        // A single word is `user_file`'s business.
+        ends.iter().skip(1).rev().map(|&end| &text[..end]).find_map(|name| {
+            let exists = !Path::new(name).is_absolute()
+                && !name.starts_with("..")
+                && (root.join(name).is_file() || is_bare_input_path(name, true) && root.join(format!("{name}.tex")).is_file());
+            exists.then(|| name.to_string())
+        })
     }
 
     fn scan(&mut self, line: &str) {
@@ -762,6 +835,12 @@ impl FileStack<'_> {
         while i < chars.len() {
             match chars[i] {
                 '(' => {
+                    let after: String = chars[i + 1..].iter().collect();
+                    if let Some(name) = self.spaced_file(&after) {
+                        i += 1 + name.chars().count();
+                        self.stack.push(Some(name));
+                        continue;
+                    }
                     let rest: String = chars[i + 1..].iter().take_while(|c| !c.is_whitespace() && **c != '(' && **c != ')').collect();
                     let file = self.user_file(&rest);
                     self.stack.push(file);
@@ -833,6 +912,53 @@ mod tests {
         assert_eq!(d[0].file.as_deref(), Some("kapitel/Größen.tex"));
         // Not every `word:12:` is a file.
         assert!(parse_tectonic("error: something bad: 12 things\n")[0].file.is_none());
+    }
+
+    #[test]
+    fn spaces_in_included_file_names() {
+        // Real Tectonic 0.17 output and log for `\input{chapters/mit space}`.
+        let d = parse_tectonic("error: chapters/mit space:2: Undefined control sequence\n");
+        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("chapters/mit space.tex"), Some(2)));
+        let root = std::env::temp_dir().join(format!("kerntex-diag-space-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("chapters")).unwrap();
+        std::fs::write(root.join("chapters/mit space.tex"), "").unwrap();
+        let log = "(main.tex\n(chapters/mit space\nLaTeX Warning: Reference `x' on page 1 undefined on input line 1.\n\n))";
+        let d = parse_tex_log_in(log, Some(&root));
+        assert_eq!(d[0].file.as_deref(), Some("chapters/mit space.tex"), "{d:#?}");
+        std::fs::remove_dir_all(root).ok();
+        // Quoted document text in a log is not a file.
+        assert!(parse_tex_log("\\TU/lmr/m/n/10 John 3:16: For\n").is_empty());
+    }
+
+    #[test]
+    fn generated_files_are_not_blamed_on_the_source() {
+        let root = std::env::temp_dir();
+        let mut d = parse_tectonic("warning: toc.toc:2: Overfull \\hbox (283.9pt too wide) in paragraph at lines 2--2\n");
+        let log = "(toc.tex\n (toc.toc\n\nLaTeX Warning: Reference `nope' on page 1 undefined on input line 2.\n\n) )";
+        merge_tex_log(&mut d, log, Some(&root));
+        assert_eq!(d.len(), 2, "{d:#?}");
+        // The same box from console and log is one entry.
+        merge_tex_log(&mut d, "(toc.tex\n (toc.toc\nOverfull \\hbox (283.9pt too wide) in paragraph at lines 2--2\n) )", Some(&root));
+        assert_eq!(d.len(), 2, "{d:#?}");
+        for x in &d {
+            assert_eq!((x.file.as_deref(), x.line), (None, None), "{x:?}");
+            assert!(x.message.ends_with("(in the generated file toc.toc, line 2)"), "{}", x.message);
+        }
+    }
+
+    #[test]
+    fn undefined_references_after_an_error_are_notes() {
+        let log = "(main.tex\nLaTeX Warning: Reference `sec:intro' on page 1 undefined on input line 5.\n\nLaTeX Warning: Citation `knuth84' on page 1 undefined on input line 5.\n\n)";
+        let mut ok = Vec::new();
+        merge_tex_log(&mut ok, log, None);
+        mark_follow_ups(&mut ok);
+        assert!(ok.iter().all(|d| d.severity == Severity::Warning), "{ok:#?}");
+
+        let mut d = parse_tectonic("error: main.tex:7: Undefined control sequence\n");
+        merge_tex_log(&mut d, log, None);
+        mark_follow_ups(&mut d);
+        assert_eq!((d.len(), d[0].severity), (3, Severity::Error));
+        assert!(d[1..].iter().all(|d| d.severity == Severity::Info && d.hint.as_deref().unwrap().contains("follow-up")), "{d:#?}");
     }
 
     #[test]
