@@ -305,3 +305,52 @@ async fn reports_clients_and_activity_to_the_ui_and_disconnects() {
     }
     assert!(h.hub.clients().is_empty(), "disconnect ends the connection");
 }
+
+#[tokio::test]
+async fn reading_and_searching_refuse_odd_bounds_and_keep_indentation() {
+    let h = harness("bounds", true, true).await;
+    assert!(h.err("read_file", json!({ "path": "main.tex", "start_line": 0 })).await.contains("1-based"));
+    assert!(h.err("read_file", json!({ "path": "main.tex", "start_line": 3, "end_line": 2 })).await.contains("before start_line"));
+    // `..` that stays inside the project is fine.
+    assert!(h.ok("read_file", json!({ "path": "chapters/../main.tex" })).await["text"].as_str().unwrap().contains("Hello"));
+
+    assert!(h.err("search", json!({ "query": "Hello\nworld" })).await.contains("single lines"));
+    assert!(h.err("search", json!({ "query": "Hello", "max_results": 0 })).await.contains("between 1 and 500"));
+    std::fs::write(h.root.join("chapters/intro.tex"), "\\begin{itemize}\n    \\item An introduction.\n\\end{itemize}\n").unwrap();
+    let out = h.ok("search", json!({ "query": "\\item" })).await;
+    assert_eq!(out["hits"][0]["text"], "    \\item An introduction.");
+}
+
+#[tokio::test]
+async fn create_file_explains_folders_and_invalid_names_without_leftovers() {
+    let h = harness("names", true, true).await;
+    assert!(h.err("create_file", json!({ "path": "chapters/" })).await.contains("names a folder"));
+    assert!(h.err("create_file", json!({ "path": "chapters" })).await.contains("is a folder"));
+    let msg = h.err("create_file", json!({ "path": "chapters/bad:name?.tex" })).await;
+    assert!(msg.contains("isn't a valid file name"), "{msg}");
+    let names: Vec<_> = std::fs::read_dir(h.root.join("chapters")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["intro.tex"], "nothing left behind");
+}
+
+#[tokio::test]
+async fn generated_files_stale_pdf_and_stale_diagnostics() {
+    let h = harness("stale", true, true).await;
+    let out = h.root.join(".kerntex/out");
+    std::fs::create_dir_all(&out).unwrap();
+    let pdf = std::fs::File::create(out.join("main.pdf")).unwrap();
+    std::fs::write(out.join("main.log"), "log").unwrap();
+
+    let list = h.ok("list_files", json!({ "include_generated": true })).await;
+    let paths: Vec<_> = list["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_string()).collect();
+    assert!(paths.contains(&".kerntex/out/main.pdf".to_string()), "{paths:?}");
+    assert!(paths.contains(&"main.aux".to_string()), "{paths:?}");
+
+    // A PDF written during the build is fresh; one from an hour ago is stale.
+    assert_eq!(h.ok("compile", json!({})).await["pdf_stale"], false);
+    pdf.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+    assert_eq!(h.ok("compile", json!({})).await["pdf_stale"], true);
+
+    assert_eq!(h.ok("get_diagnostics", json!({})).await["stale"], false);
+    h.buffers.lock().unwrap().insert("main.tex".into(), "changed\n".into());
+    assert_eq!(h.ok("get_diagnostics", json!({})).await["stale"], true);
+}

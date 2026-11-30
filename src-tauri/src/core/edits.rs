@@ -91,7 +91,7 @@ pub struct SearchHit {
     pub path: String,
     /// 1-based line number.
     pub line: usize,
-    /// The matching line (shortened if very long).
+    /// The matching line with its indentation (shortened to 240 characters, ending in “…”, if longer).
     pub text: String,
 }
 
@@ -113,11 +113,12 @@ pub fn search_text(path: &str, text: &str, query: &str, case_sensitive: bool, ma
         if out.len() >= max {
             return false;
         }
-        let trimmed = line.trim();
-        let text = if trimmed.chars().count() > MAX_LINE_CHARS {
-            format!("{}…", trimmed.chars().take(MAX_LINE_CHARS).collect::<String>())
+        // Keep the indentation, so the hit can be used as old_text for edit_file.
+        let line = line.trim_end();
+        let text = if line.chars().count() > MAX_LINE_CHARS {
+            format!("{}…", line.chars().take(MAX_LINE_CHARS).collect::<String>())
         } else {
-            trimmed.to_string()
+            line.to_string()
         };
         out.push(SearchHit { path: path.to_string(), line: i + 1, text });
     }

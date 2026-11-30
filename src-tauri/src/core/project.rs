@@ -79,15 +79,18 @@ pub fn is_generated(name: &str) -> bool {
     AUX_EXTENSIONS.iter().any(|ext| lower.ends_with(&format!(".{ext}")))
 }
 
-/// Turns a project-relative path into an absolute one, rejecting absolute
-/// paths and `..` so nothing outside the project can be touched.
+/// Turns a project-relative path into an absolute one. `..` is resolved by
+/// name (`chapters/../main.tex` is `main.tex`); absolute paths and anything
+/// that would leave the project folder are refused.
 pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
-    let rel_path = Path::new(rel);
-    let mut out = root.to_path_buf();
-    for comp in rel_path.components() {
+    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
+    for comp in Path::new(rel).components() {
         match comp {
-            Component::Normal(c) => out.push(c),
+            Component::Normal(c) => parts.push(c),
             Component::CurDir => {}
+            Component::ParentDir if !parts.is_empty() => {
+                parts.pop();
+            }
             _ => {
                 return Err(AppError::new(ErrorSource::App, "Path outside the project was refused")
                     .detail(rel.to_string())
@@ -95,7 +98,37 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
             }
         }
     }
+    let mut out = root.to_path_buf();
+    out.extend(parts);
     Ok(out)
+}
+
+/// Names Windows can't store (and that sync tools and Overleaf choke on).
+/// On Windows, `a:b` would even create a hidden stream on a file `a`.
+pub fn check_new_name(rel: &str) -> Result<()> {
+    const RESERVED: &[&str] = &[
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4",
+        "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+    for part in rel.split(['/', '\\']).filter(|p| !p.is_empty() && *p != "." && *p != "..") {
+        let bad_char = part.chars().find(|c| matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control());
+        let stem = part.split('.').next().unwrap_or(part).to_lowercase();
+        let problem = if let Some(c) = bad_char {
+            Some(format!("contains “{}”", if c.is_control() { "a control character".to_string() } else { c.to_string() }))
+        } else if RESERVED.contains(&stem.as_str()) {
+            Some(format!("“{stem}” is a reserved name on Windows"))
+        } else if part.ends_with('.') || part.ends_with(' ') {
+            Some("ends with a dot or space".to_string())
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            return Err(AppError::new(ErrorSource::FileSystem, format!("“{part}” isn't a valid file name"))
+                .detail(format!("The name {problem}."))
+                .hint("Use letters, digits, - and _ (e.g. chapter-2.tex). Avoid : * ? \" < > | — Windows doesn't allow them."));
+        }
+    }
+    Ok(())
 }
 
 pub fn to_rel(root: &Path, abs: &Path) -> Option<String> {
@@ -257,10 +290,33 @@ fn collect_tex(nodes: &[FileNode], out: &mut Vec<String>) {
 pub fn read_text(root: &Path, rel: &str) -> Result<String> {
     let abs = resolve(root, rel)?;
     let bytes = fs::read(&abs).map_err(|e| AppError::io("open", &abs, e))?;
+    if let Some(kind) = binary_kind(&bytes) {
+        return Err(AppError::new(ErrorSource::FileSystem, format!("“{rel}” is a binary file ({kind}), not text"))
+            .hint("Images and PDFs can be used from LaTeX (e.g. \\includegraphics), but not opened as text."));
+    }
     String::from_utf8(bytes).map_err(|_| {
         AppError::new(ErrorSource::FileSystem, format!("“{rel}” isn't a text file"))
             .hint("KernTeX can only edit UTF-8 text. If this is an older Latin-1 file, convert it to UTF-8 (most editors offer “Save with encoding”).")
     })
+}
+
+/// What kind of binary file `bytes` is, by its signature or a NUL byte.
+fn binary_kind(bytes: &[u8]) -> Option<&'static str> {
+    const SIGNATURES: &[(&[u8], &str)] = &[
+        (b"\x89PNG", "PNG image"),
+        (b"\xff\xd8\xff", "JPEG image"),
+        (b"GIF8", "GIF image"),
+        (b"%PDF", "PDF"),
+        (b"PK\x03\x04", "ZIP archive"),
+        (b"\x1f\x8b", "gzip archive"),
+        (b"RIFF", "RIFF/WebP file"),
+        (b"II*\0", "TIFF image"),
+        (b"MM\0*", "TIFF image"),
+    ];
+    if let Some((_, kind)) = SIGNATURES.iter().find(|(sig, _)| bytes.starts_with(sig)) {
+        return Some(kind);
+    }
+    bytes.iter().take(8192).any(|&b| b == 0).then_some("unknown format")
 }
 
 /// Atomic write: temp file + rename, so a crash never leaves a half-written file.
@@ -315,6 +371,7 @@ pub fn write_text_checked(root: &Path, rel: &str, content: &str, expected: Optio
 }
 
 pub fn create_file(root: &Path, rel: &str) -> Result<()> {
+    check_new_name(rel)?;
     let abs = resolve(root, rel)?;
     if abs.exists() {
         return Err(AppError::io("create", &abs, std::io::ErrorKind::AlreadyExists.into()));
@@ -323,11 +380,13 @@ pub fn create_file(root: &Path, rel: &str) -> Result<()> {
 }
 
 pub fn create_dir(root: &Path, rel: &str) -> Result<()> {
+    check_new_name(rel)?;
     let abs = resolve(root, rel)?;
     fs::create_dir(&abs).map_err(|e| AppError::io("create the folder", &abs, e))
 }
 
 pub fn rename(root: &Path, from: &str, to: &str) -> Result<()> {
+    check_new_name(to)?;
     let a = resolve(root, from)?;
     let b = resolve(root, to)?;
     if b.exists() {
@@ -432,7 +491,34 @@ mod tests {
         let root = Path::new("/p");
         assert!(resolve(root, "../etc/passwd").is_err());
         assert!(resolve(root, "/etc/passwd").is_err());
+        assert!(resolve(root, "a/../../x").is_err());
         assert_eq!(resolve(root, "a/./b.tex").unwrap(), Path::new("/p/a/b.tex"));
+        assert_eq!(resolve(root, "chapters/../main.tex").unwrap(), Path::new("/p/main.tex"));
+    }
+
+    #[test]
+    fn refuses_names_windows_cant_store() {
+        for bad in ["kapitel/bad:name?.tex", "a/stream:x.tex", "CON.tex", "x/nul", "trailing.", "a\u{7}b.tex", "q\"x.tex"] {
+            assert!(check_new_name(bad).is_err(), "{bad}");
+        }
+        for good in ["kapitel/Größen.tex", "chapter-2.tex", ".gitignore", "a/../b.tex", "console.tex"] {
+            assert!(check_new_name(good).is_ok(), "{good}");
+        }
+        let root = tmp();
+        assert!(create_file(&root, "kapitel/bad:name?.tex").is_err());
+        assert!(!root.join("kapitel").exists(), "nothing left behind");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn binary_files_say_so() {
+        let root = tmp();
+        fs::write(root.join("logo.png"), b"\x89PNG\r\n\x1a\n\0\0").unwrap();
+        let e = read_text(&root, "logo.png").unwrap_err();
+        assert!(e.title.contains("binary file (PNG image)"), "{}", e.title);
+        fs::write(root.join("latin1.tex"), b"Gr\xf6\xdfe").unwrap();
+        assert!(read_text(&root, "latin1.tex").unwrap_err().hint.unwrap().contains("UTF-8"));
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

@@ -41,9 +41,15 @@ pub struct Diagnostic {
 pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let lines: Vec<&str> = output.lines().collect();
+    // The external program Tectonic started last (biber, bibtex, xdvipdfmx …),
+    // for errors that don't name it ("program not found").
+    let mut tool: Option<&str> = None;
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i].trim_end();
+        if let Some(t) = external_tool(line) {
+            tool = Some(t);
+        }
         // Tectonic prints the TeX warnings of every pass. Those of an earlier pass
         // are often stale (undefined refs and citations widen lines until BibTeX
         // has run); real ones are printed again by the final pass.
@@ -74,6 +80,14 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
         } else if let Some((file, ln, msg)) = split_file_line(rest) {
             message = msg.to_string();
             push(&mut out, severity, source_for(&message, "LaTeX"), Some(file), Some(ln), message);
+        } else if is_program_missing(&message) {
+            let program = tool.unwrap_or("an external program");
+            let source = match program {
+                "biber" => "Biber",
+                "bibtex" => "BibTeX",
+                _ => "Tectonic",
+            };
+            push(&mut out, severity, source.to_string(), None, None, format!("Couldn't run {program}: program not found"));
         } else if !is_tectonic_noise(&message) {
             let source = if message.contains("biber") {
                 "Biber"
@@ -101,6 +115,21 @@ fn is_font_request(rest: &str) -> bool {
         || msg.starts_with("Requested font")
         || msg.starts_with("-> ")
         || (msg.ends_with(':') && split_file_line(&format!("{msg} x")).is_some())
+}
+
+/// The helper program a Tectonic line says it runs or failed to run.
+fn external_tool(line: &str) -> Option<&'static str> {
+    let l = line.to_lowercase();
+    if !(l.starts_with("note:") || l.starts_with("error:") || l.starts_with("warning:")) {
+        return None;
+    }
+    ["biber", "bibtex", "xdvipdfmx", "makeindex"].into_iter().find(|t| l.contains(t))
+}
+
+/// Windows says "program not found", Unix "No such file or directory (os error 2)".
+fn is_program_missing(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    m.contains("program not found") || (m.contains("failed to") && m.contains("os error 2"))
 }
 
 fn is_engine_gave_up(msg: &str) -> bool {
@@ -352,15 +381,77 @@ fn push(out: &mut Vec<Diagnostic>, severity: Severity, source: String, file: Opt
     }
 }
 
-/// Errors first; drop generic summary lines when concrete errors exist.
-fn finish(mut out: Vec<Diagnostic>) -> Vec<Diagnostic> {
+/// Errors first; the same message repeated with only numbers changed
+/// ("Object @figure.12 already defined" ×33) becomes one entry.
+fn finish(out: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut grouped: Vec<(Diagnostic, usize)> = Vec::new();
+    for d in out {
+        let key = |x: &Diagnostic| (x.severity, x.source.clone(), x.file.is_none(), without_digits(&x.message));
+        match grouped.iter_mut().find(|(g, _)| d.file.is_none() && key(g) == key(&d)) {
+            Some((_, n)) => *n += 1,
+            None => grouped.push((d, 1)),
+        }
+    }
+    let mut out: Vec<Diagnostic> = grouped
+        .into_iter()
+        .map(|(mut d, n)| {
+            if n > 1 {
+                d.message = format!("{} (and {} more like it)", d.message, n - 1);
+            }
+            d
+        })
+        .collect();
     out.sort_by_key(|d| d.severity);
     out
 }
 
+fn without_digits(s: &str) -> String {
+    s.chars().filter(|c| !c.is_ascii_digit()).collect()
+}
+
+/// Tectonic's console misses most TeX warnings (undefined references and
+/// citations, "Please rerun", package warnings) and the source snippet of
+/// errors; its `.log` of the final pass has them. Adds the log's warnings that
+/// the console didn't report and enriches console errors with the snippet.
+pub fn merge_tex_log(diags: &mut Vec<Diagnostic>, tex_log: &str) {
+    let key = |d: &Diagnostic| {
+        let m: String = d.message.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(30).collect();
+        (d.line, m)
+    };
+    for w in parse_tex_log(tex_log) {
+        if w.severity == Severity::Error {
+            continue; // the console reports every error already
+        }
+        if !diags.iter().any(|d| key(d) == key(&w)) {
+            diags.push(w);
+        }
+    }
+    let lines: Vec<&str> = tex_log.lines().collect();
+    for d in diags.iter_mut().filter(|d| d.severity == Severity::Error && !d.message.contains(" — near ")) {
+        let Some(ln) = d.line else { continue };
+        let head: String = d.message.trim_end_matches('.').chars().take(25).collect();
+        let Some(at) = lines.iter().position(|l| l.strip_prefix("! ").is_some_and(|m| m.starts_with(&head))) else { continue };
+        let prefix = format!("l.{ln} ");
+        if let Some(ctx) = lines[at + 1..].iter().take(12).find(|l| l.starts_with(&prefix)) {
+            let snippet = ctx[prefix.len()..].trim();
+            if !snippet.is_empty() && d.message.len() < 120 {
+                d.message = format!("{} — near “{snippet}”", d.message.trim_end_matches('.'));
+                d.hint = hint_for(&d.message).or(d.hint.take());
+            }
+        }
+    }
+    let sorted = finish(std::mem::take(diags));
+    *diags = sorted;
+}
+
 fn normalize_file(f: &str) -> String {
     let f = f.replace('\\', "/");
-    f.trim_start_matches("./").to_string()
+    let f = f.trim_start_matches("./");
+    if is_bare_input_path(f) {
+        format!("{f}.tex")
+    } else {
+        f.to_string()
+    }
 }
 
 /// `path/file.tex:12: message` → (file, 12, message). Paths may contain `:`
@@ -387,6 +478,18 @@ fn split_file_line(s: &str) -> Option<(String, u32, &str)> {
 fn looks_like_tex_path(file: &str) -> bool {
     let lower = file.to_lowercase();
     [".tex", ".sty", ".cls", ".bib", ".ltx", ".dtx", ".bbl", ".aux", ".def", ".cfg", ".clo", ".fd"].iter().any(|e| lower.ends_with(e))
+        || is_bare_input_path(file)
+}
+
+/// `\input{chapters/intro}` makes TeX report `chapters/intro:4: …`, without
+/// `.tex`. Accept such paths only when they look like a file path (letters,
+/// digits, `_ - . /`, no spaces) and the last part has no extension.
+fn is_bare_input_path(file: &str) -> bool {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    !name.is_empty()
+        && !name.contains('.')
+        && file.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\'))
+        && !file.starts_with('-')
 }
 
 fn warning_start(line: &str) -> Option<(String, &str)> {
@@ -542,6 +645,13 @@ pub fn hint_for(msg: &str) -> Option<String> {
         "A special Unicode character can't be typeset with pdfLaTeX. Replace it with a LaTeX command, or switch the engine to XeLaTeX/LuaLaTeX (Tectonic supports Unicode natively).".to_string()
     } else if m.contains("Font") && m.contains("not found") || m.contains("The font") && m.contains("cannot be found") {
         "This font isn't installed. Install it on your system or pick another font in \\setmainfont{…}.".to_string()
+    } else if m.contains("biber") && m.contains("program not found") {
+        "Biber isn't installed — biblatex is set to use it (backend=biber, the default), but Tectonic doesn't include it. Either install Biber (it comes with TeX Live and MiKTeX), or load biblatex with backend=bibtex, which works out of the box.".to_string()
+    } else if m.contains("program not found") {
+        "A helper program the document needs isn't installed or isn't on your PATH. Install it, or change the document so it isn't needed."
+            .to_string()
+    } else if m.starts_with("Object @") && m.contains("already defined") {
+        "Usually harmless: hyperref created the same internal link target twice, often because figure or table numbers restart (e.g. per chapter or in the appendix). If links jump to the wrong place, add \\hypersetup{hypertexnames=false} after loading hyperref.".to_string()
     } else if m.contains("Font expansion does not work with xetex") {
         "Tectonic is based on XeTeX, which can't do microtype's font expansion. Load it as \\usepackage[expansion=false]{microtype} (protrusion still works), or switch the engine to latexmk with pdfLaTeX in Settings if TeX Live or MiKTeX is installed.".to_string()
     } else if m.contains("Option clash") {
@@ -612,6 +722,52 @@ impl FileStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_in_input_file_without_extension() {
+        let d = parse_tectonic("error: kapitel/test/mcp_test:4: Undefined control sequence\n");
+        assert_eq!((d[0].file.as_deref(), d[0].line), (Some("kapitel/test/mcp_test.tex"), Some(4)));
+        let d = parse_tectonic("error: kapitel/Größen:2: Undefined control sequence\n");
+        assert_eq!(d[0].file.as_deref(), Some("kapitel/Größen.tex"));
+        // Not every `word:12:` is a file.
+        assert!(parse_tectonic("error: something bad: 12 things\n")[0].file.is_none());
+    }
+
+    #[test]
+    fn missing_biber_is_named() {
+        let out = "note: Running TeX ...\nnote: Running biber ...\nerror: program not found\n";
+        let d = parse_tectonic(out);
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].source, "Biber");
+        assert!(d[0].message.contains("biber"));
+        assert!(d[0].hint.as_deref().unwrap().contains("backend=bibtex"));
+    }
+
+    #[test]
+    fn repeated_warnings_are_grouped() {
+        let out: String = (1..=33).map(|n| format!("warning: Object @figure.{n} already defined.\n")).collect();
+        let d = parse_tectonic(&out);
+        assert_eq!(d.len(), 1);
+        assert!(d[0].message.ends_with("(and 32 more like it)"), "{}", d[0].message);
+        assert!(d[0].hint.as_deref().unwrap().contains("hypertexnames=false"));
+    }
+
+    #[test]
+    fn tectonic_log_adds_warnings_and_snippets() {
+        let console = "note: Running TeX ...\nerror: kapitel/a:4: Undefined control sequence\n";
+        let log = "(main.tex (kapitel/a.tex\n! Undefined control sequence.\nl.4 Text \\foo\n                bar\n)\nLaTeX Warning: Reference `sec:nichtda' on page 1 undefined on input line 9.\n\nLaTeX Warning: Citation `gibtsnicht2099' on page 1 undefined on input line 10.\n\nLaTeX Warning: There were undefined references.\n)";
+        let mut d = parse_tectonic(console);
+        merge_tex_log(&mut d, log);
+        assert_eq!(d[0].severity, Severity::Error);
+        assert!(d[0].message.contains("near “Text \\foo”"), "{}", d[0].message);
+        let msgs: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+        assert!(msgs.iter().any(|m| m.contains("sec:nichtda")), "{msgs:?}");
+        assert!(msgs.iter().any(|m| m.contains("gibtsnicht2099")), "{msgs:?}");
+        // Merging again adds nothing twice.
+        let n = d.len();
+        merge_tex_log(&mut d, log);
+        assert_eq!(d.len(), n);
+    }
 
     /// Real first compile of a KOMA-Script thesis on Windows (Tectonic 0.15,
     /// empty cache; only the user's path was anonymized).

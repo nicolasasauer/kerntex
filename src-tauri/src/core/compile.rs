@@ -327,7 +327,11 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
     details.log_path = existing(&log_file);
 
     let mut diags = match req.engine {
-        Engine::Tectonic => diagnostics::parse_tectonic(&log),
+        Engine::Tectonic => {
+            let mut d = diagnostics::parse_tectonic(&log);
+            diagnostics::merge_tex_log(&mut d, &tex_log);
+            d
+        }
         Engine::Latexmk => {
             let mut d = diagnostics::parse_tex_log(&tex_log);
             for (ext, biber) in [("blg", false), ("blg", true)] {
