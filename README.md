@@ -19,13 +19,15 @@ A fast, modern, local LaTeX and Typst editor — file tree, editor and live PDF 
 
 ## Quickstart
 
-1. **Download** the installer for your system from [kerntex.nicolas-iot.eu](https://kerntex.nicolas-iot.eu) or the [Releases page](https://github.com/nicolasasauer/kerntex/releases) (Windows `.exe`/`.msi`, Linux `.AppImage`/`.deb`).
+1. **Download** the installer for your system from [kerntex.nicolas-iot.eu](https://kerntex.nicolas-iot.eu) or the [Releases page](https://github.com/nicolasasauer/kerntex/releases) (Windows `.exe`/`.msi`, Linux `.AppImage`/`.deb`, macOS `.dmg` for Apple Silicon and Intel).
 2. **Open KernTeX.** The first start opens a compiled example project that tours LaTeX.
 3. **Click “New project”** — or drag a project folder or an Overleaf ZIP onto the window.
 
 No TeX installation needed: KernTeX ships with [Tectonic](https://tectonic-typesetting.github.io), which downloads the LaTeX packages your document uses automatically (the very first compile needs an internet connection).
 
 > **Windows SmartScreen:** the installer isn't code-signed yet, so Windows may show “Windows protected your PC”. Click **More info → Run anyway**.
+>
+> **macOS Gatekeeper:** the app isn't notarized yet, so macOS may say it “cannot be opened” or “cannot verify” it. Drag KernTeX to *Applications*, try to open it once, then open **System Settings → Privacy & Security** and click **Open Anyway**.
 
 ## Features
 
@@ -118,6 +120,7 @@ Requirements: [Node.js 22+](https://nodejs.org), [Rust (stable)](https://rustup.
 
 - **Windows:** Microsoft C++ Build Tools and WebView2 (preinstalled on Windows 10/11).
 - **Linux (Debian/Ubuntu):** `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev build-essential`
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
 npm install
