@@ -948,8 +948,9 @@ fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, P
         return Err("path is empty. Use a path relative to the project root, e.g. main.tex (list_files shows all files).".into());
     }
     let abs = project::resolve(&project.root, &rel).map_err(|e| describe(&e))?;
+    let (rel, abs) = on_disk_spelling(&project.root, &abs);
     let first = rel.split('/').next().unwrap_or_default();
-    if writes && (first == ".git" || first == BUILD_DIR) {
+    if writes && (first.eq_ignore_ascii_case(".git") || first.eq_ignore_ascii_case(BUILD_DIR)) {
         return Err(format!("{rel} is in a folder KernTeX manages ({first}); it can't be changed by an agent."));
     }
     // Symlinks must not lead out of the project.
@@ -961,6 +962,46 @@ fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, P
         }
     }
     Ok((rel, abs))
+}
+
+/// The project-relative path as it is spelled on disk, and its absolute path.
+///
+/// On Windows and macOS `KAPITEL/Intro.TEX` opens `kapitel/intro.tex`, but the
+/// editor keys its buffers by path: without this, a second spelling got its own
+/// buffer, read stale text from disk and overwrote the other on save. Each part
+/// that exists takes the spelling of its directory entry; `..` is resolved
+/// already, and parts that don't exist yet (a new file) stay as given.
+fn on_disk_spelling(root: &Path, abs: &Path) -> (String, PathBuf) {
+    let parts: Vec<String> =
+        abs.strip_prefix(root).unwrap_or(abs).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let mut dir = root.to_path_buf();
+    let mut out = Vec::with_capacity(parts.len());
+    let mut exists = true;
+    for part in parts {
+        let spelled = exists
+            .then(|| {
+                // Only when the given spelling opens something: on a case-sensitive
+                // disk `Main.tex` is not `main.tex`.
+                dir.join(&part).symlink_metadata().ok()?;
+                let names: Vec<String> =
+                    std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                if names.contains(&part) {
+                    return Some(part.clone());
+                }
+                let lower = part.to_lowercase();
+                let mut same = names.into_iter().filter(|n| n.to_lowercase() == lower);
+                match (same.next(), same.next()) {
+                    (Some(only), None) => Some(only),
+                    _ => None,
+                }
+            })
+            .flatten();
+        exists = spelled.is_some();
+        let part = spelled.unwrap_or(part);
+        dir.push(&part);
+        out.push(part);
+    }
+    (out.join("/"), dir)
 }
 
 /// Whether a (non-generated) project file was modified after `at`.
