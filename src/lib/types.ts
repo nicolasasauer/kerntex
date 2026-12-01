@@ -33,6 +33,17 @@ export interface ProjectSettings {
   mainFile?: string;
   engine?: Engine;
   flavor?: TexFlavor;
+  /** Spell-checking language or "off"; unset: from the document or the app's language. */
+  spellLanguage?: SpellLang | "off";
+}
+
+export type SpellLang = "de-DE" | "en-US";
+
+export interface SpellResult {
+  /** Language the file was checked in; null: spell checking is off for it. */
+  language: SpellLang | null;
+  /** Misspelled words as [from, to) editor positions. */
+  misspelled: [number, number][];
 }
 
 export interface BuildHints {

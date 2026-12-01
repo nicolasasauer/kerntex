@@ -3,7 +3,7 @@
 
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
-  ProjectRefs, ProjectSettings, Progress, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
+  ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
 } from "./types";
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -56,6 +56,11 @@ export const api = {
   readFile: (root: string, path: string) => call<string>("read_file", { root, path }),
   /** `expected`: content tag of the text the editor loaded; refused (code "changedOnDisk"/"deletedOnDisk") if the file changed since. */
   writeFile: (root: string, path: string, content: string, expected: string | null = null) => call<void>("write_file", { root, path, content, expected }),
+  /** `mainFile`: whose preamble may set the language; `fallback`: the app's language. */
+  spellCheck: (root: string, path: string, text: string, mainFile: string | null, fallback: string | null) =>
+    call<SpellResult>("spell_check", { root, path, text, mainFile, fallback }),
+  spellSuggest: (language: SpellLang, word: string) => call<string[]>("spell_suggest", { language, word }),
+  spellAddWord: (root: string, word: string) => call<void>("spell_add_word", { root, word }),
   watchProject: (root: string) => call<void>("watch_project", { root }),
   unwatchProject: () => call<void>("unwatch_project"),
   onFsChanged: async (cb: (e: { root: string; changes: FsChange[] }) => void) =>

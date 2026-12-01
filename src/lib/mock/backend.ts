@@ -18,7 +18,7 @@ const files = new Map<string, string>([
   ["main.tex", welcomeTex],
   ["references.bib", welcomeBib],
   ["images/example.png", "<binary>"],
-  ["chapters/appendix.tex", "% !TEX root = ../main.tex\n\\section{Appendix}\nMore content.\n"],
+  ["chapters/appendix.tex", "% !TEX root = ../main.tex\n\\section{Appendix}\nMore contnet, see teh \\ref{sec:intro}.\n"],
   ["main.aux", ""],
   ["main.log", ""],
 ]);
@@ -26,6 +26,8 @@ const dirs = new Set(["images", "chapters"]);
 let settings: Record<string, unknown> = { version: 1 };
 const listeners = new Map<string, ((p: unknown) => void)[]>();
 let cancelFlag = false;
+const MOCK_TYPOS: Record<string, string[]> = { teh: ["the", "tech", "ten"], contnet: ["content", "contend"], recieve: ["receive"], documnet: ["document"], Fehlr: ["Fehler"] };
+const mockDictionary = new Set<string>();
 const demoProblems = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "problems";
 // `?demo=firstrun`: the first compile simulates Tectonic's one-time package download.
 let demoFirstRun = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "firstrun";
@@ -148,6 +150,23 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       }
       files.set(a.path, a.content);
       return null;
+    case "spell_check": {
+      // Mock: a handful of known typos instead of a real dictionary.
+      const text = a.text as string;
+      const misspelled: [number, number][] = [];
+      const body = Math.max(0, text.indexOf("\\begin{document}"));
+      for (const m of text.matchAll(/\\[a-zA-Z]+\*?(?:\{[^}]*\})?|%.*|[A-Za-zÄÖÜäöüß']+/g)) {
+        const at = m.index ?? 0;
+        if (at < body || m[0].startsWith("\\") || m[0].startsWith("%")) continue;
+        if (m[0] in MOCK_TYPOS && !mockDictionary.has(m[0])) misspelled.push([at, at + m[0].length]);
+      }
+      return { language: "en-US", misspelled };
+    }
+    case "spell_suggest":
+      return MOCK_TYPOS[a.word as string] ?? [];
+    case "spell_add_word":
+      mockDictionary.add(a.word as string);
+      return;
     case "watch_project":
     case "unwatch_project":
       return null;

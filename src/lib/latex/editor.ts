@@ -18,8 +18,9 @@ import { typst } from "./typst-mode";
 import { searchCitations } from "./citeSearch";
 import { findMissingPackages, usepackageInsertPos, PACKAGE_INFO } from "./packages";
 import type { Diagnostic, ProjectRefs } from "../types";
+import { spellChecking, recheckSpelling, spellMenuAtCursor, type SpellHost } from "./spell";
 
-export interface EditorHost {
+export interface EditorHost extends SpellHost {
   onChange(path: string, text: string): void;
   getRefs(): ProjectRefs;
   /** Compile diagnostics for this file. */
@@ -81,6 +82,7 @@ const baseTheme = EditorView.theme({
   ".cm-diagnosticAction": { backgroundColor: "var(--accent)", color: "var(--on-accent)", borderRadius: "6px", padding: "3px 8px", font: "inherit", fontSize: "12px" },
   ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy var(--danger)", textUnderlineOffset: "3px" },
   ".cm-lintRange-warning": { backgroundImage: "none", textDecoration: "underline wavy var(--warning)", textUnderlineOffset: "3px" },
+  ".cm-misspelled": { textDecoration: "underline wavy var(--spell)", textDecorationSkipInk: "none", textUnderlineOffset: "3px" },
   ".cm-lintRange-info": { backgroundImage: "none", textDecoration: "underline dotted var(--info)", textUnderlineOffset: "3px" },
   ".cm-foldGutter span": { color: "var(--text-faint)" },
   ".kx-pkg-tip": { padding: "8px 10px", fontFamily: "var(--font-ui)", fontSize: "13px", maxWidth: "380px" },
@@ -255,6 +257,10 @@ export interface EditorController {
   /** Moves the cursor to a line; with columns (1-based), selects that range on it. */
   gotoLine(line: number, column?: number, endColumn?: number): void;
   refreshLint(): void;
+  /** Checks the spelling of the current file again (dictionary or setting changed). */
+  refreshSpelling(): void;
+  /** Opens the suggestions for the misspelled word at the cursor; false if there is none. */
+  spellMenuAtCursor(): boolean;
   setOptions(o: { fontSize: number; wrap: boolean }): void;
   insertAt(path: string, pos: number, insert: string): void;
   /**
@@ -283,6 +289,7 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: { font
     isTypst(path) ? typstLang : latex, syntaxHighlighting(highlight), baseTheme,
     autocompletion({ override: [isTypst(path) ? typstCompletions(host) : latexCompletions(host)], icons: false, activateOnTyping: true }),
     latexLinter(host, () => current), lintGutter(), packageHover,
+    /\.(tex|ltx)$/i.test(path) ? spellChecking(host, () => current) : [],
     wrapC.of(opts.wrap ? EditorView.lineWrapping : []),
     fontC.of(fontTheme(opts.fontSize)),
     keymap.of([
@@ -388,6 +395,10 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: { font
       view.dispatch({ effects: diagnosticsChanged.of(null) });
       forceLinting(view);
     },
+    refreshSpelling() {
+      view.dispatch({ effects: recheckSpelling.of(null) });
+    },
+    spellMenuAtCursor: () => spellMenuAtCursor(view, host),
     setOptions(o) {
       lastOptions = { ...lastOptions, ...o };
       view.dispatch({ effects: [wrapC.reconfigure(o.wrap ? EditorView.lineWrapping : []), fontC.reconfigure(fontTheme(o.fontSize))] });
