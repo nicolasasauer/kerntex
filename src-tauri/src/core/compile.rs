@@ -230,6 +230,25 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
 }
 
 pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: impl FnMut(Progress) + Send) -> Result<CompileResult> {
+    let res = compile_once(req, cancel, &mut on_progress)?;
+    if req.engine == Engine::Tectonic && lost_format_race(&res) {
+        // The format is in the cache now (the other engine wrote it), so a
+        // second run only loads it.
+        return compile_once(req, cancel, &mut on_progress);
+    }
+    Ok(res)
+}
+
+/// On its first run with a new bundle Tectonic builds the LaTeX format and
+/// renames it into its cache. When two engines do that at the same time,
+/// Windows refuses the second rename while the first engine has the file
+/// open ("cannot write format file …: failed to persist temporary file:
+/// Access is denied"). Nothing is wrong with the document.
+fn lost_format_race(res: &CompileResult) -> bool {
+    !res.ok && !res.canceled && res.log.lines().any(|l| l.contains("cannot write format file"))
+}
+
+fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (impl FnMut(Progress) + Send)) -> Result<CompileResult> {
     let root = PathBuf::from(&req.root);
     if super::typst_engine::is_typst(&req.main_file) {
         // Typst documents always use the built-in Typst compiler.
@@ -849,6 +868,28 @@ mod tests {
         assert!(res.ok && res.pdf_path.is_some(), "{:?}\n{}", res.diagnostics, res.log);
         assert!(root.join(BUILD_DIR).join("out/notes.txt").is_file());
         std::fs::remove_dir_all(base).ok();
+    }
+
+    /// Tectonic's message when another engine was writing the same format
+    /// (Windows, cold cache, two builds at once): the build is run again.
+    #[test]
+    fn recognizes_a_lost_format_race() {
+        let result = |ok: bool, canceled: bool, log: &str| CompileResult {
+            ok,
+            canceled,
+            pdf_path: None,
+            diagnostics: vec![],
+            duration_ms: 0,
+            log: log.into(),
+            engine_label: "Tectonic".into(),
+            details: BuildDetails::default(),
+        };
+        let raced = "note: downloading tectonic-format-latex.tex\nerror: cannot write format file texput.fmt\n\
+                     caused by: failed to persist temporary file: Access is denied. (os error 5)\n";
+        assert!(lost_format_race(&result(false, false, raced)));
+        assert!(!lost_format_race(&result(false, true, raced)), "a canceled build stays canceled");
+        assert!(!lost_format_race(&result(true, false, raced)));
+        assert!(!lost_format_race(&result(false, false, "error: main.tex:3: Undefined control sequence")));
     }
 
     #[test]
