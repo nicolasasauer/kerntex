@@ -332,6 +332,16 @@ async fn other_spellings_of_a_path_reach_the_same_editor_buffer() {
     std::fs::create_dir_all(h.root.join(".kerntex/out")).unwrap();
     assert!(h.err("create_file", json!({ "path": ".KernTeX/out/x.tex", "content": "" })).await.contains("manages"));
     assert!(h.err("create_file", json!({ "path": ".GIT/hooks/x", "content": "" })).await.contains("manages"));
+    assert!(h.err("create_file", json!({ "path": "chapters/../.kerntex/out/x.tex", "content": "" })).await.contains("manages"));
+    // Windows short names (8.3), where the volume has them.
+    if h.root.join("KERNTE~1").exists() {
+        assert!(h.err("create_file", json!({ "path": "KERNTE~1/out/x.tex", "content": "" })).await.contains("manages"));
+        std::fs::create_dir(h.root.join("long folder name")).unwrap();
+        std::fs::write(h.root.join("long folder name/a.tex"), "A.\n").unwrap();
+        let read = h.ok("read_file", json!({ "path": "LONGFO~1/a.tex" })).await;
+        assert_eq!(read["path"], "long folder name/a.tex");
+    }
+    assert!(!h.root.join(".kerntex/out/x.tex").exists());
 }
 
 #[tokio::test]

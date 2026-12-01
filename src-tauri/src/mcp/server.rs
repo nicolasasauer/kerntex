@@ -959,6 +959,11 @@ fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, P
             if !real.starts_with(&root) {
                 return Err(format!("{rel} points outside the project folder (through a link), so it was refused."));
             }
+            // Whatever spelling or link led here: the real path decides.
+            let managed = [".git", BUILD_DIR].into_iter().find(|m| root.join(m).canonicalize().is_ok_and(|dir| real.starts_with(dir)));
+            if let (true, Some(m)) = (writes, managed) {
+                return Err(format!("{rel} is in a folder KernTeX manages ({m}); it can't be changed by an agent."));
+            }
         }
     }
     Ok((rel, abs))
@@ -969,8 +974,9 @@ fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, P
 /// On Windows and macOS `KAPITEL/Intro.TEX` opens `kapitel/intro.tex`, but the
 /// editor keys its buffers by path: without this, a second spelling got its own
 /// buffer, read stale text from disk and overwrote the other on save. Each part
-/// that exists takes the spelling of its directory entry; `..` is resolved
-/// already, and parts that don't exist yet (a new file) stay as given.
+/// that exists takes the spelling of its directory entry, short names included;
+/// `..` is resolved already, and parts that don't exist yet (a new file) stay as given.
+/// The checks for managed folders rely on this.
 fn on_disk_spelling(root: &Path, abs: &Path) -> (String, PathBuf) {
     let parts: Vec<String> =
         abs.strip_prefix(root).unwrap_or(abs).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
@@ -989,11 +995,17 @@ fn on_disk_spelling(root: &Path, abs: &Path) -> (String, PathBuf) {
                     return Some(part.clone());
                 }
                 let lower = part.to_lowercase();
-                let mut same = names.into_iter().filter(|n| n.to_lowercase() == lower);
+                let mut same = names.iter().filter(|n| n.to_lowercase() == lower);
                 match (same.next(), same.next()) {
-                    (Some(only), None) => Some(only),
-                    _ => None,
+                    (Some(only), None) => return Some(only.clone()),
+                    (Some(_), Some(_)) => return None,
+                    _ => {}
                 }
+                // A Windows short name (`KERNTE~1` for `.kerntex`) opens the entry
+                // but isn't listed: ask the system for the entry's real name.
+                let real = std::fs::canonicalize(dir.join(&part)).ok()?;
+                let name = real.file_name()?.to_string_lossy().into_owned();
+                names.contains(&name).then_some(name)
             })
             .flatten();
         exists = spelled.is_some();
