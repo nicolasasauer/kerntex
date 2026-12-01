@@ -1,0 +1,98 @@
+note: "version 2" Tectonic command-line interface activated
+note: Running TeX ...
+warning: algorithm.sty:11: 
+Invalid UTF-8 byte or sequence at line 11 replaced by U+FFFD.
+warning: algorithmic.sty:11: 
+Invalid UTF-8 byte or sequence at line 11 replaced by U+FFFD.
+warning: fmtcount.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fmtcount.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fcprefix.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fcprefix.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fcnumparser.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fcnumparser.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fc-english.def:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fc-english.def:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: sections/introduction:10: Underfull \hbox (badness 2671) in paragraph at lines 9--10
+warning: sections/introduction:10: Overfull \hbox (9.8287pt too wide) in paragraph at lines 9--10
+warning: sections/introduction:20: Underfull \hbox (badness 1117) in paragraph at lines 19--20
+warning: sections/methodology:8: Overfull \hbox (8.40778pt too wide) in paragraph at lines 7--8
+note: Running BibTeX on thesis.aux ...
+note: Running BibTeX on sections/affidavit.aux ...
+warning: errors were issued by BibTeX, but were ignored; use --print and/or --keep-logs for details.
+note: Running BibTeX on sections/abstract.aux ...
+warning: errors were issued by BibTeX, but were ignored; use --print and/or --keep-logs for details.
+note: Running BibTeX on titlepage.aux ...
+warning: errors were issued by BibTeX, but were ignored; use --print and/or --keep-logs for details.
+note: Rerunning TeX because bibtex was run ...
+warning: algorithm.sty:11: 
+Invalid UTF-8 byte or sequence at line 11 replaced by U+FFFD.
+warning: algorithmic.sty:11: 
+Invalid UTF-8 byte or sequence at line 11 replaced by U+FFFD.
+warning: fmtcount.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fmtcount.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fcprefix.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fcprefix.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fcnumparser.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fcnumparser.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fc-english.def:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fc-english.def:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: sections/introduction:10: Underfull \hbox (badness 2671) in paragraph at lines 9--10
+warning: sections/introduction:20: Underfull \hbox (badness 1117) in paragraph at lines 19--20
+warning: thesis.tex:44: Overfull \hbox (8.85527pt too wide) in paragraph at lines 44--44
+warning: thesis.tex:44: Underfull \hbox (badness 1092) in paragraph at lines 44--44
+note: Rerunning TeX because "thesis.aux" changed ...
+warning: algorithm.sty:11: 
+Invalid UTF-8 byte or sequence at line 11 replaced by U+FFFD.
+warning: algorithmic.sty:11: 
+Invalid UTF-8 byte or sequence at line 11 replaced by U+FFFD.
+warning: fmtcount.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fmtcount.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fcprefix.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fcprefix.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fcnumparser.sty:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fcnumparser.sty:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: fc-english.def:10: 
+Invalid UTF-8 byte or sequence at line 10 replaced by U+FFFD.
+warning: fc-english.def:22: Invalid UTF-8 byte or sequence at line 22 replaced by U+FFFD.
+warning: sections/introduction:10: Underfull \hbox (badness 2671) in paragraph at lines 9--10
+warning: sections/introduction:20: Underfull \hbox (badness 1117) in paragraph at lines 19--20
+warning: thesis.tex:44: Overfull \hbox (8.85527pt too wide) in paragraph at lines 44--44
+warning: thesis.tex:44: Underfull \hbox (badness 1092) in paragraph at lines 44--44
+warning: warnings were issued by the TeX engine; use --print and/or --keep-logs for details.
+note: Running xdvipdfmx ...
+warning: Object @page.1 already defined.
+warning: Object @page.2 already defined.
+warning: Object @page.i already defined.
+warning: Object @page.ii already defined.
+warning: Obsolete four arguments of "endchar" will be used for Type 1 "seac" operator.
+note: Not writing `sections/affidavit.bbl`: it would be empty.
+note: Not writing `thesis.out`: it would be empty.
+note: Writing `out\thesis.lot` (381 B)
+note: Writing `out\sections/affidavit.aux` (4.2607421875 KiB)
+note: Writing `out\thesis.blg` (389 B)
+note: Writing `out\titlepage.blg` (359 B)
+note: Writing `out\sections/abstract.blg` (391 B)
+note: Writing `out\thesis-blx.bib` (341 B)
+note: Writing `out\thesis.synctex.gz` (25.1484375 KiB)
+note: Not writing `titlepage.bbl`: it would be empty.
+note: Writing `out\thesis.run.xml` (2.5478515625 KiB)
+note: Writing `out\sections/affidavit.blg` (395 B)
+note: Writing `out\thesis.pdf` (40.197265625 KiB)
+note: Writing `out\sections/abstract.aux` (4.205078125 KiB)
+note: Writing `out\thesis.toc` (1.5625 KiB)
+note: Writing `out\titlepage.aux` (4.197265625 KiB)
+note: Not writing `sections/abstract.bbl`: it would be empty.
+note: Writing `out\thesis.aux` (10.1689453125 KiB)
+note: Writing `out\thesis.bbl` (8.3876953125 KiB)
+note: Writing `out\thesis.log` (51.2060546875 KiB)
