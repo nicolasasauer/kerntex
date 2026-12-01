@@ -189,7 +189,11 @@ fn push_sends_the_typed_sign_in_and_explains_the_rejection() {
     assert_eq!(p.iter().map(|p| p.kind).collect::<Vec<_>>(), vec![PromptKind::Username, PromptKind::Password]);
     assert_eq!(p[0].host.as_deref(), Some(host.as_str()));
     assert_eq!(p[1].username.as_deref(), Some("jane"));
-    assert_eq!(p[1].remember, None, "no credential helper here");
+    // None is configured here. A secure one may still be installed and offered
+    // for setting up (Git Credential Manager comes with Git for Windows).
+    if let Some(r) = &p[1].remember {
+        assert!(!r.configured && !r.plain_text, "no credential helper is configured here: {r:?}");
+    }
     drop(p);
 
     // Canceled in the dialog: a clear message, not Git's.
