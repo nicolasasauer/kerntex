@@ -61,8 +61,14 @@ jobs:
           Appendix text.
           TEX
           sed -i 's/^ *//' "$base/include/main.tex" "$base/include/chapters/"*.tex
+          # First try exactly what KernTeX runs; old latexmk doesn't create outdir subfolders for \include.
+          (cd "$base/include" && latexmk -pdf -interaction=nonstopmode -file-line-error -synctex=1 -f -outdir="$base/include/.kerntex/out" main.tex > include-first.log 2>&1 || true)
+          grep -n "can't write\|Fatal\|^!" "$base/include/include-first.log" | head -10 || true
+          rm -rf "$base/include/.kerntex"
+          mkdir -p "$base/include/.kerntex/out/chapters"
           for p in welcome include; do
             (cd "$base/$p" && latexmk -pdf -interaction=nonstopmode -file-line-error -synctex=1 -f -outdir="$base/$p/.kerntex/out" main.tex > latexmk.log 2>&1 || true)
+            tail -5 "$base/$p/latexmk.log"
             ls -la "$base/$p/.kerntex/out"
             zcat "$base/$p/.kerntex/out/main.synctex.gz" | grep '^Input' | head -20 || true
           done
