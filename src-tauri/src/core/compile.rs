@@ -242,6 +242,7 @@ pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: imp
     }
     let out_dir = root.join(BUILD_DIR).join("out");
     std::fs::create_dir_all(&out_dir).map_err(|e| AppError::io("create the build folder", &out_dir, e))?;
+    mirror_source_dirs(&root, &out_dir);
 
     let (mut cmd, label) = build_command(req, &root, &out_dir)?;
     let engine_path = cmd.get_program().to_string_lossy().into_owned();
@@ -458,6 +459,35 @@ fn spawn_engine(cmd: &mut Command, engine: Engine, root: &Path, out_dir: &Path) 
         }
     }
     Ok((EngineChild::Plain(cmd.spawn()?), None))
+}
+
+/// `\include{chapters/one}` makes TeX write `chapters/one.aux` into the
+/// output folder, and TeX can't create folders: without `out/chapters/` the
+/// run stops with "I can't write on file `chapters/one.aux'". Older latexmk
+/// (4.76, TeX Live 2021) doesn't create it either. So every project folder that holds a
+/// `.tex` file gets its counterpart in the output folder. Best effort: a
+/// folder that can't be created only matters if it is `\include`d.
+fn mirror_source_dirs(root: &Path, out_dir: &Path) {
+    fn walk(dir: &Path, rel: &Path, out_dir: &Path, depth: usize) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut has_tex = false;
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                let skip = project::SKIP_DIRS.iter().any(|s| name == *s) || name.to_string_lossy().starts_with('.');
+                if !skip && depth < 8 {
+                    walk(&e.path(), &rel.join(&name), out_dir, depth + 1);
+                }
+            } else if Path::new(&name).extension().is_some_and(|x| x.eq_ignore_ascii_case("tex")) {
+                has_tex = true;
+            }
+        }
+        if has_tex && !rel.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(out_dir.join(rel));
+        }
+    }
+    walk(root, Path::new(""), out_dir, 0);
 }
 
 fn existing(p: &Path) -> Option<String> {
@@ -810,6 +840,54 @@ mod tests {
         assert!(res.ok && res.pdf_path.is_some(), "{:?}\n{}", res.diagnostics, res.log);
         assert!(root.join(BUILD_DIR).join("out/notes.txt").is_file());
         std::fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn mirrors_folders_with_tex_files_into_the_output() {
+        let root = std::env::temp_dir().join(format!("kerntex-mirror-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for f in ["main.tex", "chapters/one.tex", "chapters/deep/two.TEX", "images/a.png", ".git/x.tex", "node_modules/y.tex"] {
+            project::write_text(&root, f, "").unwrap();
+        }
+        let out = root.join(BUILD_DIR).join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        mirror_source_dirs(&root, &out);
+        assert!(out.join("chapters").is_dir());
+        assert!(out.join("chapters/deep").is_dir());
+        assert!(!out.join("images").exists());
+        assert!(!out.join(".git").exists());
+        assert!(!out.join("node_modules").exists());
+        assert!(!out.join(BUILD_DIR).exists(), "never mirrors the build folder into itself");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// `\include` of a file in a subfolder: TeX writes `chapters/appendix.aux`
+    /// into the output folder. Runs with every engine that is installed.
+    #[test]
+    fn include_from_a_subfolder_compiles() {
+        let engines: Vec<Engine> =
+            [find_in_path("latexmk").map(|_| Engine::Latexmk), find_tectonic().map(|_| Engine::Tectonic)].into_iter().flatten().collect();
+        if engines.is_empty() {
+            eprintln!("no TeX engine found; skipping");
+            return;
+        }
+        for engine in engines {
+            let root = std::env::temp_dir().join(format!("kerntex-e2e-include-{engine:?}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            project::write_text(
+                &root,
+                "main.tex",
+                "\\documentclass{article}\n\\begin{document}\nMain text.\n\\include{chapters/appendix}\n\\end{document}\n",
+            )
+            .unwrap();
+            project::write_text(&root, "chapters/appendix.tex", "\\section{Appendix}\nAppendix text.\n").unwrap();
+            let req =
+                CompileRequest { root: root.display().to_string(), main_file: "main.tex".into(), engine, flavor: TexFlavor::Pdflatex };
+            let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
+            let errors: Vec<_> = res.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
+            assert!(res.ok && res.pdf_path.is_some(), "{engine:?}: {errors:?}\n{}", &res.log[res.log.len().saturating_sub(3000)..]);
+            std::fs::remove_dir_all(root).ok();
+        }
     }
 
     /// The bundled engine must build the welcome project (runs where Tectonic

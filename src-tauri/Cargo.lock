@@ -2875,6 +2875,7 @@ dependencies = [
 name = "kerntex"
 version = "0.2.2"
 dependencies = [
+ "flate2",
  "interprocess",
  "kerntex-mcp",
  "notify",
