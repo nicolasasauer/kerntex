@@ -308,7 +308,8 @@ async fn other_spellings_of_a_path_reach_the_same_editor_buffer() {
 
     if !h.root.join("CHAPTERS/INTRO.TEX").exists() {
         // Case-sensitive disk: another spelling is another (missing) file.
-        assert!(h.err("read_file", json!({ "path": "CHAPTERS/INTRO.TEX" })).await.contains("CHAPTERS/INTRO.TEX"));
+        h.err("read_file", json!({ "path": "CHAPTERS/INTRO.TEX" })).await;
+        assert!(h.buffers.lock().unwrap().is_empty());
         return;
     }
     h.buffers.lock().unwrap().insert("chapters/intro.tex".into(), "Unsaved intro.\n".into());
