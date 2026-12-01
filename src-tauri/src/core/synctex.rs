@@ -66,8 +66,16 @@ enum Kind {
     HBox,
     /// Void boxes, rules: a rectangle without children.
     Block,
-    /// Glue, kern, math and "current" records: a point on the baseline.
+    /// Interword glue: the surest sign of text typeset from a source line.
+    Glue,
+    /// Kern, math and "current" records: a point on the baseline.
     Point,
+}
+
+impl Kind {
+    fn is_leaf(self) -> bool {
+        !matches!(self, Kind::VBox | Kind::HBox)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -285,6 +293,7 @@ impl SyncTex {
                         '[' => Kind::VBox,
                         '(' => Kind::HBox,
                         'v' | 'h' | 'r' => Kind::Block,
+                        'g' => Kind::Glue,
                         _ => Kind::Point,
                     };
                     // Kerns carry only a width; boxes and rules width, height and depth.
@@ -330,24 +339,53 @@ impl SyncTex {
             self.pages.iter().flat_map(|p| &p.nodes).filter(|n| n.line > 0 && tags.contains(&n.tag)).map(|n| n.line).collect();
         let found = nearest(&lines, line)?;
 
-        for page in &self.pages {
-            let hits: Vec<&Node> = page.nodes.iter().filter(|n| n.line == found && tags.contains(&n.tag)).collect();
-            if hits.is_empty() {
-                continue;
-            }
+        // A page that TeX ships out while it reads this line tags its header,
+        // footer and outer boxes with it, so the first page with a hit can be
+        // the wrong one. The page where the line was typeset has the most
+        // interword glue from it, then the most other placed nodes (records
+        // at the page origin are placeholders); ties go to the earlier page.
+        fn hits_on<'a>(page: &'a Page, tags: &[u32], line: u32) -> Vec<&'a Node> {
+            page.nodes.iter().filter(|n| n.line == line && tags.contains(&n.tag)).collect()
+        }
+        let placed = |n: &Node| n.kind.is_leaf() && n.x > 0.0 && n.y > 0.0;
+        let score = |hits: &[&Node]| {
+            let glue = hits.iter().filter(|n| placed(n) && n.kind == Kind::Glue).count();
+            (glue, hits.iter().filter(|n| placed(n)).count())
+        };
+        let best = self.pages.iter().map(|p| (p, hits_on(p, &tags, found))).filter(|(_, h)| !h.is_empty()).fold(
+            None::<(&Page, Vec<&Node>)>,
+            |best, (p, h)| match best {
+                Some((bp, bh)) if score(&bh) >= score(&h) => Some((bp, bh)),
+                _ => Some((p, h)),
+            },
+        );
+
+        if let Some((page, hits)) = best {
             // Highlight whole text lines: the outermost horizontal box around
             // each hit. A vertical box would be a whole paragraph or page.
-            let mut boxes: Vec<PdfRect> = Vec::new();
+            // A paragraph's last line carries the line that ended it (the
+            // next `\section`, say) in the box itself and in the glue that
+            // fills its right end. Lines whose hits are only that aren't
+            // this line's text; drop them when there is a better one.
+            let mut boxes: Vec<(PdfRect, bool)> = Vec::new();
             for n in &hits {
-                let rect = match line_box(page, n) {
-                    Some(b) => b.rect(),
+                let (rect, text) = match line_box(page, n) {
+                    Some(b) => {
+                        let r = b.rect();
+                        (r, n.kind.is_leaf() && n.x < r.x + r.width - 0.5)
+                    }
                     None if n.kind == Kind::VBox => continue,
-                    None => n.rect(),
+                    None => (n.rect(), true),
                 };
-                if !boxes.iter().any(|b| close(b, &rect)) {
-                    boxes.push(rect);
+                match boxes.iter_mut().find(|(b, _)| close(b, &rect)) {
+                    Some((_, t)) => *t |= text,
+                    None => boxes.push((rect, text)),
                 }
             }
+            if boxes.iter().any(|(_, text)| *text) {
+                boxes.retain(|(_, text)| *text);
+            }
+            let mut boxes: Vec<PdfRect> = boxes.into_iter().map(|(b, _)| b).collect();
             if boxes.is_empty() {
                 // Only vertical boxes (e.g. a float): use them after all.
                 boxes = hits.iter().map(|n| n.rect()).collect();
@@ -384,8 +422,8 @@ impl SyncTex {
                 // Inside that line, the node nearest to the pointer: glue and
                 // kerns sit between words and carry the line they came from.
                 let line_root = line_box_index(page, t);
-                let inside =
-                    page.nodes.iter().enumerate().filter(|(i, n)| known(n) && n.kind != Kind::VBox && is_within(page, *i, line_root));
+                // Boxes would win with distance 0 for every point inside them.
+                let inside = page.nodes.iter().enumerate().filter(|(i, n)| known(n) && n.kind.is_leaf() && is_within(page, *i, line_root));
                 inside.min_by(|(_, a), (_, b)| a.distance(x, y).total_cmp(&b.distance(x, y))).map(|(_, n)| n).or_else(|| {
                     let n = &page.nodes[t];
                     known(n).then_some(n)
@@ -527,6 +565,10 @@ fn map_input(root: &Path, name: &str) -> Option<String> {
     if !root_parts.iter().zip(&parts).all(|(a, b)| eq(a, b)) {
         return None;
     }
+    // pdfLaTeX lists the .aux files it reads from the build folder; nothing to jump to.
+    if parts[root_parts.len()] == BUILD_DIR {
+        return None;
+    }
     let rel = parts[root_parts.len()..].join("/");
     // The same gate every other path from outside goes through.
     super::project::resolve(root, &rel).ok()?;
@@ -586,6 +628,29 @@ mod tests {
 
     fn input() -> SyncTex {
         SyncTex::parse(&gunzip(INPUT), Path::new(r"C:\Projects\KernTeX Testing"))
+    }
+
+    // Real output of latexmk 4.76 + pdfLaTeX (TeX Live 2021, Ubuntu 22.04 in
+    // CI), run the way KernTeX runs it: in the project folder with
+    // `-outdir=<project>/.kerntex/out`. pdfLaTeX writes `<root>/./file.tex`.
+    const WELCOME_LATEXMK: &[u8] = include_bytes!("testdata/synctex/welcome-latexmk.synctex.gz");
+    /// Sources in `testdata/synctex/include-project/`: `\input` and `\include` from `chapters/`.
+    const INCLUDE_LATEXMK: &[u8] = include_bytes!("testdata/synctex/include-latexmk.synctex.gz");
+
+    fn welcome_latexmk() -> SyncTex {
+        SyncTex::parse(&gunzip(WELCOME_LATEXMK), Path::new("/tmp/synctex/welcome"))
+    }
+
+    fn include_latexmk() -> SyncTex {
+        SyncTex::parse(&gunzip(INCLUDE_LATEXMK), Path::new("/tmp/synctex/include"))
+    }
+
+    /// Jumps to `line` and back again from the middle of the first highlighted box.
+    fn round_trip(s: &SyncTex, file: &str, line: u32) -> (PdfSpot, SourceSpot) {
+        let spot = s.forward(file, line).unwrap_or_else(|| panic!("{file}:{line} not found"));
+        let b = spot.boxes[0];
+        let back = s.backward(spot.page, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap();
+        (spot, back)
     }
 
     /// Line number of the first source line containing `needle`.
@@ -665,6 +730,52 @@ mod tests {
         let main = s.forward("main.tex", 12).expect(r"\section{Formeln}");
         let b = main.boxes[0];
         assert_eq!(s.backward(main.page, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap().file, "main.tex");
+    }
+
+    #[test]
+    fn latexmk_welcome_round_trips_every_section() {
+        let s = welcome_latexmk();
+        // Classes, packages and the .aux files in the build folder are left out.
+        assert_eq!(s.files().into_iter().collect::<Vec<_>>(), vec!["main.tex"]);
+        let src = include_str!("../../templates/welcome/main.tex");
+        let mut last_page = 0;
+        for (i, l) in src.lines().enumerate().filter(|(_, l)| l.starts_with(r"\section{")) {
+            let line = i as u32 + 1;
+            let (spot, back) = round_trip(&s, "main.tex", line);
+            assert_eq!(spot.line, line, "{l}");
+            assert!(spot.page >= last_page, "{l} on page {} after page {last_page}", spot.page);
+            last_page = spot.page;
+            assert_eq!(back.file, "main.tex");
+            assert!(back.line.abs_diff(line) <= 1, "{l}: went to {line}, came back to {}", back.line);
+        }
+        assert!(last_page >= 3, "the tour spans several pages");
+    }
+
+    #[test]
+    fn latexmk_input_and_include_from_a_subfolder() {
+        let s = include_latexmk();
+        let files: Vec<&str> = s.files().into_iter().collect();
+        assert_eq!(files, vec!["chapters/appendix.tex", "chapters/intro.tex", "main.tex"]);
+
+        let main = include_str!("testdata/synctex/include-project/main.tex");
+        let intro = include_str!("testdata/synctex/include-project/chapters/intro.tex");
+        let appendix = include_str!("testdata/synctex/include-project/chapters/appendix.tex");
+        let cases = [
+            ("main.tex", line_of(main, r"\section{Main}")),
+            ("chapters/intro.tex", line_of(intro, r"\section{Intro}")),
+            ("chapters/intro.tex", line_of(intro, "Second line of the intro.")),
+            ("main.tex", line_of(main, "after the input.")),
+            ("chapters/appendix.tex", line_of(appendix, r"\section{Appendix}")),
+        ];
+        for (file, line) in cases {
+            let (_, back) = round_trip(&s, file, line);
+            assert_eq!(back.file, file, "{file}:{line}");
+            assert!(back.line.abs_diff(line) <= 1, "{file}: went to {line}, came back to {}", back.line);
+        }
+        // \include starts a new page; \input doesn't.
+        let p = |file: &str, line| s.forward(file, line).unwrap().page;
+        assert_eq!(p("main.tex", 3), p("chapters/intro.tex", 1));
+        assert!(p("chapters/appendix.tex", 1) > p("chapters/intro.tex", 1));
     }
 
     #[test]
