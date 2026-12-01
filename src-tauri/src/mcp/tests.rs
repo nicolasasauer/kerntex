@@ -96,7 +96,8 @@ fn handle(hub: &Hub, buffers: &Buffers, root: &Path, op: &str, args: &Value) -> 
             let mut b = buffers.lock().unwrap();
             let current = match b.get(&path) {
                 Some(t) => t.clone(),
-                None => std::fs::read_to_string(root.join(&path)).unwrap(),
+                // Opening a file in the editor turns its line breaks into `\n`.
+                None => std::fs::read_to_string(root.join(&path)).unwrap().replace("\r\n", "\n"),
             };
             if current != base {
                 return Err("changed meanwhile".into());
@@ -297,6 +298,30 @@ async fn creates_files_but_never_overwrites_or_touches_managed_folders() {
     assert!(h.err("create_file", json!({ "path": "main.tex", "content": "" })).await.contains("already exists"));
     assert!(h.err("create_file", json!({ "path": ".git/config", "content": "" })).await.contains("manages"));
     assert!(h.err("create_file", json!({ "path": "/etc/x", "content": "" })).await.contains("outside the project"));
+}
+
+#[tokio::test]
+async fn line_breaks_follow_the_editor() {
+    let h = harness("linebreaks", true, true).await;
+    std::fs::write(h.root.join("crlf.tex"), "one\r\ntwo\r\n").unwrap();
+    // A CRLF file that isn't open reads as the editor will hold it.
+    let read = h.ok("read_file", json!({ "path": "crlf.tex" })).await;
+    assert_eq!(read["text"], "one\ntwo\n");
+    let rev = read["revision"].as_str().unwrap().to_string();
+    let out = h
+        .ok(
+            "edit_file",
+            json!({ "path": "crlf.tex", "expected_revision": rev, "edits": [{ "old_text": "one\r\ntwo", "new_text": "1\r\n2\r3" }] }),
+        )
+        .await;
+    assert_eq!(h.buffers.lock().unwrap()["crlf.tex"], "1\n2\n3\n", "no extra empty line, no stray \\r");
+    // The returned revision is the editor's text: a follow-up edit accepts it.
+    h.ok(
+        "edit_file",
+        json!({ "path": "crlf.tex", "expected_revision": out["revision"], "edits": [{ "old_text": "3", "new_text": "three" }] }),
+    )
+    .await;
+    assert_eq!(h.buffers.lock().unwrap()["crlf.tex"], "1\n2\nthree\n");
 }
 
 #[tokio::test]

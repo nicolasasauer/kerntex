@@ -928,14 +928,16 @@ impl KernTexServer {
         result.map(Json)
     }
 
-    /// The text the editor shows (unsaved changes included), else the file on disk.
+    /// The text the editor shows (unsaved changes included), else the file on
+    /// disk with `\n` line breaks, as the editor will hold it once it opens it:
+    /// revisions match open or not, and edits apply to what the editor holds.
     async fn current_text(&self, project: &Project, path: &str) -> Result<(String, bool), String> {
         let open = self.hub.request("read", json!({ "path": path }), UI_TIMEOUT).await?;
         if let Some(text) = open.get("text").and_then(Value::as_str) {
             return Ok((text.to_string(), open.get("dirty").and_then(Value::as_bool).unwrap_or(false)));
         }
         let (root, rel) = (project.root.clone(), path.to_string());
-        Ok((blocking(move || project::read_text(&root, &rel)).await?, false))
+        Ok((edits::to_lf(&blocking(move || project::read_text(&root, &rel)).await?), false))
     }
 }
 
