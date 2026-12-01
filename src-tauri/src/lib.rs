@@ -46,6 +46,8 @@ pub fn run() {
             commands::export_pdf,
             commands::compile,
             commands::cancel_compile,
+            commands::synctex_forward,
+            commands::synctex_backward,
             commands::git_status,
             commands::git_diff,
             commands::git_suggest_message,

@@ -28,6 +28,26 @@ export interface EditorHost {
   getPreamble(path: string): string | null;
   /** Called when the quick fix wants to edit another file (the main file). */
   addPackage(pkg: string, path: string): void;
+  /** Ctrl+click (Cmd+click on macOS): show this line in the PDF (SyncTeX). */
+  showInPdf(path: string, line: number): void;
+}
+
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** Ctrl+click puts the cursor there and jumps to that spot in the PDF (instead of adding a cursor). */
+function syncClick(host: EditorHost, path: () => string): Extension {
+  return EditorView.domEventHandlers({
+    mousedown(e, view) {
+      if (e.button !== 0 || !(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return false;
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+      if (pos == null) return false;
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: pos } });
+      view.focus();
+      host.showInPdf(path(), view.state.doc.lineAt(pos).number);
+      return true;
+    },
+  });
 }
 
 const latex = StreamLanguage.define(stex);
@@ -265,6 +285,8 @@ export interface EditorController {
   applyText(path: string, text: string): boolean;
   /** Inserts at the cursor of the current file (on a fresh line) and selects nothing. */
   insertAtCursor(text: string): void;
+  /** 1-based line of the cursor in the current file. */
+  cursorLine(): number;
   focus(): void;
   destroy(): void;
 }
@@ -282,7 +304,7 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: { font
     highlightActiveLine(), highlightSelectionMatches(), search({ top: true }),
     isTypst(path) ? typstLang : latex, syntaxHighlighting(highlight), baseTheme,
     autocompletion({ override: [isTypst(path) ? typstCompletions(host) : latexCompletions(host)], icons: false, activateOnTyping: true }),
-    latexLinter(host, () => current), lintGutter(), packageHover,
+    latexLinter(host, () => current), lintGutter(), packageHover, syncClick(host, () => current),
     wrapC.of(opts.wrap ? EditorView.lineWrapping : []),
     fontC.of(fontTheme(opts.fontSize)),
     keymap.of([
@@ -392,6 +414,7 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: { font
       lastOptions = { ...lastOptions, ...o };
       view.dispatch({ effects: [wrapC.reconfigure(o.wrap ? EditorView.lineWrapping : []), fontC.reconfigure(fontTheme(o.fontSize))] });
     },
+    cursorLine: () => view.state.doc.lineAt(view.state.selection.main.head).number,
     focus: () => view.focus(),
     destroy: () => view.destroy(),
   };

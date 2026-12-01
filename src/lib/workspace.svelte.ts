@@ -8,6 +8,7 @@ import { usepackageInsertPos } from "./latex/packages";
 import type { EditorController } from "./latex/editor";
 import type {
   CompileResult, Diagnostic, EngineStatus, FileNode, FsChange, ProjectInfo, ProjectRefs, ProjectSettings, Progress, Template, TexFlavor, Engine,
+  PdfSpot, AppError,
 } from "./types";
 
 export interface Tab {
@@ -77,6 +78,8 @@ class Workspace {
   log = $state("");
   /** Bumped whenever a new PDF is available. */
   pdfVersion = $state(0);
+  /** "Show in PDF": the PDF view scrolls to `spot` and highlights it (`n` makes repeats count). */
+  pdfSync: { spot: PdfSpot; n: number } | null = $state(null);
   engines: EngineStatus | null = $state(null);
   busy: string | null = $state(null);
   /** Bumped after KernTeX writes to the project folder (the Git panel refreshes on it). */
@@ -834,6 +837,55 @@ class Workspace {
   async cancelCompile() {
     this.#pendingCompile = false;
     await api.cancelCompile();
+  }
+
+  // ---------- SyncTeX: PDF <-> source ----------
+
+  /** Scrolls the PDF to where `line` of `path` (default: the cursor in the current file) was typeset. */
+  async showInPdf(path = this.active, line?: number) {
+    const p = this.project;
+    const main = this.mainFile;
+    if (!p || !main || !path) return;
+    line ??= this.editor?.cursorLine() ?? 1;
+    try {
+      const spot = await api.synctexForward(p.root, main, path, line);
+      if (this.project !== p) return;
+      if (!spot) {
+        const name = path.split("/").pop();
+        toast({ kind: "info", source: "KernTeX", title: `“${name}” isn't in the PDF`, body: `Compile first, or check that the main file includes it (\\input{…} or \\include{…}).` });
+        return;
+      }
+      settings.layout.pdfOpen = true;
+      this.pdfSync = { spot, n: (this.pdfSync?.n ?? 0) + 1 };
+    } catch (e) {
+      this.#syncError(toAppError(e));
+    }
+  }
+
+  /** Opens the source line behind a spot in the PDF (big points from the top-left of `page`, 1-based). */
+  async showSource(page: number, x: number, y: number) {
+    const p = this.project;
+    const main = this.mainFile;
+    if (!p || !main) return;
+    try {
+      const spot = await api.synctexBackward(p.root, main, page, x, y);
+      if (this.project !== p) return;
+      if (!spot) {
+        toast({ kind: "info", source: "KernTeX", title: "No source line found for this spot", body: "Try double-clicking on text; page numbers, headers and pictures from other files have none." });
+        return;
+      }
+      await this.openFile(spot.file, spot.line);
+    } catch (e) {
+      this.#syncError(toAppError(e));
+    }
+  }
+
+  #syncError(err: AppError) {
+    if (err.code === "synctexMissing" || err.code === "synctexUnavailable") {
+      toast({ kind: "info", source: "KernTeX", title: err.title, body: err.hint });
+    } else {
+      toastError(err);
+    }
   }
 
   async gotoDiagnostic(d: Diagnostic) {
