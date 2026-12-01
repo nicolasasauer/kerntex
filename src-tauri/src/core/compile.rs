@@ -880,6 +880,7 @@ mod tests {
             eprintln!("no TeX engine found; skipping");
             return;
         }
+        let _serial = tectonic_lock();
         for engine in engines {
             let root = std::env::temp_dir().join(format!("kerntex-e2e-include-{engine:?}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
