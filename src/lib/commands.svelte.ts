@@ -75,7 +75,7 @@ export const commands: Command[] = [
   { id: "rawLog", title: "Show raw log", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; ui.bottomTab = "log"; } },
   { id: "buildDetails", title: "Show build details (engine, packages, versions)", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; settings.layout.problems = Math.max(settings.layout.problems, 320); ui.bottomTab = "details"; } },
   { id: "addFiles", title: "Add files to project…", group: "File", when: hasProject, run: () => ws.addFiles("") },
-  { id: "showInPdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && !ws.isTypst && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
+  { id: "showInPdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
   { id: "find", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
   { id: "spellFix", title: "Spelling: suggestions for the word at the cursor", group: "Edit", shortcut: "Mod+.", when: () => ws.active != null && settings.spellcheck, run: () => { if (!ws.editor?.spellMenuAtCursor()) toast({ kind: "info", source: "KernTeX", title: "No misspelled word at the cursor" }); } },
   { id: "toggleSpellcheck", title: "Toggle spell checking", group: "Preferences", run: () => (settings.spellcheck = !settings.spellcheck) },

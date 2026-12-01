@@ -7,12 +7,13 @@ use super::compile::{CancelHandle, CompileResult, Progress};
 use super::diagnostics::{Diagnostic, Severity};
 use super::error::{AppError, ErrorSource, Result};
 use super::project::{self, BUILD_DIR};
+use super::typst_sync::{self, Snapshot};
 use std::any::Any;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use typst::diag::{FileResult, Severity as TypstSeverity, SourceDiagnostic};
 use typst::foundations::{Bytes, Datetime, Duration as TypstDuration};
@@ -60,7 +61,10 @@ impl Downloader for ReportingDownloader {
     }
 }
 
-struct KernWorld {
+/// The files, fonts and library a document is compiled with. Kept with the
+/// document after a build (see `typst_sync`): it holds the exact source texts
+/// the document's spans point into.
+pub(super) struct KernWorld {
     library: LazyHash<Library>,
     files: FileStore<SystemFiles>,
     main: FileId,
@@ -91,7 +95,7 @@ impl World for KernWorld {
     }
 }
 
-fn project_file(rel: &str) -> Result<FileId> {
+pub(super) fn project_file(rel: &str) -> Result<FileId> {
     let vpath = VirtualPath::new(rel)
         .map_err(|e| AppError::new(ErrorSource::App, format!("Invalid file path “{rel}”")).detail(format!("{e:?}")))?;
     Ok(RootedPath::new(VirtualRoot::Project, vpath).intern())
@@ -121,6 +125,11 @@ pub fn compile(root: &Path, main_file: &str, cancel: &CancelHandle, mut on_progr
     let root_buf: PathBuf = root.to_path_buf();
     let downloader =
         ReportingDownloader { inner: SystemDownloader::new(format!("kerntex/{}", env!("CARGO_PKG_VERSION"))), tx: Mutex::new(tx) };
+    // The kept document of the last build no longer matches what is being
+    // built. Put it back if this build ends without a new PDF: the old PDF
+    // stays on screen and still matches it.
+    let previous = typst_sync::take(root);
+    let main_name = main_file.to_string();
     cancel.begin_in_process();
     let worker = std::thread::spawn(move || {
         let mut world = KernWorld {
@@ -131,22 +140,23 @@ pub fn compile(root: &Path, main_file: &str, cancel: &CancelHandle, mut on_progr
         };
         let warned = typst::compile::<PagedDocument>(&world);
         let mut diags: Vec<SourceDiagnostic> = warned.warnings.to_vec();
-        let pdf = match warned.output {
+        let (pdf, doc) = match warned.output {
             Ok(doc) => match typst_pdf::pdf(&doc, &typst_pdf::PdfOptions::default()) {
-                Ok(bytes) => Some(bytes),
+                Ok(bytes) => (Some(bytes), Some(doc)),
                 Err(errs) => {
                     diags.extend(errs.iter().cloned());
-                    None
+                    (None, None)
                 }
             },
             Err(errs) => {
                 diags.extend(errs.iter().cloned());
-                None
+                (None, None)
             }
         };
         let converted: Vec<Diagnostic> = diags.iter().map(|d| convert(&world, d)).collect();
         let packages = used_packages(&mut world);
-        (pdf, converted, packages)
+        let snapshot = doc.map(|doc| Arc::new(Snapshot { main: main_name, world, doc }));
+        (pdf, converted, packages, snapshot)
     });
 
     // Wait, relaying download progress; stop early if cancelled.
@@ -162,6 +172,9 @@ pub fn compile(root: &Path, main_file: &str, cancel: &CancelHandle, mut on_progr
         if cancel.take_in_process_cancel() {
             // Typst can't be interrupted; let the worker finish in the background
             // and discard its result.
+            if let Some(prev) = previous {
+                typst_sync::put(root, prev);
+            }
             return Ok(CompileResult {
                 ok: false,
                 canceled: true,
@@ -176,18 +189,32 @@ pub fn compile(root: &Path, main_file: &str, cancel: &CancelHandle, mut on_progr
         std::thread::sleep(Duration::from_millis(20));
     }
     cancel.end_in_process();
-    let (pdf, mut diagnostics, packages) = worker.join().map_err(|_| {
-        AppError::new(ErrorSource::Engine, "The Typst compiler crashed")
-            .hint("Please report this with the document that caused it (Help → Report a problem).")
-    })?;
+    let restore = |prev: Option<Arc<Snapshot>>| {
+        if let Some(prev) = prev {
+            typst_sync::put(root, prev);
+        }
+    };
+    let (pdf, mut diagnostics, packages, snapshot) = match worker.join() {
+        Ok(r) => r,
+        Err(_) => {
+            restore(previous);
+            return Err(AppError::new(ErrorSource::Engine, "The Typst compiler crashed")
+                .hint("Please report this with the document that caused it (Help → Report a problem)."));
+        }
+    };
 
-    if let Some(bytes) = &pdf {
-        on_progress(Progress { stage: "Writing PDF".into(), detail: None, elapsed_ms: elapsed() });
-        // Atomic write so the preview never sees a half-written file.
-        let tmp = out_dir.join(format!("{stem}.pdf.kerntex-tmp"));
-        std::fs::write(&tmp, bytes)
-            .and_then(|_| std::fs::rename(&tmp, &pdf_path))
-            .map_err(|e| AppError::io("write the PDF", &pdf_path, e))?;
+    match (&pdf, snapshot) {
+        (Some(bytes), Some(snapshot)) => {
+            on_progress(Progress { stage: "Writing PDF".into(), detail: None, elapsed_ms: elapsed() });
+            // Atomic write so the preview never sees a half-written file.
+            let tmp = out_dir.join(format!("{stem}.pdf.kerntex-tmp"));
+            if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &pdf_path)) {
+                restore(previous);
+                return Err(AppError::io("write the PDF", &pdf_path, e));
+            }
+            typst_sync::put(root, snapshot);
+        }
+        _ => restore(previous),
     }
     diagnostics.sort_by_key(|d| d.severity);
     let has_errors = diagnostics.iter().any(|d| d.severity == Severity::Error);
