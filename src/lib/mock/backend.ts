@@ -77,7 +77,7 @@ function externalEdit(path: string, text: string | null) {
   else files.set(path, text);
   emit("fs://changed", { root: ROOT, changes: [{ path, exists: text != null }] });
 }
-if (typeof window !== "undefined") (window as any).__mock = { externalEdit, read: (p: string) => files.get(p) };
+if (typeof window !== "undefined") (window as any).__mock = { externalEdit, read: (p: string) => files.get(p), requireSignIn: (on = true) => (mockSignIn = on) };
 
 async function compile(req: CompileRequest): Promise<CompileResult> {
   cancelFlag = false;
@@ -303,6 +303,46 @@ committed.delete("chapters/appendix.tex");
 let lastCommit = { hash: "3f2c1ab", subject: "Add bibliography", time: Math.floor(Date.now() / 1000) - 7200 };
 let gitCancel = false;
 
+// Sign-in prompt (GIT_ASKPASS, core/askpass.rs): `?demo=signin` or
+// `__mock.requireSignIn()` makes the next pull/push ask for a username and
+// token. The password "wrong" is rejected; "Remember" skips later prompts.
+let mockSignIn = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "signin";
+const askpassWaiters = new Map<number, (a: { value: string; remember: boolean } | null) => void>();
+let askpassNext = 0;
+const TOKEN_HELP: Record<string, { url: string; label: string; hint: string; username: string | null }> = {
+  "github.com": { url: "https://github.com/settings/tokens", label: "Create a token on GitHub", hint: "GitHub doesn't accept your account password here: use your GitHub username and a personal access token (with “repo” access) as the password.", username: null },
+  "gitlab.com": { url: "https://gitlab.com/-/user_settings/personal_access_tokens", label: "Create a token on GitLab", hint: "Use your GitLab username and a personal access token (with “write_repository” access) as the password.", username: null },
+  "git.overleaf.com": { url: "https://www.overleaf.com/user/settings", label: "Create a Git token on Overleaf", hint: "Overleaf expects the username “git” and a Git authentication token from your Overleaf account settings as the password.", username: "git" },
+};
+
+function mockAsk(kind: "username" | "password", host: string, username: string | null) {
+  const id = ++askpassNext;
+  const url = `https://${host}`;
+  const shown = username ? `https://${username}@${host}` : url;
+  emit("git://askpass", {
+    id, kind, text: `${kind === "username" ? "Username" : "Password"} for '${shown}':`, host, url, username, help: TOKEN_HELP[host] ?? null,
+    remember: kind === "password" ? { label: "Git Credential Manager", configured: true, plainText: false } : null,
+  });
+  return new Promise<{ value: string; remember: boolean } | null>((r) => askpassWaiters.set(id, r));
+}
+
+/** Simulated sign-in before a pull/push; throws like the backend does. */
+async function mockSignInFlow(op: "push" | "pull") {
+  if (!mockSignIn) return;
+  const host = (gitRepo.remoteUrl ?? "").match(/^[a-z]+:\/\/(?:[^@/]+@)?([^/]+)/i)?.[1]?.toLowerCase() ?? "github.com";
+  const Op = op === "push" ? "Push" : "Pull";
+  const user = await mockAsk("username", host, null);
+  const pass = user && (await mockAsk("password", host, user.value));
+  if (!user || !pass) {
+    throw { source: "git", title: `${Op} stopped – sign-in to ${host} was canceled`, detail: null, hint: "Nothing was changed. Try again when you have your username and password or access token at hand.", code: "gitSignIn" };
+  }
+  await delay(400);
+  if (pass.value === "wrong") {
+    throw { source: "git", title: `${Op} was rejected – sign-in failed for ${host}`, detail: `remote: Invalid username or token.\nfatal: Authentication failed for '${gitRepo.remoteUrl}'`, hint: "Check your username and use an access token as the password (GitHub, GitLab and Overleaf don't accept your account password here), then sign in again.", code: "gitSignIn" };
+  }
+  if (pass.remember) mockSignIn = false;
+}
+
 function gitChanges() {
   const changes: { path: string; oldPath: string | null; kind: string }[] = [];
   const skip = (p: string) => /\.(aux|log)$/.test(p);
@@ -362,6 +402,7 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "git_pull":
     case "git_push": {
       gitCancel = false;
+      await mockSignInFlow(cmd === "git_push" ? "push" : "pull");
       const steps = cmd === "git_push" ? ["Enumerating objects: 7, done.", "Counting objects: 100% (7/7), done.", "Writing objects:  40% (2/5)", "Writing objects: 100% (5/5), 1.2 KiB, done."] : ["Fetching origin", "Receiving objects: 100% (3/3), done."];
       for (const line of steps) {
         if (gitCancel) throw { source: "git", title: `${cmd === "git_push" ? "Push" : "Pull"} canceled`, detail: null, hint: "Nothing was lost. Try again whenever you like." };
@@ -373,7 +414,15 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
     }
     case "git_cancel":
       gitCancel = true;
+      for (const r of askpassWaiters.values()) r(null);
+      askpassWaiters.clear();
       return true;
+    case "git_askpass_respond": {
+      const r = askpassWaiters.get(a.id);
+      askpassWaiters.delete(a.id);
+      r?.(a.answer);
+      return !!r;
+    }
     case "git_set_remote":
       gitRepo.remoteUrl = a.url;
       return null;

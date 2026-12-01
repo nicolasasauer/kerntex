@@ -2876,6 +2876,7 @@ name = "kerntex"
 version = "0.3.0"
 dependencies = [
  "flate2",
+ "getrandom 0.4.3",
  "interprocess",
  "kerntex-mcp",
  "notify",

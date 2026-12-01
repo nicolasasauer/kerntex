@@ -18,6 +18,7 @@
   import NewProjectDialog from "./NewProjectDialog.svelte";
   import AboutDialog from "./AboutDialog.svelte";
   import McpDialog from "./McpDialog.svelte";
+  import GitSignInDialog from "./GitSignInDialog.svelte";
   import { mcp, initMcp } from "../lib/mcp.svelte";
   import Toasts from "./Toasts.svelte";
   import Splitter from "./Splitter.svelte";
@@ -170,6 +171,7 @@
   {#if ui.newProject}<NewProjectDialog />{/if}
   {#if ui.about}<AboutDialog />{/if}
   {#if mcp.dialog}<McpDialog />{/if}
+  {#if git.prompt}{#key git.prompt.id}<GitSignInDialog prompt={git.prompt} />{/key}{/if}
   <Toasts />
 </div>
 

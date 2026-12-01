@@ -6,7 +6,7 @@ import { api, toAppError } from "./api";
 import { ws } from "./workspace.svelte";
 import { settings } from "./settings.svelte";
 import { toast, toastError } from "./toasts.svelte";
-import type { AppError, GitChange, GitStatus } from "./types";
+import type { AppError, GitChange, GitPrompt, GitStatus } from "./types";
 
 export interface GitOp {
   label: string;
@@ -31,10 +31,14 @@ class GitState {
   op: GitOp | null = $state(null);
   /** File whose diff is shown. */
   diffFor: GitChange | null = $state(null);
+  /** Git asks for a sign-in (shown as a dialog). */
+  prompt: GitPrompt | null = $state(null);
 
   #root: string | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #unlisten: (() => void) | null = null;
+  #unlistenPrompt: (() => void) | null = null;
+  #unlistenPromptClosed: (() => void) | null = null;
 
   get changeCount() {
     return this.status?.repo ? this.status.changes.length : 0;
@@ -54,6 +58,28 @@ class GitState {
     this.#unlisten ??= await api.onGitProgress((p) => {
       if (this.op) this.op = { ...this.op, line: p.line };
     });
+    this.#unlistenPrompt ??= await api.onGitAskpass((p) => {
+      this.prompt = p;
+      if (this.op) this.op = { ...this.op, line: `Waiting for you to sign in to ${p.host ?? "the remote"}…` };
+    });
+    this.#unlistenPromptClosed ??= await api.onGitAskpassClosed((id) => {
+      if (this.prompt?.id === id) this.prompt = null;
+    });
+  }
+
+  /** The user's answer to the sign-in dialog; null = canceled. */
+  async answerPrompt(answer: { value: string; remember: boolean } | null) {
+    const p = this.prompt;
+    if (!p) return;
+    this.prompt = null;
+    if (this.op) this.op = { ...this.op, line: answer ? "Signing in…" : "Canceling…" };
+    await api.gitAskpassRespond(p.id, answer);
+  }
+
+  /** Errors of a pull/push; a failed sign-in offers to try again. */
+  #networkError(e: unknown, retry: () => void) {
+    const err = toAppError(e);
+    toastError(err, err.code === "gitSignIn" ? { label: "Sign in again", run: retry } : undefined);
   }
 
   /** Re-reads the status soon (coalesces bursts of saves). */
@@ -165,8 +191,13 @@ class GitState {
         toast({ kind: "success", source: "Git", title: `Committed “${c.subject}”`, body: st.remote ? "Not pushed yet — use “Commit & Push” or Push to upload it." : null });
         return;
       }
-      if (await this.#sync(root, st.upstream != null)) {
-        toast({ kind: "success", source: "Git", title: `Committed and pushed “${c.subject}”`, body: `to ${st.remote}${st.branch ? `/${st.branch}` : ""}` });
+      try {
+        if (await this.#sync(root, st.upstream != null)) {
+          toast({ kind: "success", source: "Git", title: `Committed and pushed “${c.subject}”`, body: `to ${st.remote}${st.branch ? `/${st.branch}` : ""}` });
+        }
+      } catch (e) {
+        // Committed already: trying again only needs the push.
+        this.#networkError(e, () => this.push());
       }
     } catch (e) {
       toastError(toAppError(e));
@@ -197,7 +228,7 @@ class GitState {
         toast({ kind: "success", source: "Git", title: `Pushed to ${this.remoteName}` });
       }
     } catch (e) {
-      toastError(toAppError(e));
+      this.#networkError(e, () => this.push());
     } finally {
       await this.refresh();
     }
@@ -213,7 +244,7 @@ class GitState {
       if (r.conflicts.length) this.#conflictToast(r.conflicts);
       else toast({ kind: "success", source: "Git", title: r.updated ? "Got the latest changes" : "Already up to date" }, 2500);
     } catch (e) {
-      toastError(toAppError(e));
+      this.#networkError(e, () => this.pull());
     } finally {
       await this.refresh();
     }
@@ -239,6 +270,8 @@ class GitState {
   }
 
   async cancel() {
+    // Also ends an open sign-in prompt (the backend cancels it).
+    this.prompt = null;
     await api.gitCancel();
   }
 

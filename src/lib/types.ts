@@ -8,7 +8,7 @@ export interface AppError {
   detail: string | null;
   hint: string | null;
   /** Set for errors the UI handles specially. */
-  code?: "changedOnDisk" | "deletedOnDisk" | "synctexMissing" | "synctexUnavailable";
+  code?: "changedOnDisk" | "deletedOnDisk" | "synctexMissing" | "synctexUnavailable" | "gitSignIn";
 }
 
 /** A rectangle on a PDF page in big points (1/72 in) from its top-left corner. */
@@ -215,6 +215,22 @@ export interface PullResult {
 export interface GitProgress {
   op: "pull" | "push";
   line: string;
+}
+
+/** Git asks for a sign-in (no credential helper answered; see core/askpass.rs). */
+export interface GitPrompt {
+  id: number;
+  kind: "username" | "password" | "other";
+  /** Git's own text, e.g. "Username for 'https://github.com':". */
+  text: string;
+  host: string | null;
+  url: string | null;
+  /** Whose password is asked for. */
+  username: string | null;
+  /** Where a token is created on well-known hosts. */
+  help: { url: string; label: string; hint: string; username: string | null } | null;
+  /** Where the sign-in can be remembered; null = nowhere safe. */
+  remember: { label: string; configured: boolean; plainText: boolean } | null;
 }
 
 // --- MCP server (src-tauri/src/mcp) ---
