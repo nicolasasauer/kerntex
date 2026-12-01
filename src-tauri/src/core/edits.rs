@@ -16,8 +16,9 @@ pub struct TextEdit {
 
 /// Applies `edits` one after another. Each `old_text` must match exactly once
 /// in the text as left by the previous edits. Nothing is changed if any edit
-/// fails. Files with Windows line endings (CRLF) also accept edits written
-/// with plain `\n`.
+/// fails. Line breaks in edits may be written as `\n`, `\r\n` or `\r`: they
+/// take the text's line ending (`\r\n` for a file with Windows line endings,
+/// else `\n`, which is what the editor holds).
 pub fn apply_edits(path: &str, text: &str, edits: &[TextEdit]) -> Result<String> {
     if edits.is_empty() {
         return Err(edit_error(path, "No edits given", "Pass at least one { old_text, new_text } pair."));
@@ -28,7 +29,7 @@ pub fn apply_edits(path: &str, text: &str, edits: &[TextEdit]) -> Result<String>
         let n = i + 1;
         if edit.old_text.is_empty() {
             if out.is_empty() {
-                out = edit.new_text.clone();
+                out = to_lf(&edit.new_text);
                 continue;
             }
             return Err(edit_error(
@@ -37,10 +38,11 @@ pub fn apply_edits(path: &str, text: &str, edits: &[TextEdit]) -> Result<String>
                 "Copy the lines you want to change into old_text. To add text, include a nearby line in old_text and repeat it in new_text.",
             ));
         }
-        let (old, new) = match count(&out, &edit.old_text) {
-            0 if crlf && !edit.old_text.contains("\r\n") => (to_crlf(&edit.old_text), to_crlf(&edit.new_text)),
-            _ => (edit.old_text.clone(), edit.new_text.clone()),
-        };
+        // The editor reads `\r\n` and a lone `\r` as line breaks of their own
+        // (`\r\n` inside LF text gave an extra empty line), and the revision
+        // returned for the result went stale as soon as it normalized them.
+        let (old, new) =
+            if crlf { (to_crlf(&edit.old_text), to_crlf(&edit.new_text)) } else { (to_lf(&edit.old_text), to_lf(&edit.new_text)) };
         match count(&out, &old) {
             1 => out = out.replacen(&old, &new, 1),
             0 => {
@@ -66,8 +68,17 @@ fn count(haystack: &str, needle: &str) -> usize {
     haystack.match_indices(needle).count()
 }
 
+/// `\r\n` and a lone `\r` become `\n`, as in the editor.
+pub fn to_lf(s: &str) -> String {
+    if s.contains('\r') {
+        s.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        s.to_string()
+    }
+}
+
 fn to_crlf(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\n', "\r\n")
+    to_lf(s).replace('\n', "\r\n")
 }
 
 fn edit_error(path: &str, title: &str, hint: &str) -> AppError {
@@ -160,6 +171,16 @@ mod tests {
         assert_eq!(apply_edits("new.tex", "", &[e("", "hello")]).unwrap(), "hello");
         assert!(apply_edits("a.tex", "x", &[e("", "y")]).is_err());
         assert!(apply_edits("a.tex", "x", &[]).is_err());
+    }
+
+    #[test]
+    fn carriage_returns_in_edits_are_line_breaks() {
+        let out = apply_edits("a.tex", "a\nb\n", &[e("a\r\nb", "A\r\nB\rC")]).unwrap();
+        assert_eq!(out, "A\nB\nC\n");
+        let out = apply_edits("w.tex", "a\r\nb\r\n", &[e("a\rb", "A\nB\r\nC")]).unwrap();
+        assert_eq!(out, "A\r\nB\r\nC\r\n");
+        assert_eq!(apply_edits("new.tex", "", &[e("", "x\r\ny")]).unwrap(), "x\ny");
+        assert_eq!(to_lf("x\r\ny\rz\n"), "x\ny\nz\n");
     }
 
     #[test]

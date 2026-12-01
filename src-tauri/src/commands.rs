@@ -8,6 +8,7 @@ use crate::core::git::{self, CommitInfo, GitCancel, GitStatus, PullResult};
 use crate::core::project::{self, FileNode, ProjectInfo, BUILD_DIR};
 use crate::core::refs::{self, ProjectRefs};
 use crate::core::settings::{self, ProjectSettings};
+use crate::core::spell::{self, Lang, SpellResult};
 use crate::core::synctex::{self, PdfSpot, SourceSpot};
 use crate::core::templates::{self, Template};
 use crate::core::watch::{self, ProjectWatcher};
@@ -144,6 +145,28 @@ pub async fn scan_refs(root: String) -> Result<ProjectRefs> {
 #[tauri::command]
 pub async fn save_project_settings(root: String, settings: ProjectSettings) -> Result<()> {
     blocking(move || settings::save(Path::new(&root), &settings)).await
+}
+
+/// Misspelled words in `text` (the editor's content of `path`), in editor positions.
+#[tauri::command]
+pub async fn spell_check(
+    root: String,
+    path: String,
+    text: String,
+    main_file: Option<String>,
+    fallback: Option<String>,
+) -> Result<SpellResult> {
+    blocking(move || spell::check_file(Path::new(&root), &path, &text, main_file.as_deref(), fallback.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn spell_suggest(language: Lang, word: String) -> Result<Vec<String>> {
+    blocking(move || spell::speller().suggest(language, &word)).await
+}
+
+#[tauri::command]
+pub async fn spell_add_word(root: String, word: String) -> Result<()> {
+    blocking(move || spell::add_project_word(Path::new(&root), &word)).await
 }
 
 #[tauri::command]

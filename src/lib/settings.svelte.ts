@@ -23,6 +23,8 @@ const defaults = {
   autosaveDelayMs: 1500,
   fontSize: 14,
   wrap: true,
+  /** Underline misspelled words in LaTeX files. */
+  spellcheck: true,
   showGenerated: false,
   pdfZoom: "fit-width" as "fit-width" | "fit-page" | number,
   recent: [] as RecentProject[],

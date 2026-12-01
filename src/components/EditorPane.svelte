@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import X from "@lucide/svelte/icons/x";
   import FileText from "@lucide/svelte/icons/file-text";
   import { createEditor } from "../lib/latex/editor";
@@ -10,9 +10,96 @@
   import Image from "@lucide/svelte/icons/image";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import ConflictDialog from "./ConflictDialog.svelte";
+  import ContextMenu, { type MenuEntry } from "./ContextMenu.svelte";
+  import BookPlus from "@lucide/svelte/icons/book-plus";
+  import EyeOff from "@lucide/svelte/icons/eye-off";
+  import { api, toAppError } from "../lib/api";
+  import { toast, toastError } from "../lib/toasts.svelte";
+  import type { EditorView } from "@codemirror/view";
+  import type { SpellWord } from "../lib/latex/spell";
 
   let host: HTMLDivElement | undefined = $state();
   const activeTab = $derived(ws.tabs.find((t) => t.path === ws.active));
+
+  // --- Spell checking ---
+  /** Words the user chose to ignore until KernTeX restarts. */
+  const ignored = new Set<string>();
+  let spellFailed = false;
+  let menu: { x: number; y: number; items: MenuEntry[]; version: number } | null = $state(null);
+  /** Bumped when a menu opens or closes, so late suggestions don't reopen it. */
+  let menuToken = 0;
+  function closeMenu() {
+    menuToken++;
+    menu = null;
+  }
+
+  async function spellCheck(path: string, text: string) {
+    const p = ws.project;
+    if (!settings.spellcheck || !p) return null;
+    try {
+      const r = await api.spellCheck(p.root, path, text, ws.mainFile, navigator.language || null);
+      spellFailed = false;
+      if (ignored.size) r.misspelled = r.misspelled.filter(([f, t]) => !ignored.has(text.slice(f, t)));
+      return r;
+    } catch (e) {
+      // Say it once, not after every pause in typing.
+      if (!spellFailed) toastError(toAppError(e));
+      spellFailed = true;
+      return null;
+    }
+  }
+
+  function spellMenu(x: number, y: number, word: SpellWord, view: EditorView) {
+    const lang = word.language === "de-DE" ? "German" : "English";
+    const head: MenuEntry[] = [{ heading: `Spelling · ${lang}` }];
+    const tail: MenuEntry[] = [
+      "separator",
+      { label: `Add “${word.text}” to project dictionary`, icon: BookPlus, title: "Saved in .kerntex/dictionary.txt, so it travels with the project", run: () => addWord(word.text) },
+      { label: "Ignore until KernTeX restarts", icon: EyeOff, run: () => { ignored.add(word.text); ws.editor?.refreshSpelling(); } },
+    ];
+    const replace = (s: string) => {
+      // Only if the word is still there (the text may have changed meanwhile).
+      if (view.state.sliceDoc(word.from, word.to) !== word.text) return;
+      view.dispatch({ changes: { from: word.from, to: word.to, insert: s }, userEvent: "input.spell" });
+      view.focus();
+    };
+    const show = (middle: MenuEntry[]) => {
+      menu = { x, y, items: [...head, ...middle, ...tail], version: (menu?.version ?? 0) + 1 };
+    };
+    const token = ++menuToken;
+    // Suggestions usually arrive at once; if not, show the menu without them first.
+    const loading = setTimeout(() => token === menuToken && show([{ label: "Finding suggestions…", disabled: true, run: () => {} }]), 80);
+    api
+      .spellSuggest(word.language, word.text)
+      .then((list) => {
+        clearTimeout(loading);
+        if (token !== menuToken) return; // closed or reopened meanwhile
+        show(list.length ? list.map((s) => ({ label: s, run: () => replace(s) })) : [{ label: "No suggestions", disabled: true, run: () => {} }]);
+      })
+      .catch((e) => {
+        clearTimeout(loading);
+        if (token === menuToken) closeMenu();
+        toastError(toAppError(e));
+      });
+  }
+
+  async function addWord(word: string) {
+    const p = ws.project;
+    if (!p) return;
+    try {
+      await api.spellAddWord(p.root, word);
+      ws.editor?.refreshSpelling();
+      toast({ kind: "success", source: "KernTeX", title: `Added “${word}” to the project dictionary`, body: "Stored in .kerntex/dictionary.txt" });
+    } catch (e) {
+      toastError(toAppError(e));
+    }
+  }
+
+  // Check again when spell checking is switched, or the language or main file changes.
+  $effect(() => {
+    void [settings.spellcheck, ws.project?.settings.spellLanguage, ws.mainFile];
+    untrack(() => ws.editor?.refreshSpelling());
+  });
 
   onMount(() => {
     const editor = createEditor(
@@ -23,6 +110,8 @@
         getDiagnostics: (path) => ws.diagnostics.filter((d) => d.file === path),
         getPreamble: (path) => ws.preambleFor(path),
         addPackage: (pkg) => ws.addPackage(pkg),
+        spellCheck,
+        spellMenu,
         showInPdf: (path, line) => ws.showInPdf(path, line),
       },
       { fontSize: settings.fontSize, wrap: settings.wrap, onSave: () => ws.save() },
@@ -100,6 +189,11 @@
     </div>
   {/if}
 </div>
+{#if menu}
+  {#key menu.version}
+    <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />
+  {/key}
+{/if}
 {#if ws.comparing}
   {@const p = ws.comparing}
   <ConflictDialog path={p} onClose={() => (ws.comparing = null)} />

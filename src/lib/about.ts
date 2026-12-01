@@ -20,6 +20,9 @@ export const CREDITS: { name: string; what: string; license: string; url: string
   { name: "CodeMirror", what: "Editor", license: "MIT", url: "https://codemirror.net" },
   { name: "pdf.js", what: "PDF preview", license: "Apache-2.0", url: "https://mozilla.github.io/pdf.js/" },
   { name: "Lucide", what: "Icons", license: "ISC", url: "https://lucide.dev" },
+  { name: "Spellbook", what: "Spell checker", license: "MPL-2.0", url: "https://github.com/helix-editor/spellbook" },
+  { name: "igerman98", what: "German dictionary", license: "GPL-2.0 / GPL-3.0", url: "https://www.j3e.de/ispell/igerman98/" },
+  { name: "SCOWL", what: "English dictionary", license: "MIT / BSD", url: "http://wordlist.aspell.net" },
   { name: "Latin Modern", what: "Logo lettering", license: "GUST Font License", url: "https://www.gust.org.pl/projects/e-foundry/latin-modern" },
 ];
 
