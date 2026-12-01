@@ -37,7 +37,7 @@ No TeX installation needed: KernTeX ships with [Tectonic](https://tectonic-types
 - **Missing packages** — the editor notices when you use `\includegraphics`, `\toprule`, `\SI` … without loading the package and offers a one-click fix. Hover `\usepackage{…}` to see what a package does.
 - **Smart completion** — commands, environments, `\ref{` with all labels of the project and `\cite{` with all entries from your `.bib` files, searchable by key, author, year or title.
 - **Spell checking in German and English** — misspelled words in your prose get a wavy underline; commands, math, `\ref`/`\cite` keys, comments and code listings are left alone. Right-click (or `Ctrl+.`) for suggestions, or add a word to the project dictionary (`.kerntex/dictionary.txt`, shared via Git). The language comes from babel / polyglossia, a `% !TEX spellcheck = de-DE` comment or the project settings. Works offline; the dictionaries are built in.
-- **Command palette** (`Ctrl+K`) with every action and its shortcut.
+- **Command palette** (`Ctrl+K`) with every action and its shortcut — and the same actions in a classic menu bar (File, Edit, View …), which can be hidden in Settings.
 - **Light and dark mode**, following your system by default. Respects “reduce motion”.
 - **LaTeX and Typst** — write classic LaTeX, or try [Typst](https://typst.app), a modern alternative with simpler markup that compiles in milliseconds. Both engines are built in; Typst errors are underlined exactly where they are. New projects let you pick the format; *Take the Typst tour* on the start screen shows what it can do.
 - **Images in two clicks** — drag files onto the file tree (or *Add files…*), preview images and PDF figures, insert a ready-made `figure` with one click.

@@ -5,6 +5,7 @@
   import { settings, effectiveTheme } from "../lib/settings.svelte";
   import { ui, handleGlobalKey } from "../lib/commands.svelte";
   import { isTauri } from "../lib/api";
+  import { initMenu } from "../lib/menu.svelte";
   import { toast } from "../lib/toasts.svelte";
   import Toolbar from "./Toolbar.svelte";
   import StartScreen from "./StartScreen.svelte";
@@ -59,6 +60,7 @@
     ws.init();
     initMcp();
     git.init();
+    const disposeMenu = initMenu();
     // Changes made outside KernTeX (terminal, other editors): re-check on focus.
     const onFocus = () => git.schedule(100);
     window.addEventListener("focus", onFocus);
@@ -99,6 +101,7 @@
     window.addEventListener("beforeunload", beforeUnload);
     return () => {
       unlisten?.();
+      disposeMenu();
       ws.dispose();
       window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("focus", onFocus);

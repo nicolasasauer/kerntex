@@ -5,13 +5,17 @@ pub mod commands;
 pub mod core;
 pub mod mcp;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(commands::AppState::default())
+        // Menu items carry command ids; the frontend runs them (src/lib/menu.svelte.ts).
+        .on_menu_event(|app, event| {
+            let _ = app.emit(commands::MENU_EVENT, event.id().as_ref());
+        })
         .setup(|app| {
             let hub = mcp::Hub::new(commands::TauriFrontend(app.handle().clone()));
             hub.set_compile_control(app.state::<commands::AppState>().compile.clone());
@@ -69,6 +73,7 @@ pub fn run() {
             commands::mcp_setup,
             commands::mcp_install_link,
             commands::mcp_add_to_claude_code,
+            commands::set_menu,
         ])
         .run(tauri::generate_context!())
         .expect("error while running KernTeX");

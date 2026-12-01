@@ -253,6 +253,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       return { file: "main.tex", line: Math.max(1, Math.min(lines, Math.round(t * lines) + 1)) };
     }
     // MCP: `?demo=agent` pretends Claude Code is connected (for UI work and screenshots).
+    case "set_menu": // no native menu bar in the browser
     case "mcp_configure":
     case "mcp_respond":
     case "mcp_install_link":

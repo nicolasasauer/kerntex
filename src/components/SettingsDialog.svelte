@@ -6,6 +6,7 @@
   import type { Engine, ProjectSettings, TexFlavor } from "../lib/types";
   import { APP_VERSION } from "../lib/about";
   import { mcp, agentName } from "../lib/mcp.svelte";
+  import { isTauri } from "../lib/api";
 
   const p = $derived(ws.project);
 
@@ -47,6 +48,12 @@
         <label for="spell">Check spelling <small>German and English, in LaTeX files</small></label>
         <input id="spell" type="checkbox" class="switch" bind:checked={settings.spellcheck} />
       </div>
+      {#if isTauri}
+        <div class="row">
+          <label for="menubar">Show menu bar <small>File, Edit, View … — every action is also in the command palette (Ctrl+K)</small></label>
+          <input id="menubar" type="checkbox" class="switch" bind:checked={settings.menuBar} />
+        </div>
+      {/if}
     </section>
 
     <section>

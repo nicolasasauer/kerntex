@@ -41,6 +41,11 @@ interprocess = { version = "2.4", features = ["tokio"] }
 schemars = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already in the tree through Tauri; only used to right-align shortcut text in
+# the native menu bar (commands.rs, `gtk_shortcut_labels`).
+gtk = "0.18"
+
 [target.'cfg(windows)'.dependencies]
 # The TeX engine's AppContainer sandbox (core/sandbox.rs).
 windows-sys = { version = "0.61", features = [
