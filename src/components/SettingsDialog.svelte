@@ -3,7 +3,7 @@
   import { settings } from "../lib/settings.svelte";
   import { ui } from "../lib/commands.svelte";
   import { ws } from "../lib/workspace.svelte";
-  import type { Engine, TexFlavor } from "../lib/types";
+  import type { Engine, ProjectSettings, TexFlavor } from "../lib/types";
   import { APP_VERSION } from "../lib/about";
   import { mcp, agentName } from "../lib/mcp.svelte";
 
@@ -14,6 +14,9 @@
   }
   function setProjectFlavor(v: string) {
     ws.updateProjectSettings({ flavor: v === "default" ? undefined : (v as TexFlavor) });
+  }
+  function setSpellLanguage(v: string) {
+    ws.updateProjectSettings({ spellLanguage: v === "default" ? undefined : (v as ProjectSettings["spellLanguage"]) });
   }
 </script>
 
@@ -39,6 +42,10 @@
       <div class="row">
         <label for="wrap">Wrap long lines</label>
         <input id="wrap" type="checkbox" class="switch" bind:checked={settings.wrap} />
+      </div>
+      <div class="row">
+        <label for="spell">Check spelling <small>German and English, in LaTeX files</small></label>
+        <input id="spell" type="checkbox" class="switch" bind:checked={settings.spellcheck} />
       </div>
     </section>
 
@@ -135,6 +142,15 @@
             </select>
           </div>
         {/if}
+        <div class="row">
+          <label for="pspell">Spelling language <small>Automatic uses babel / polyglossia; % !TEX spellcheck = de-DE in a file wins</small></label>
+          <select id="pspell" class="input" value={p.settings.spellLanguage ?? "default"} onchange={(e) => setSpellLanguage(e.currentTarget.value)}>
+            <option value="default">Automatic</option>
+            <option value="de-DE">German</option>
+            <option value="en-US">English</option>
+            <option value="off">Off for this project</option>
+          </select>
+        </div>
         {/if}
       </section>
     {/if}

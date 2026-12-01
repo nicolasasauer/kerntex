@@ -25,6 +25,10 @@ pub struct ProjectSettings {
     pub engine: Option<Engine>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flavor: Option<TexFlavor>,
+    /// Spell-checking language (`de-DE`, `en-US`) or `off`; unset: from the
+    /// document (babel/polyglossia) or the app's language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell_language: Option<String>,
 }
 
 fn version() -> u32 {
@@ -166,12 +170,14 @@ mod tests {
             main_file: Some("thesis.tex".into()),
             engine: Some(Engine::Latexmk),
             flavor: Some(TexFlavor::Lualatex),
+            spell_language: Some("de-DE".into()),
         };
         save(&root, &s).unwrap();
         let loaded = load(&root);
         assert_eq!(loaded.version, SETTINGS_VERSION);
         assert_eq!(loaded.main_file.as_deref(), Some("thesis.tex"));
         assert_eq!(loaded.engine, Some(Engine::Latexmk));
+        assert_eq!(loaded.spell_language.as_deref(), Some("de-DE"));
         assert!(save(&root, &ProjectSettings { main_file: Some("../x.tex".into()), ..Default::default() }).is_err());
 
         project::write_text(&root, "thesis.tex", "% !TEX program = lualatex\n\\documentclass{report}").unwrap();

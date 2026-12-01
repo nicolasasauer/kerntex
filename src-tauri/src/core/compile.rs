@@ -632,6 +632,14 @@ fn progress_for(line: &str, engine: Engine, counts: &mut ProgressCounts, start: 
 mod tests {
     use super::*;
 
+    /// Tectonic tests share one package cache. On a fresh cache each run
+    /// builds the format file and moves it into place; two at once collide
+    /// on Windows ("cannot write format file … Access is denied").
+    fn tectonic_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn progress_mapping() {
         let s = Instant::now();
@@ -790,6 +798,7 @@ mod tests {
             eprintln!("Tectonic not found or sandbox off; skipping");
             return;
         }
+        let _serial = tectonic_lock();
         let base = std::env::temp_dir().join(format!("kerntex-sandbox-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let (root, outside) = (base.join("project"), base.join("outside"));
@@ -871,6 +880,7 @@ mod tests {
             eprintln!("no TeX engine found; skipping");
             return;
         }
+        let _serial = tectonic_lock();
         for engine in engines {
             let root = std::env::temp_dir().join(format!("kerntex-e2e-include-{engine:?}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
@@ -898,6 +908,7 @@ mod tests {
             eprintln!("Tectonic not found (set KERNTEX_TECTONIC); skipping");
             return;
         }
+        let _serial = tectonic_lock();
         let base = std::env::temp_dir().join(format!("kerntex-e2e-tectonic-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();

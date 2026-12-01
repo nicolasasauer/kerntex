@@ -29,6 +29,7 @@ flate2 = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 trash = "5"
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+spellbook = "0.4"
 typst = "0.15.1"
 typst-pdf = "0.15.1"
 typst-kit = { version = "0.15.1", features = ["embedded-fonts", "scan-fonts", "system-files", "system-downloader", "datetime"] }

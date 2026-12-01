@@ -1,0 +1,2 @@
+src-tauri/dictionaries/**/*.aff -text
+src-tauri/dictionaries/**/*.dic -text

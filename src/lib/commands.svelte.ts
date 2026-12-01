@@ -5,6 +5,7 @@ import { ws } from "./workspace.svelte";
 import { git } from "./git.svelte";
 import { settings } from "./settings.svelte";
 import { openUrl } from "./api";
+import { toast } from "./toasts.svelte";
 import { LINKS, reportProblemUrl } from "./about";
 import { openSearchPanel } from "@codemirror/search";
 import { mcp, disconnectAgents } from "./mcp.svelte";
@@ -76,6 +77,8 @@ export const commands: Command[] = [
   { id: "addFiles", title: "Add files to project…", group: "File", when: hasProject, run: () => ws.addFiles("") },
   { id: "showInPdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && !ws.isTypst && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
   { id: "find", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
+  { id: "spellFix", title: "Spelling: suggestions for the word at the cursor", group: "Edit", shortcut: "Mod+.", when: () => ws.active != null && settings.spellcheck, run: () => { if (!ws.editor?.spellMenuAtCursor()) toast({ kind: "info", source: "KernTeX", title: "No misspelled word at the cursor" }); } },
+  { id: "toggleSpellcheck", title: "Toggle spell checking", group: "Preferences", run: () => (settings.spellcheck = !settings.spellcheck) },
   { id: "aiAssistants", title: "AI assistants: connect Claude, Cursor, VS Code (MCP)…", group: "AI", run: () => (mcp.dialog = true) },
   { id: "aiToggle", title: "AI assistants: allow / stop sharing the project", group: "AI", run: () => (settings.mcpEnabled = !settings.mcpEnabled) },
   { id: "aiDisconnect", title: "AI assistants: disconnect", group: "AI", when: () => mcp.clients.length > 0, run: () => disconnectAgents() },
