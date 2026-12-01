@@ -23,6 +23,7 @@
         getDiagnostics: (path) => ws.diagnostics.filter((d) => d.file === path),
         getPreamble: (path) => ws.preambleFor(path),
         addPackage: (pkg) => ws.addPackage(pkg),
+        showInPdf: (path, line) => ws.showInPdf(path, line),
       },
       { fontSize: settings.fontSize, wrap: settings.wrap, onSave: () => ws.save() },
     );

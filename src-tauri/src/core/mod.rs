@@ -14,6 +14,7 @@ pub mod refs;
 #[cfg(windows)]
 pub mod sandbox;
 pub mod settings;
+pub mod synctex;
 pub mod templates;
 pub mod typst_engine;
 pub mod watch;

@@ -8,6 +8,7 @@
   import { settings } from "../lib/settings.svelte";
   import { api, joinPath, openUrl, revealInFolder, toAppError } from "../lib/api";
   import type { PDFDocumentProxy } from "pdfjs-dist";
+  import type { PdfSpot } from "../lib/types";
   import { loadPdfjs } from "../lib/pdfjs";
   import { pageLinks, resolveDest, type PdfLink } from "../lib/pdfLinks";
 
@@ -34,6 +35,8 @@
   let xf: Transform = { ox: 0, oy: 0, k: 1, dx: 0, dy: 0 };
   let sizer: HTMLDivElement | null = null;
   let buildTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A "Show in PDF" target waiting for its page to be laid out. */
+  let pendingSync: PdfSpot | null = null;
 
   const GAP = 14;
   const PAD = 16;
@@ -151,6 +154,7 @@
       c.style.width = `${Math.floor(sizes[i].w * s)}px`;
       c.style.height = `${Math.floor(sizes[i].h * s)}px`;
       c.dataset.index = String(i);
+      if (!ws.isTypst) c.title = "Double-click to show the source line";
       c.appendChild(document.createElement("canvas"));
       next.appendChild(c);
       boxes.push(c);
@@ -209,6 +213,56 @@
       setTimeout(() => old.remove(), 260);
     }
     updateCurrentPage();
+    applySync();
+  }
+
+  /** Scrolls to a "Show in PDF" target and briefly highlights its text lines. */
+  function applySync() {
+    const spot = pendingSync;
+    const size = spot && sizes[spot.page - 1];
+    const page = spot && layer?.querySelector<HTMLDivElement>(`.page[data-index="${spot.page - 1}"]`);
+    if (!spot || !size || !page || !scroller) return;
+    pendingSync = null;
+    const first = spot.boxes[0];
+    const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (first) {
+      // The target a third down the view; sideways only when zoomed in past the width.
+      const top = page.offsetTop + (first.y / size.h) * page.offsetHeight - scroller.clientHeight / 3;
+      const cx = page.offsetLeft + ((first.x + first.width / 2) / size.w) * page.offsetWidth;
+      const left = scroller.scrollWidth > scroller.clientWidth ? cx - scroller.clientWidth / 2 : scroller.scrollLeft;
+      scroller.scrollTo({ top, left, behavior: smooth ? "smooth" : "auto" });
+    } else {
+      scrollToPage(spot.page - 1, 0);
+    }
+    page.querySelectorAll(".synchl").forEach((el) => el.remove());
+    const pad = 2; // big points around each line
+    for (const b of spot.boxes) {
+      const hl = document.createElement("div");
+      hl.className = "synchl";
+      Object.assign(hl.style, {
+        left: `${((b.x - pad) / size.w) * 100}%`,
+        top: `${((b.y - pad) / size.h) * 100}%`,
+        width: `${((b.width + 2 * pad) / size.w) * 100}%`,
+        height: `${((b.height + 2 * pad) / size.h) * 100}%`,
+      });
+      hl.addEventListener("animationend", () => hl.remove());
+      page.appendChild(hl);
+    }
+  }
+
+  /** PDF → source: the point under the pointer in PDF big points from the page's top-left corner. */
+  function onDblClick(e: MouseEvent) {
+    const target = e.target as HTMLElement;
+    const page = target.closest<HTMLDivElement>(".page");
+    if (!page || target.closest(".pdflink") || ws.isTypst) return;
+    const i = Number(page.dataset.index);
+    const r = page.getBoundingClientRect();
+    if (!sizes[i] || r.width === 0 || r.height === 0) return;
+    e.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    const fx = (e.clientX - r.left) / r.width;
+    const fy = (e.clientY - r.top) / r.height;
+    void ws.showSource(i + 1, fx * sizes[i].w, fy * sizes[i].h);
   }
 
   function scheduleBuild(delay: number) {
@@ -262,6 +316,16 @@
   $effect(() => {
     void ws.pdfVersion;
     load();
+  });
+
+  $effect(() => {
+    const sync = ws.pdfSync;
+    if (!sync) return;
+    untrack(() => {
+      pendingSync = sync.spot;
+      ws.pdfSync = null;
+      applySync();
+    });
   });
 
   $effect(() => {
@@ -378,7 +442,9 @@
       <button class="icon-btn" title="Show PDF in file manager" aria-label="Show PDF in file manager" onclick={reveal} disabled={pageCount === 0}><FolderSearch size={16} /></button>
     </div>
   </div>
-  <div class="scroller" bind:this={scroller} onscroll={updateCurrentPage} onwheel={wheel}>
+  <!-- Double-click (PDF → source) is a pointer shortcut on top of the pages, not a control. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="scroller" bind:this={scroller} onscroll={updateCurrentPage} onwheel={wheel} ondblclick={onDblClick}>
     {#if pageCount === 0 && !loading}
       <div class="empty">
         {#if error}
@@ -491,6 +557,24 @@
   }
   .scroller :global(.pdflink:active) {
     background: color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+  /* "Show in PDF": the lines a source line became, fading out. */
+  .scroller :global(.synchl) {
+    position: absolute;
+    pointer-events: none;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+    animation: synchl 1800ms var(--ease) forwards;
+  }
+  @keyframes synchl {
+    0%,
+    55% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
   }
   .empty {
     position: absolute;

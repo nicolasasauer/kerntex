@@ -23,6 +23,8 @@ const files = new Map<string, string>([
   ["main.log", ""],
 ]);
 const dirs = new Set(["images", "chapters"]);
+/** Pages the SyncTeX stand-in assumes the sample PDF has. */
+const MOCK_PAGES = 4;
 let settings: Record<string, unknown> = { version: 1 };
 const listeners = new Map<string, ((p: unknown) => void)[]>();
 let cancelFlag = false;
@@ -217,6 +219,20 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "cancel_compile":
       cancelFlag = true;
       return true;
+    // SyncTeX stand-in: spreads main.tex evenly over the sample PDF (A4).
+    case "synctex_forward": {
+      const lines = (files.get(a.file) ?? "").split("\n").length;
+      if (a.file !== "main.tex" || a.line > lines) return null;
+      const t = (a.line - 1) / lines;
+      const page = Math.floor(t * MOCK_PAGES) + 1;
+      const y = 72 + (t * MOCK_PAGES - (page - 1)) * 690;
+      return { page, line: a.line, boxes: [{ x: 72, y, width: 451, height: 12 }] };
+    }
+    case "synctex_backward": {
+      const lines = (files.get("main.tex") ?? "").split("\n").length;
+      const t = (a.page - 1 + Math.max(0, Math.min(1, (a.y - 72) / 690))) / MOCK_PAGES;
+      return { file: "main.tex", line: Math.max(1, Math.min(lines, Math.round(t * lines) + 1)) };
+    }
     // MCP: `?demo=agent` pretends Claude Code is connected (for UI work and screenshots).
     case "mcp_configure":
     case "mcp_respond":
