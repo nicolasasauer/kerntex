@@ -15,15 +15,47 @@ export interface Tab {
   path: string;
   /** "preview" = image or PDF figure, shown read-only. */
   kind: "text" | "preview";
-  /** Text as last saved to disk. */
+  /** Text as last saved to disk, with `\n` line breaks like the editor. */
   saved: string;
+  /** The file's line ending on disk, kept when saving. */
+  eol?: Eol;
+  /** `contentTag` of the bytes on disk as last loaded or saved. */
+  diskTag?: string;
   dirty: boolean;
   /** The file changed on disk while there were unsaved edits: KernTeX won't save until the user picks a version. */
   conflict?: Conflict | null;
 }
 
-/** `disk`: the text now on disk; null if the file was deleted. */
-export type Conflict = { disk: string | null };
+/** `disk`: the text now on disk (`\n` line breaks); null if the file was deleted. */
+export type Conflict = { disk: string | null; raw?: string };
+
+export type Eol = "\n" | "\r\n";
+
+/** The editor holds `\n` only: a file written with Windows line endings (CRLF) is read as `\n` … */
+export function toEditorText(raw: string): string {
+  return raw.includes("\r") ? raw.replace(/\r\n?/g, "\n") : raw;
+}
+
+/** … and gets them back when saved, so Git doesn't see every line changed. */
+export function lineEnding(raw: string): Eol {
+  return raw.includes("\r\n") ? "\r\n" : "\n";
+}
+
+export function toDiskText(text: string, eol: Eol = "\n"): string {
+  return eol === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
+}
+
+/** A text tab for `raw`, the file's content on disk. */
+function textTab(path: string, raw: string): Tab {
+  return { path, kind: "text", saved: toEditorText(raw), eol: lineEnding(raw), diskTag: contentTag(raw), dirty: false };
+}
+
+/** The tab now matches `raw` on disk. */
+function setSaved(tab: Tab, raw: string) {
+  tab.saved = toEditorText(raw);
+  tab.eol = lineEnding(raw);
+  tab.diskTag = contentTag(raw);
+}
 
 /** Same fingerprint as `project::content_tag` in Rust: UTF-8 byte length + FNV-1a (32 bit). */
 export function contentTag(text: string): string {
@@ -340,23 +372,26 @@ class Workspace {
     let reopened = false;
     const conflicts: string[] = [];
     for (const { tab: t, exists } of items) {
-      let disk: string | null = null;
+      let raw: string | null = null;
       if (exists) {
         try {
-          disk = await api.readFile(p.root, t.path);
+          raw = await api.readFile(p.root, t.path);
         } catch {
           continue; // e.g. locked mid-write; the next event brings it
         }
       }
       if (!this.tabs.includes(t)) continue;
-      if (disk === t.saved) {
-        // Our own save, or the outside change was undone.
+      const disk = raw == null ? null : toEditorText(raw);
+      if (raw != null && disk === t.saved) {
+        // Our own save, or the outside change was undone (or only the line endings changed).
+        t.eol = lineEnding(raw);
+        t.diskTag = contentTag(raw);
         if (t.conflict) t.conflict = null;
         continue;
       }
       if (t.dirty || t.conflict) {
         if (t.conflict?.disk !== disk) {
-          t.conflict = { disk };
+          t.conflict = { disk, raw: raw ?? undefined };
           conflicts.push(t.path);
         }
         continue;
@@ -369,8 +404,8 @@ class Workspace {
         toast({ kind: "info", source: "File system", title: `“${t.path}” was deleted outside KernTeX`, body: "Its tab was closed." });
         continue;
       }
-      t.saved = disk;
-      if (!this.#applyDisk(t.path, disk)) reopened = true;
+      setSaved(t, raw!);
+      if (!this.#applyDisk(t.path, t.saved)) reopened = true;
       t.dirty = false;
       reloaded = true;
     }
@@ -431,9 +466,9 @@ class Workspace {
       await this.closeTab(path);
       return;
     }
-    tab.saved = disk;
+    setSaved(tab, tab.conflict.raw ?? disk);
     tab.conflict = null;
-    this.#applyDisk(path, disk);
+    this.#applyDisk(path, tab.saved);
     tab.dirty = false;
     this.loadRefs();
   }
@@ -464,12 +499,13 @@ class Workspace {
     }
     if (!this.tabs.some((t) => t.path === path)) {
       try {
-        const text = await api.readFile(p.root, path);
+        const raw = await api.readFile(p.root, path);
         // Opened meanwhile (e.g. by an AI assistant's edit): just switch to it.
         if (this.tabs.some((t) => t.path === path)) this.editor?.open(path, "");
         else {
-          this.tabs.push({ path, kind: "text", saved: text, dirty: false });
-          this.editor?.open(path, text);
+          const tab = textTab(path, raw);
+          this.tabs.push(tab);
+          this.editor?.open(path, tab.saved);
         }
       } catch (e) {
         toastError(toAppError(e));
@@ -562,9 +598,10 @@ class Workspace {
     }
     this.#saving.add(path);
     try {
-      await api.writeFile(p.root, path, text, opts.force ? null : contentTag(tab.saved));
+      const raw = toDiskText(text, tab.eol);
+      await api.writeFile(p.root, path, raw, opts.force ? null : (tab.diskTag ?? contentTag(toDiskText(tab.saved, tab.eol))));
       this.fsVersion++;
-      tab.saved = text;
+      setSaved(tab, raw);
       tab.dirty = this.editor?.text(path) !== text;
       return true;
     } catch (e) {
@@ -752,11 +789,12 @@ class Workspace {
   async openInBackground(path: string) {
     const p = this.project;
     if (!p || this.tabs.some((t) => t.path === path)) return;
-    const text = await api.readFile(p.root, path);
+    const raw = await api.readFile(p.root, path);
     if (this.tabs.some((t) => t.path === path)) return;
-    this.tabs.push({ path, kind: "text", saved: text, dirty: false });
+    const tab = textTab(path, raw);
+    this.tabs.push(tab);
     const cur = this.active;
-    this.editor?.open(path, text);
+    this.editor?.open(path, tab.saved);
     if (cur && cur !== path && this.tabs.find((t) => t.path === cur)?.kind === "text") this.editor?.open(cur, "");
     else if (!cur) this.active = path;
   }
