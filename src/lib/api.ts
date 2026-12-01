@@ -4,6 +4,7 @@
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
   ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
+  PdfSpot, SourceSpot,
 } from "./types";
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -83,6 +84,11 @@ export const api = {
   exportPdf: (root: string, mainFile: string, dest: string) => call<void>("export_pdf", { root, mainFile, dest }),
   compile: (request: CompileRequest) => call<CompileResult>("compile", { request }),
   cancelCompile: () => call<boolean>("cancel_compile"),
+  /** SyncTeX: where `line` of `file` is in the PDF of the last compile (null: not in it). */
+  synctexForward: (root: string, mainFile: string, file: string, line: number) => call<PdfSpot | null>("synctex_forward", { root, mainFile, file, line }),
+  /** SyncTeX: the source line behind (x, y) in big points from the top-left of `page` (1-based). */
+  synctexBackward: (root: string, mainFile: string, page: number, x: number, y: number) =>
+    call<SourceSpot | null>("synctex_backward", { root, mainFile, page, x, y }),
   onProgress: async (cb: (p: Progress) => void) => (await load()).listen("compile://progress", (p) => cb(p as Progress)),
   gitStatus: (root: string) => call<GitStatus>("git_status", { root }),
   gitDiff: (root: string, path: string, oldPath: string | null) => call<string>("git_diff", { root, path, oldPath }),

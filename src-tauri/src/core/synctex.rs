@@ -1,0 +1,836 @@
+//! SyncTeX: jumping between a spot in the PDF and the source line that made it.
+//!
+//! Both TeX engines write `<main>.synctex.gz` next to the PDF (`--synctex` /
+//! `-synctex=1`). The file lists every box, glue, kern and math node the
+//! engine shipped out, each tagged with the input file and line it came
+//! from, plus its position on the page. This module reads that format
+//! (see the `synctex` man page and `synctex_parser.c` in TeX Live) and
+//! answers the two questions the editor asks:
+//!
+//! * forward  — "where in the PDF is `chapters/intro.tex`, line 12?"
+//! * backward — "which source line made the spot (x, y) on page 3?"
+//!
+//! Positions are PDF big points (1/72 in) from the top-left corner of the
+//! page, the same as a pdf.js viewport at scale 1 (before rotation).
+//! File names in the SyncTeX file are absolute or relative to the folder the
+//! engine ran in (the project root); they are mapped to project-relative
+//! paths, and files outside the project (packages, classes) are ignored.
+
+use super::error::{AppError, ErrorSource, Result};
+use super::project::BUILD_DIR;
+use flate2::read::GzDecoder;
+use serde::Serialize;
+use std::collections::{BTreeSet, HashMap};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+/// Scaled points (TeX's unit) per PDF big point: 65536 · 72.27 / 72.
+const SP_PER_BP: f64 = 65_781.76;
+
+/// A rectangle on a PDF page, in big points from the page's top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Where a source line ended up: a page (1-based) and the text lines on it
+/// that came from that source line, top to bottom.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfSpot {
+    pub page: u32,
+    pub boxes: Vec<PdfRect>,
+    /// The line that was actually found: the requested one, or the nearest
+    /// line of the same file that produced output (blank lines, comments
+    /// and `\label`s produce none).
+    pub line: u32,
+}
+
+/// A source position: project-relative path (forward slashes) and 1-based line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceSpot {
+    pub file: String,
+    pub line: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    VBox,
+    HBox,
+    /// Void boxes, rules: a rectangle without children.
+    Block,
+    /// Interword glue: the surest sign of text typeset from a source line.
+    Glue,
+    /// Kern, math and "current" records: a point on the baseline.
+    Point,
+}
+
+impl Kind {
+    fn is_leaf(self) -> bool {
+        !matches!(self, Kind::VBox | Kind::HBox)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Node {
+    kind: Kind,
+    tag: u32,
+    line: u32,
+    /// Left edge and baseline, in big points.
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    depth: f64,
+    /// Index of the enclosing box on the same page.
+    parent: Option<usize>,
+}
+
+impl Node {
+    fn rect(&self) -> PdfRect {
+        // Kerns may have a negative width (they move left).
+        let (x, width) = if self.width < 0.0 { (self.x + self.width, -self.width) } else { (self.x, self.width) };
+        PdfRect { x, y: self.y - self.height, width, height: self.height + self.depth }
+    }
+
+    fn contains(&self, x: f64, y: f64) -> bool {
+        let r = self.rect();
+        x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
+    }
+
+    /// Distance from (x, y) to this node's rectangle (0 inside).
+    fn distance(&self, x: f64, y: f64) -> f64 {
+        let r = self.rect();
+        let dx = (r.x - x).max(0.0).max(x - (r.x + r.width));
+        let dy = (r.y - y).max(0.0).max(y - (r.y + r.height));
+        dx.hypot(dy)
+    }
+
+    /// Like `distance`, but a line beside the pointer beats one above or below it.
+    fn margin_distance(&self, x: f64, y: f64) -> f64 {
+        let r = self.rect();
+        let dx = (r.x - x).max(0.0).max(x - (r.x + r.width));
+        let dy = (r.y - y).max(0.0).max(y - (r.y + r.height));
+        dy + dx * 0.1
+    }
+}
+
+#[derive(Debug, Default)]
+struct Page {
+    number: u32,
+    nodes: Vec<Node>,
+}
+
+/// A parsed SyncTeX file.
+#[derive(Debug, Default)]
+pub struct SyncTex {
+    /// Input tag → project-relative path (only files inside the project).
+    files: HashMap<u32, String>,
+    pages: Vec<Page>,
+}
+
+/// The SyncTeX file the last compile of `main_file` wrote, if any.
+pub fn file_for(root: &Path, main_file: &str) -> Option<PathBuf> {
+    let stem = Path::new(main_file).file_stem()?.to_string_lossy().into_owned();
+    let out = root.join(BUILD_DIR).join("out");
+    [format!("{stem}.synctex.gz"), format!("{stem}.synctex")].into_iter().map(|n| out.join(n)).find(|p| p.is_file())
+}
+
+/// Reads and parses the SyncTeX file of the last compile.
+pub fn load(root: &Path, main_file: &str) -> Result<SyncTex> {
+    if super::typst_engine::is_typst(main_file) {
+        return Err(AppError::new(ErrorSource::App, "Jumping between PDF and source isn't available for Typst yet")
+            .code("synctexUnavailable")
+            .hint("It works for LaTeX documents. For Typst, use the outline or search for now."));
+    }
+    let path = file_for(root, main_file).ok_or_else(missing)?;
+    let text = read(&path)?;
+    Ok(SyncTex::parse(&text, root))
+}
+
+fn missing() -> AppError {
+    AppError::new(ErrorSource::FileSystem, "No position data for this PDF yet")
+        .code("synctexMissing")
+        .hint("Compile the document once; KernTeX then knows which source line made which part of the PDF.")
+}
+
+fn read(path: &Path) -> Result<String> {
+    let bytes = std::fs::read(path).map_err(|e| AppError::io("read the SyncTeX file", path, e))?;
+    let mut text = String::new();
+    let gz = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gz"));
+    if gz {
+        GzDecoder::new(bytes.as_slice()).read_to_string(&mut text).map_err(|e| {
+            AppError::new(ErrorSource::FileSystem, "The SyncTeX file is damaged")
+                .detail(format!("{}: {e}", path.display()))
+                .hint("Compile again to rewrite it.")
+        })?;
+    } else {
+        text = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    Ok(text)
+}
+
+/// Keeps the parsed file of the last lookup, so repeated jumps don't re-read
+/// it; reloads when the engine rewrote it.
+#[derive(Default)]
+pub struct Cache {
+    slot: Mutex<Option<Cached>>,
+}
+
+struct Cached {
+    path: PathBuf,
+    stamp: (SystemTime, u64),
+    data: Arc<SyncTex>,
+}
+
+impl Cache {
+    pub fn get(&self, root: &Path, main_file: &str) -> Result<Arc<SyncTex>> {
+        if super::typst_engine::is_typst(main_file) {
+            return load(root, main_file).map(Arc::new);
+        }
+        let path = file_for(root, main_file).ok_or_else(missing)?;
+        let meta = std::fs::metadata(&path).map_err(|e| AppError::io("read the SyncTeX file", &path, e))?;
+        let stamp = (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len());
+        let mut slot = self.slot.lock().unwrap();
+        if let Some(c) = slot.as_ref().filter(|c| c.path == path && c.stamp == stamp) {
+            return Ok(c.data.clone());
+        }
+        let data = Arc::new(SyncTex::parse(&read(&path)?, root));
+        *slot = Some(Cached { path, stamp, data: data.clone() });
+        Ok(data)
+    }
+}
+
+/// Header values that scale the coordinates.
+struct Scale {
+    unit: f64,
+    x_offset: f64,
+    y_offset: f64,
+}
+
+impl Scale {
+    fn x(&self, v: i64) -> f64 {
+        (v as f64 * self.unit + self.x_offset) / SP_PER_BP
+    }
+    fn y(&self, v: i64) -> f64 {
+        (v as f64 * self.unit + self.y_offset) / SP_PER_BP
+    }
+    fn len(&self, v: i64) -> f64 {
+        v as f64 * self.unit / SP_PER_BP
+    }
+}
+
+impl SyncTex {
+    /// Parses the text of a SyncTeX file. `root` is the project folder (and
+    /// the folder the engine ran in), used to map file names. Lines it
+    /// doesn't understand are skipped, so a newer format degrades instead
+    /// of failing.
+    pub fn parse(text: &str, root: &Path) -> SyncTex {
+        let mut out = SyncTex::default();
+        let mut scale = Scale { unit: 1.0, x_offset: 0.0, y_offset: 0.0 };
+        let mut magnification = 1000.0;
+        let mut in_content = false;
+        let mut page: Option<Page> = None;
+        let mut stack: Vec<usize> = Vec::new();
+
+        for raw in text.lines() {
+            let line = raw.trim_end_matches('\r');
+            if let Some(rest) = line.strip_prefix("Input:") {
+                if let Some((tag, name)) = rest.split_once(':') {
+                    if let (Ok(tag), Some(rel)) = (tag.parse(), map_input(root, name)) {
+                        out.files.insert(tag, rel);
+                    }
+                }
+                continue;
+            }
+            if !in_content {
+                if let Some(v) = line.strip_prefix("Unit:") {
+                    scale.unit = v.trim().parse().unwrap_or(1.0);
+                } else if let Some(v) = line.strip_prefix("Magnification:") {
+                    magnification = v.trim().parse().unwrap_or(1000.0);
+                } else if let Some(v) = line.strip_prefix("X Offset:") {
+                    scale.x_offset = v.trim().parse().unwrap_or(0.0);
+                } else if let Some(v) = line.strip_prefix("Y Offset:") {
+                    scale.y_offset = v.trim().parse().unwrap_or(0.0);
+                } else if line.starts_with("Content:") {
+                    in_content = true;
+                    if magnification > 0.0 {
+                        scale.unit *= magnification / 1000.0;
+                    }
+                }
+                continue;
+            }
+            if line.starts_with("Postamble:") {
+                break;
+            }
+            let Some(first) = line.chars().next() else { continue };
+            let rest = &line[first.len_utf8()..];
+            match first {
+                '{' => {
+                    page = Some(Page { number: rest.trim().parse().unwrap_or(out.pages.len() as u32 + 1), nodes: Vec::new() });
+                    stack.clear();
+                }
+                '}' => {
+                    if let Some(p) = page.take() {
+                        out.pages.push(p);
+                    }
+                    stack.clear();
+                }
+                ']' | ')' => {
+                    stack.pop();
+                }
+                '[' | '(' | 'v' | 'h' | 'r' | 'k' | 'g' | '$' | 'x' => {
+                    let Some(p) = page.as_mut() else { continue };
+                    let Some(rec) = Record::parse(rest) else { continue };
+                    let kind = match first {
+                        '[' => Kind::VBox,
+                        '(' => Kind::HBox,
+                        'v' | 'h' | 'r' => Kind::Block,
+                        'g' => Kind::Glue,
+                        _ => Kind::Point,
+                    };
+                    // Kerns carry only a width; boxes and rules width, height and depth.
+                    let [w, h, d] = rec.size;
+                    p.nodes.push(Node {
+                        kind,
+                        tag: rec.tag,
+                        line: rec.line,
+                        x: scale.x(rec.x),
+                        y: scale.y(rec.y),
+                        width: scale.len(w),
+                        height: scale.len(h),
+                        depth: scale.len(d),
+                        parent: stack.last().copied(),
+                    });
+                    if matches!(first, '[' | '(') {
+                        stack.push(p.nodes.len() - 1);
+                    }
+                }
+                _ => {} // `!` byte offsets, forms (`<`, `>`, `f`) and future records
+            }
+        }
+        if let Some(p) = page.take() {
+            out.pages.push(p);
+        }
+        out
+    }
+
+    /// Project files this SyncTeX file knows about.
+    pub fn files(&self) -> BTreeSet<&str> {
+        self.files.values().map(String::as_str).collect()
+    }
+
+    /// Where `line` of `file` (project-relative) was typeset. Lines that
+    /// produced no output (blank lines, comments) snap to the nearest line
+    /// that did, preferring the one below.
+    pub fn forward(&self, file: &str, line: u32) -> Option<PdfSpot> {
+        let tags: Vec<u32> = self.files.iter().filter(|(_, f)| same_path(f, file)).map(|(t, _)| *t).collect();
+        if tags.is_empty() {
+            return None;
+        }
+        let lines: BTreeSet<u32> =
+            self.pages.iter().flat_map(|p| &p.nodes).filter(|n| n.line > 0 && tags.contains(&n.tag)).map(|n| n.line).collect();
+        let found = nearest(&lines, line)?;
+
+        // A page that TeX ships out while it reads this line tags its header,
+        // footer and outer boxes with it, so the first page with a hit can be
+        // the wrong one. The page where the line was typeset has the most
+        // interword glue from it, then the most other placed nodes (records
+        // at the page origin are placeholders); ties go to the earlier page.
+        fn hits_on<'a>(page: &'a Page, tags: &[u32], line: u32) -> Vec<&'a Node> {
+            page.nodes.iter().filter(|n| n.line == line && tags.contains(&n.tag)).collect()
+        }
+        let placed = |n: &Node| n.kind.is_leaf() && n.x > 0.0 && n.y > 0.0;
+        let score = |hits: &[&Node]| {
+            let glue = hits.iter().filter(|n| placed(n) && n.kind == Kind::Glue).count();
+            (glue, hits.iter().filter(|n| placed(n)).count())
+        };
+        let best = self.pages.iter().map(|p| (p, hits_on(p, &tags, found))).filter(|(_, h)| !h.is_empty()).fold(
+            None::<(&Page, Vec<&Node>)>,
+            |best, (p, h)| match best {
+                Some((bp, bh)) if score(&bh) >= score(&h) => Some((bp, bh)),
+                _ => Some((p, h)),
+            },
+        );
+
+        if let Some((page, hits)) = best {
+            // Highlight whole text lines: the outermost horizontal box around
+            // each hit. A vertical box would be a whole paragraph or page.
+            // A paragraph's last line carries the line that ended it (the
+            // next `\section`, say) in the box itself and in the glue that
+            // fills its right end. Lines whose hits are only that aren't
+            // this line's text; drop them when there is a better one.
+            let mut boxes: Vec<(PdfRect, bool)> = Vec::new();
+            for n in &hits {
+                let (rect, text) = match line_box(page, n) {
+                    Some(b) => {
+                        let r = b.rect();
+                        (r, n.kind.is_leaf() && n.x < r.x + r.width - 0.5)
+                    }
+                    None if n.kind == Kind::VBox => continue,
+                    None => (n.rect(), true),
+                };
+                match boxes.iter_mut().find(|(b, _)| close(b, &rect)) {
+                    Some((_, t)) => *t |= text,
+                    None => boxes.push((rect, text)),
+                }
+            }
+            if boxes.iter().any(|(_, text)| *text) {
+                boxes.retain(|(_, text)| *text);
+            }
+            let mut boxes: Vec<PdfRect> = boxes.into_iter().map(|(b, _)| b).collect();
+            if boxes.is_empty() {
+                // Only vertical boxes (e.g. a float): use them after all.
+                boxes = hits.iter().map(|n| n.rect()).collect();
+            }
+            // Empty placeholder boxes (header, footer) only if there is nothing else.
+            if boxes.iter().any(|b| b.width > 0.0 && b.height > 0.0) {
+                boxes.retain(|b| b.width > 0.0 && b.height > 0.0);
+            }
+            boxes.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+            return Some(PdfSpot { page: page.number, boxes, line: found });
+        }
+        None
+    }
+
+    /// The source line behind the point (x, y) on `page` (1-based).
+    pub fn backward(&self, page: u32, x: f64, y: f64) -> Option<SourceSpot> {
+        let page = self.pages.iter().find(|p| p.number == page)?;
+        let known = |n: &Node| n.line > 0 && self.files.contains_key(&n.tag);
+
+        // The text line under the pointer: the smallest horizontal box
+        // containing it, else the nearest one (a click in the margin, where
+        // the vertical distance matters most). Empty boxes are placeholders
+        // (header, footer) and never what was clicked.
+        let boxes = page.nodes.iter().enumerate().filter(|(_, n)| n.kind == Kind::HBox && area(n) > 0.0);
+        let target = boxes
+            .clone()
+            .filter(|(_, n)| n.contains(x, y))
+            .min_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)))
+            .or_else(|| boxes.min_by(|(_, a), (_, b)| a.margin_distance(x, y).total_cmp(&b.margin_distance(x, y))))
+            .map(|(i, _)| i);
+
+        let best = match target {
+            Some(t) => {
+                // Inside that line, the node nearest to the pointer: glue and
+                // kerns sit between words and carry the line they came from.
+                let line_root = line_box_index(page, t);
+                // Boxes would win with distance 0 for every point inside them.
+                let inside = page.nodes.iter().enumerate().filter(|(i, n)| known(n) && n.kind.is_leaf() && is_within(page, *i, line_root));
+                inside.min_by(|(_, a), (_, b)| a.distance(x, y).total_cmp(&b.distance(x, y))).map(|(_, n)| n).or_else(|| {
+                    let n = &page.nodes[t];
+                    known(n).then_some(n)
+                })
+            }
+            None => None,
+        };
+        let node = best.or_else(|| {
+            page.nodes.iter().filter(|n| known(n) && n.kind != Kind::VBox).min_by(|a, b| a.distance(x, y).total_cmp(&b.distance(x, y)))
+        })?;
+        Some(SourceSpot { file: self.files[&node.tag].clone(), line: node.line })
+    }
+}
+
+/// Fields of a record: `tag,line[,column]:x,y[:W[,H,D]]`.
+struct Record {
+    tag: u32,
+    line: u32,
+    x: i64,
+    y: i64,
+    size: [i64; 3],
+}
+
+impl Record {
+    fn parse(s: &str) -> Option<Record> {
+        let mut parts = s.split(':');
+        let mut link = parts.next()?.split(',');
+        let tag = link.next()?.trim().parse().ok()?;
+        let line = link.next()?.trim().parse::<i64>().ok()?.max(0) as u32;
+        let mut pos = parts.next()?.split(',');
+        let x = pos.next()?.trim().parse().ok()?;
+        let y = pos.next()?.trim().parse().ok()?;
+        let mut size = [0; 3];
+        if let Some(dims) = parts.next() {
+            for (slot, v) in size.iter_mut().zip(dims.split(',')) {
+                *slot = v.trim().parse().unwrap_or(0);
+            }
+        }
+        Some(Record { tag, line, x, y, size })
+    }
+}
+
+/// The outermost horizontal box around node `n` that sits directly in a
+/// vertical list: one typeset text line.
+fn line_box<'a>(page: &'a Page, n: &'a Node) -> Option<&'a Node> {
+    let mut best = (n.kind == Kind::HBox).then_some(n);
+    let mut cur = n.parent;
+    while let Some(i) = cur {
+        let p = &page.nodes[i];
+        if p.kind != Kind::HBox {
+            break;
+        }
+        best = Some(p);
+        cur = p.parent;
+    }
+    best
+}
+
+fn line_box_index(page: &Page, i: usize) -> usize {
+    let mut best = i;
+    let mut cur = page.nodes[i].parent;
+    while let Some(p) = cur {
+        if page.nodes[p].kind != Kind::HBox {
+            break;
+        }
+        best = p;
+        cur = page.nodes[p].parent;
+    }
+    best
+}
+
+/// True if node `i` is `ancestor` or lies inside it.
+fn is_within(page: &Page, i: usize, ancestor: usize) -> bool {
+    let mut cur = Some(i);
+    while let Some(c) = cur {
+        if c == ancestor {
+            return true;
+        }
+        cur = page.nodes[c].parent;
+    }
+    false
+}
+
+fn area(n: &Node) -> f64 {
+    let r = n.rect();
+    r.width * r.height
+}
+
+fn close(a: &PdfRect, b: &PdfRect) -> bool {
+    (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01 && (a.width - b.width).abs() < 0.01 && (a.height - b.height).abs() < 0.01
+}
+
+/// `line` if present, else the nearest one (ties go to the line below).
+fn nearest(lines: &BTreeSet<u32>, line: u32) -> Option<u32> {
+    let below = lines.range(line..).next().copied();
+    let above = lines.range(..line).next_back().copied();
+    match (above, below) {
+        (Some(a), Some(b)) => Some(if line - a < b - line { a } else { b }),
+        (a, b) => b.or(a),
+    }
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    a == b || (cfg!(windows) && a.eq_ignore_ascii_case(b))
+}
+
+/// Maps a file name from the SyncTeX file to a project-relative path, or
+/// `None` for files outside the project (and the empty names Tectonic
+/// writes for files from its bundle). Works on the text of the path, so
+/// Windows names are handled the same on every OS (tests run on both).
+fn map_input(root: &Path, name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let root_text = root.to_string_lossy();
+    let windows = is_windows_path(&root_text) || is_windows_path(name);
+    let root_parts = normalize(&root_text)?;
+    let parts = if is_absolute(name) {
+        normalize(name)?
+    } else {
+        // Relative to the folder the engine ran in: the project root.
+        let mut joined = root_parts.clone();
+        for p in split(name) {
+            match p {
+                "." => {}
+                ".." => {
+                    joined.pop()?;
+                }
+                p => joined.push(p.to_string()),
+            }
+        }
+        joined
+    };
+    if parts.len() <= root_parts.len() {
+        return None;
+    }
+    let eq = |a: &String, b: &String| if windows { a.eq_ignore_ascii_case(b) } else { a == b };
+    if !root_parts.iter().zip(&parts).all(|(a, b)| eq(a, b)) {
+        return None;
+    }
+    // pdfLaTeX lists the .aux files it reads from the build folder; nothing to jump to.
+    if parts[root_parts.len()] == BUILD_DIR {
+        return None;
+    }
+    let rel = parts[root_parts.len()..].join("/");
+    // The same gate every other path from outside goes through.
+    super::project::resolve(root, &rel).ok()?;
+    Some(rel)
+}
+
+fn is_windows_path(s: &str) -> bool {
+    s.contains('\\') || s.as_bytes().get(1) == Some(&b':')
+}
+
+fn is_absolute(s: &str) -> bool {
+    let b = s.as_bytes();
+    s.starts_with('/') || s.starts_with('\\') || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+}
+
+fn split(s: &str) -> impl Iterator<Item = &str> {
+    s.split(['/', '\\']).filter(|p| !p.is_empty())
+}
+
+/// Components of an absolute path with `.` and `..` resolved; the verbatim
+/// prefix `\\?\` is dropped so it compares equal to the plain form.
+fn normalize(s: &str) -> Option<Vec<String>> {
+    let s = s.strip_prefix(r"\\?\").unwrap_or(s);
+    let mut out: Vec<String> = Vec::new();
+    for p in split(s) {
+        match p {
+            "." => {}
+            ".." => {
+                out.pop()?;
+            }
+            p => out.push(p.to_string()),
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Real output of Tectonic for the welcome project (the user folder in
+    /// the paths was replaced by `C:\Projects`).
+    const WELCOME: &[u8] = include_bytes!("testdata/synctex/welcome-tectonic.synctex.gz");
+    /// Tectonic, a main file with `\input{chapters/intro}` (written by
+    /// TeX with a mixed separator: `…\KernTeX Testing\chapters/intro.tex`).
+    const INPUT: &[u8] = include_bytes!("testdata/synctex/input-tectonic.synctex.gz");
+
+    fn gunzip(b: &[u8]) -> String {
+        let mut s = String::new();
+        GzDecoder::new(b).read_to_string(&mut s).unwrap();
+        s
+    }
+
+    fn welcome() -> SyncTex {
+        SyncTex::parse(&gunzip(WELCOME), Path::new(r"C:\Projects\Welcome to KernTeX"))
+    }
+
+    fn input() -> SyncTex {
+        SyncTex::parse(&gunzip(INPUT), Path::new(r"C:\Projects\KernTeX Testing"))
+    }
+
+    // Real output of latexmk 4.76 + pdfLaTeX (TeX Live 2021, Ubuntu 22.04 in
+    // CI), run the way KernTeX runs it: in the project folder with
+    // `-outdir=<project>/.kerntex/out`. pdfLaTeX writes `<root>/./file.tex`.
+    const WELCOME_LATEXMK: &[u8] = include_bytes!("testdata/synctex/welcome-latexmk.synctex.gz");
+    /// Sources in `testdata/synctex/include-project/`: `\input` and `\include` from `chapters/`.
+    const INCLUDE_LATEXMK: &[u8] = include_bytes!("testdata/synctex/include-latexmk.synctex.gz");
+
+    fn welcome_latexmk() -> SyncTex {
+        SyncTex::parse(&gunzip(WELCOME_LATEXMK), Path::new("/tmp/synctex/welcome"))
+    }
+
+    fn include_latexmk() -> SyncTex {
+        SyncTex::parse(&gunzip(INCLUDE_LATEXMK), Path::new("/tmp/synctex/include"))
+    }
+
+    /// Jumps to `line` and back again from the middle of the first highlighted box.
+    fn round_trip(s: &SyncTex, file: &str, line: u32) -> (PdfSpot, SourceSpot) {
+        let spot = s.forward(file, line).unwrap_or_else(|| panic!("{file}:{line} not found"));
+        let b = spot.boxes[0];
+        let back = s.backward(spot.page, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap();
+        (spot, back)
+    }
+
+    /// Line number of the first source line containing `needle`.
+    fn line_of(src: &str, needle: &str) -> u32 {
+        src.lines().position(|l| l.contains(needle)).unwrap() as u32 + 1
+    }
+
+    #[test]
+    fn reads_pages_and_maps_only_project_files() {
+        let s = welcome();
+        assert!(s.pages.len() >= 3, "pages: {}", s.pages.len());
+        assert_eq!(s.pages[0].number, 1);
+        // Tectonic lists bundle files (article.cls …) with empty names.
+        assert_eq!(s.files().into_iter().collect::<Vec<_>>(), vec!["main.tex"]);
+    }
+
+    #[test]
+    fn forward_finds_the_section_heading_on_page_one() {
+        let s = welcome();
+        let src = include_str!("../../templates/welcome/main.tex");
+        let line = line_of(src, r"\section{Structure}");
+        let spot = s.forward("main.tex", line).expect("heading found");
+        assert_eq!(spot.page, 1);
+        assert_eq!(spot.line, line);
+        let b = spot.boxes[0];
+        // On an A4 page (595 × 842 bp), inside the 2.5 cm margins.
+        assert!(b.x > 60.0 && b.x + b.width < 540.0, "{b:?}");
+        assert!(b.y > 60.0 && b.y + b.height < 800.0, "{b:?}");
+        assert!(b.height > 5.0 && b.width > 50.0, "{b:?}");
+    }
+
+    #[test]
+    fn forward_snaps_blank_lines_to_the_next_line_with_output() {
+        let s = welcome();
+        let src = include_str!("../../templates/welcome/main.tex");
+        let heading = line_of(src, r"\section{Structure}");
+        let blank = heading - 1;
+        assert!(src.lines().nth(blank as usize - 1).unwrap().trim().is_empty());
+        assert_eq!(s.forward("main.tex", blank).unwrap().line, heading);
+    }
+
+    #[test]
+    fn backward_inverts_forward() {
+        let s = welcome();
+        let src = include_str!("../../templates/welcome/main.tex");
+        for needle in [r"\section{Structure}", r"\section{Formatting}", r"\section{Lists}", r"\section{Mathematics}"] {
+            let line = line_of(src, needle);
+            let spot = s.forward("main.tex", line).unwrap();
+            let b = spot.boxes[0];
+            let back = s.backward(spot.page, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap();
+            assert_eq!(back.file, "main.tex");
+            assert!(back.line.abs_diff(line) <= 1, "{needle}: went to {line}, came back to {}", back.line);
+        }
+    }
+
+    #[test]
+    fn backward_in_the_margin_takes_the_nearest_line() {
+        let s = welcome();
+        let src = include_str!("../../templates/welcome/main.tex");
+        let line = line_of(src, r"\section{Formatting}");
+        let spot = s.forward("main.tex", line).unwrap();
+        let b = spot.boxes[0];
+        let back = s.backward(spot.page, 10.0, b.y + b.height / 2.0).unwrap();
+        assert!(back.line.abs_diff(line) <= 2, "got {}", back.line);
+    }
+
+    #[test]
+    fn included_files_work_in_both_directions() {
+        let s = input();
+        assert!(s.files().contains("chapters/intro.tex"), "{:?}", s.files());
+        // chapters/intro.tex, line 1: \section{Einleitung}
+        let spot = s.forward("chapters/intro.tex", 1).expect("included file found");
+        let b = spot.boxes[0];
+        let back = s.backward(spot.page, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap();
+        assert_eq!(back, SourceSpot { file: "chapters/intro.tex".into(), line: 1 });
+        // And main.tex after the \input still maps to main.tex.
+        let main = s.forward("main.tex", 12).expect(r"\section{Formeln}");
+        let b = main.boxes[0];
+        assert_eq!(s.backward(main.page, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap().file, "main.tex");
+    }
+
+    #[test]
+    fn latexmk_welcome_round_trips_every_section() {
+        let s = welcome_latexmk();
+        // Classes, packages and the .aux files in the build folder are left out.
+        assert_eq!(s.files().into_iter().collect::<Vec<_>>(), vec!["main.tex"]);
+        let src = include_str!("../../templates/welcome/main.tex");
+        let mut last_page = 0;
+        for (i, l) in src.lines().enumerate().filter(|(_, l)| l.starts_with(r"\section{")) {
+            let line = i as u32 + 1;
+            let (spot, back) = round_trip(&s, "main.tex", line);
+            assert_eq!(spot.line, line, "{l}");
+            assert!(spot.page >= last_page, "{l} on page {} after page {last_page}", spot.page);
+            last_page = spot.page;
+            assert_eq!(back.file, "main.tex");
+            assert!(back.line.abs_diff(line) <= 1, "{l}: went to {line}, came back to {}", back.line);
+        }
+        assert!(last_page >= 3, "the tour spans several pages");
+    }
+
+    #[test]
+    fn latexmk_input_and_include_from_a_subfolder() {
+        let s = include_latexmk();
+        let files: Vec<&str> = s.files().into_iter().collect();
+        assert_eq!(files, vec!["chapters/appendix.tex", "chapters/intro.tex", "main.tex"]);
+
+        let main = include_str!("testdata/synctex/include-project/main.tex");
+        let intro = include_str!("testdata/synctex/include-project/chapters/intro.tex");
+        let appendix = include_str!("testdata/synctex/include-project/chapters/appendix.tex");
+        let cases = [
+            ("main.tex", line_of(main, r"\section{Main}")),
+            ("chapters/intro.tex", line_of(intro, r"\section{Intro}")),
+            ("chapters/intro.tex", line_of(intro, "Second line of the intro.")),
+            ("main.tex", line_of(main, "after the input.")),
+            ("chapters/appendix.tex", line_of(appendix, r"\section{Appendix}")),
+        ];
+        for (file, line) in cases {
+            let (_, back) = round_trip(&s, file, line);
+            assert_eq!(back.file, file, "{file}:{line}");
+            assert!(back.line.abs_diff(line) <= 1, "{file}: went to {line}, came back to {}", back.line);
+        }
+        // \include starts a new page; \input doesn't.
+        let p = |file: &str, line| s.forward(file, line).unwrap().page;
+        assert_eq!(p("main.tex", 3), p("chapters/intro.tex", 1));
+        assert!(p("chapters/appendix.tex", 1) > p("chapters/intro.tex", 1));
+    }
+
+    #[test]
+    fn unknown_files_and_pages_give_nothing() {
+        let s = welcome();
+        assert_eq!(s.forward("nope.tex", 1), None);
+        assert_eq!(s.backward(999, 100.0, 100.0), None);
+    }
+
+    #[test]
+    fn maps_paths_like_tex_writes_them() {
+        let unix = Path::new("/home/ada/thesis");
+        assert_eq!(map_input(unix, "/home/ada/thesis/main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(unix, "/home/ada/thesis/./main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(unix, "./chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
+        assert_eq!(map_input(unix, "chapters/../appendix.tex").as_deref(), Some("appendix.tex"));
+        assert_eq!(map_input(unix, "/usr/share/texlive/texmf-dist/tex/latex/base/article.cls"), None);
+        assert_eq!(map_input(unix, "../secrets.tex"), None);
+        assert_eq!(map_input(unix, "./../thesis-old/main.tex"), None);
+        assert_eq!(map_input(unix, "/home/ada/thesis-old/main.tex"), None);
+        assert_eq!(map_input(unix, ""), None);
+
+        let win = Path::new(r"C:\Users\Ada\Thesis");
+        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(win, r"c:/users/ada/thesis/chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
+        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis\chapters/mit space.tex").as_deref(), Some("chapters/mit space.tex"));
+        assert_eq!(map_input(Path::new(r"\\?\C:\Users\Ada\Thesis"), r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis"), None);
+        assert_eq!(map_input(win, r"D:\Users\Ada\Thesis\main.tex"), None);
+    }
+
+    #[test]
+    fn parses_columns_negative_values_and_units() {
+        let text = "SyncTeX Version:1\nInput:1:./a.tex\nOutput:pdf\nMagnification:2000\nUnit:1\nX Offset:0\nY Offset:0\nContent:\n\
+                    !100\n{1\n[1,3:0,0:100,100,0\n(1,4,7:65782,131564:657818,65782,0\nk1,4:-65782,131564:-65782\ng1,5:131564,131564\n)\n]\n}1\nPostamble:\n";
+        let s = SyncTex::parse(text, Path::new("/p"));
+        let n = &s.pages[0].nodes;
+        assert_eq!(n.len(), 4);
+        // Magnification 2000 doubles every length.
+        assert!((n[1].x - 2.0).abs() < 1e-3 && (n[1].width - 20.0).abs() < 1e-3, "{:?}", n[1]);
+        assert_eq!(n[1].line, 4);
+        assert!(n[2].width < 0.0);
+        assert_eq!(n[3].parent, Some(1));
+        let spot = s.forward("a.tex", 5).unwrap();
+        assert_eq!(spot.boxes.len(), 1);
+        assert!((spot.boxes[0].width - 20.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn nearest_prefers_the_line_below_on_ties() {
+        let lines: BTreeSet<u32> = [3, 7].into();
+        assert_eq!(nearest(&lines, 5), Some(7));
+        assert_eq!(nearest(&lines, 4), Some(3));
+        assert_eq!(nearest(&lines, 1), Some(3));
+        assert_eq!(nearest(&lines, 9), Some(7));
+        assert_eq!(nearest(&BTreeSet::new(), 1), None);
+    }
+}

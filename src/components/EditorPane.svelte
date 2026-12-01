@@ -112,6 +112,7 @@
         addPackage: (pkg) => ws.addPackage(pkg),
         spellCheck,
         spellMenu,
+        showInPdf: (path, line) => ws.showInPdf(path, line),
       },
       { fontSize: settings.fontSize, wrap: settings.wrap, onSave: () => ws.save() },
     );

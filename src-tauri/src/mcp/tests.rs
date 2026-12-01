@@ -300,6 +300,51 @@ async fn creates_files_but_never_overwrites_or_touches_managed_folders() {
 }
 
 #[tokio::test]
+async fn other_spellings_of_a_path_reach_the_same_editor_buffer() {
+    let h = harness("spelling", true, true).await;
+    // `..` is resolved before the editor sees the path.
+    let read = h.ok("read_file", json!({ "path": "chapters/../main.tex" })).await;
+    assert_eq!(read["path"], "main.tex");
+
+    if !h.root.join("CHAPTERS/INTRO.TEX").exists() {
+        // Case-sensitive disk: another spelling is another (missing) file.
+        h.err("read_file", json!({ "path": "CHAPTERS/INTRO.TEX" })).await;
+        assert!(h.buffers.lock().unwrap().is_empty());
+        return;
+    }
+    h.buffers.lock().unwrap().insert("chapters/intro.tex".into(), "Unsaved intro.\n".into());
+    let read = h.ok("read_file", json!({ "path": "CHAPTERS/Intro.TEX" })).await;
+    assert_eq!(read["path"], "chapters/intro.tex");
+    assert_eq!(read["text"], "Unsaved intro.\n", "the editor's text, not the disk's");
+    assert_eq!(read["unsaved_changes"], true);
+
+    // Without expected_revision too, the edit lands in the one buffer.
+    let out = h.ok("edit_file", json!({ "path": "Chapters\\INTRO.tex", "edits": [{ "old_text": "Unsaved", "new_text": "Edited" }] })).await;
+    assert_eq!(out["path"], "chapters/intro.tex");
+    let buffers = h.buffers.lock().unwrap().clone();
+    assert_eq!(buffers.len(), 1, "{buffers:?}");
+    assert_eq!(buffers["chapters/intro.tex"], "Edited intro.\n");
+
+    // A new file in an existing folder takes the folder's spelling.
+    let out = h.ok("create_file", json!({ "path": "CHAPTERS/Methods.tex", "content": "Methods.\n" })).await;
+    assert_eq!(out["path"], "chapters/Methods.tex");
+    // Managed folders can't be reached by another spelling either.
+    std::fs::create_dir_all(h.root.join(".kerntex/out")).unwrap();
+    assert!(h.err("create_file", json!({ "path": ".KernTeX/out/x.tex", "content": "" })).await.contains("manages"));
+    assert!(h.err("create_file", json!({ "path": ".GIT/hooks/x", "content": "" })).await.contains("manages"));
+    assert!(h.err("create_file", json!({ "path": "chapters/../.kerntex/out/x.tex", "content": "" })).await.contains("manages"));
+    // Windows short names (8.3), where the volume has them.
+    if h.root.join("KERNTE~1").exists() {
+        assert!(h.err("create_file", json!({ "path": "KERNTE~1/out/x.tex", "content": "" })).await.contains("manages"));
+        std::fs::create_dir(h.root.join("long folder name")).unwrap();
+        std::fs::write(h.root.join("long folder name/a.tex"), "A.\n").unwrap();
+        let read = h.ok("read_file", json!({ "path": "LONGFO~1/a.tex" })).await;
+        assert_eq!(read["path"], "long folder name/a.tex");
+    }
+    assert!(!h.root.join(".kerntex/out/x.tex").exists());
+}
+
+#[tokio::test]
 async fn read_only_mode_allows_reading_but_not_writing() {
     let h = harness("readonly", true, false).await;
     h.ok("read_file", json!({ "path": "main.tex" })).await;

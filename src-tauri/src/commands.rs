@@ -9,6 +9,7 @@ use crate::core::project::{self, FileNode, ProjectInfo, BUILD_DIR};
 use crate::core::refs::{self, ProjectRefs};
 use crate::core::settings::{self, ProjectSettings};
 use crate::core::spell::{self, Lang, SpellResult};
+use crate::core::synctex::{self, PdfSpot, SourceSpot};
 use crate::core::templates::{self, Template};
 use crate::core::watch::{self, ProjectWatcher};
 use crate::mcp::{self, Hub};
@@ -22,6 +23,8 @@ pub struct AppState {
     pub git: GitCancel,
     /// Watches the open project for changes made outside KernTeX.
     pub watcher: Mutex<Option<ProjectWatcher>>,
+    /// Parsed SyncTeX file of the last PDF ↔ source jump.
+    pub synctex: Arc<synctex::Cache>,
 }
 
 /// Runs blocking core work off the main thread.
@@ -268,6 +271,35 @@ pub async fn compile(
     // Agents read the outcome through the MCP tools `compile` / `get_diagnostics`.
     hub.record_compile(&result);
     result
+}
+
+/// Source → PDF: where `line` of `file` was typeset (`None`: nowhere, e.g. a
+/// file the main document doesn't include).
+#[tauri::command]
+pub async fn synctex_forward(
+    state: State<'_, AppState>,
+    root: String,
+    main_file: String,
+    file: String,
+    line: u32,
+) -> Result<Option<PdfSpot>> {
+    let cache = state.synctex.clone();
+    blocking(move || Ok(cache.get(Path::new(&root), &main_file)?.forward(&file, line))).await
+}
+
+/// PDF → source: the line behind the point (`x`, `y` in big points from the
+/// page's top-left corner) on `page` (1-based).
+#[tauri::command]
+pub async fn synctex_backward(
+    state: State<'_, AppState>,
+    root: String,
+    main_file: String,
+    page: u32,
+    x: f64,
+    y: f64,
+) -> Result<Option<SourceSpot>> {
+    let cache = state.synctex.clone();
+    blocking(move || Ok(cache.get(Path::new(&root), &main_file)?.backward(page, x, y))).await
 }
 
 #[tauri::command]

@@ -8,7 +8,29 @@ export interface AppError {
   detail: string | null;
   hint: string | null;
   /** Set for errors the UI handles specially. */
-  code?: "changedOnDisk" | "deletedOnDisk";
+  code?: "changedOnDisk" | "deletedOnDisk" | "synctexMissing" | "synctexUnavailable";
+}
+
+/** A rectangle on a PDF page in big points (1/72 in) from its top-left corner. */
+export interface PdfRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** SyncTeX source → PDF: the page (1-based) and the text lines a source line became. */
+export interface PdfSpot {
+  page: number;
+  boxes: PdfRect[];
+  /** The line actually found (the nearest one with output if the asked line has none). */
+  line: number;
+}
+
+/** SyncTeX PDF → source: project-relative file and 1-based line. */
+export interface SourceSpot {
+  file: string;
+  line: number;
 }
 
 /** A path that changed on disk outside KernTeX (`fs://changed`). */
