@@ -7,3 +7,7 @@ src-tauri/binaries/
 # TeX logs that tests read
 !src-tauri/src/core/testdata/**/*.log
 .DS_Store
+# Local Claude Code files (dev-server launch config, personal settings, worktrees)
+.claude/launch.json
+.claude/settings.local.json
+.claude/worktrees/
