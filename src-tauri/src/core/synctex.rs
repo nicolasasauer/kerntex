@@ -337,12 +337,15 @@ impl SyncTex {
         let mut in_content = false;
         let mut page: Option<Page> = None;
         let mut stack: Vec<usize> = Vec::new();
+        // TeX writes the real path of the folder it ran in.
+        let real_root = std::fs::canonicalize(root).ok().filter(|r| r != root);
 
         for raw in text.lines() {
             let line = raw.trim_end_matches('\r');
             if let Some(rest) = line.strip_prefix("Input:") {
                 if let Some((tag, name)) = rest.split_once(':') {
-                    if let (Ok(tag), Some(rel)) = (tag.parse(), map_input(root, name)) {
+                    let rel = map_input(root, root, name).or_else(|| real_root.as_deref().and_then(|r| map_input(root, r, name)));
+                    if let (Ok(tag), Some(rel)) = (tag.parse(), rel) {
                         out.files.insert(tag, rel);
                     }
                 }
@@ -636,12 +639,16 @@ fn same_path(a: &str, b: &str) -> bool {
 /// `None` for files outside the project (and the empty names Tectonic
 /// writes for files from its bundle). Works on the text of the path, so
 /// Windows names are handled the same on every OS (tests run on both).
-fn map_input(root: &Path, name: &str) -> Option<String> {
+///
+/// `written_root` is the project folder as the engine may have written it:
+/// `root` itself, or its real path when `root` goes through a symbolic link
+/// (on macOS the temporary folder `/var/…` is `/private/var/…`).
+fn map_input(root: &Path, written_root: &Path, name: &str) -> Option<String> {
     let name = name.trim();
     if name.is_empty() {
         return None;
     }
-    let root_text = root.to_string_lossy();
+    let root_text = written_root.to_string_lossy();
     let windows = is_windows_path(&root_text) || is_windows_path(name);
     let root_parts = normalize(&root_text)?;
     let parts = if is_absolute(name) {
@@ -945,6 +952,23 @@ mod tests {
         assert!(contains(&h.boxes[0], 143.7 - 3.0, 648.5 - 10.0), "{:?}", h.boxes);
     }
 
+    /// A project opened through a symbolic link: TeX writes the real path.
+    #[cfg(unix)]
+    #[test]
+    fn maps_the_real_path_of_a_linked_project() {
+        let base = std::env::temp_dir().join(format!("kerntex-synctex-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let text = format!("SyncTeX Version:1\nInput:1:{}/./main.tex\nInput:2:/usr/share/texmf/article.cls\n", real.display());
+        let s = SyncTex::parse(&text, &link);
+        assert_eq!(s.files().into_iter().collect::<Vec<_>>(), vec!["main.tex"]);
+        std::fs::remove_dir_all(base).ok();
+    }
+
     #[test]
     fn unknown_files_and_pages_give_nothing() {
         let s = welcome();
@@ -955,23 +979,24 @@ mod tests {
     #[test]
     fn maps_paths_like_tex_writes_them() {
         let unix = Path::new("/home/ada/thesis");
-        assert_eq!(map_input(unix, "/home/ada/thesis/main.tex").as_deref(), Some("main.tex"));
-        assert_eq!(map_input(unix, "/home/ada/thesis/./main.tex").as_deref(), Some("main.tex"));
-        assert_eq!(map_input(unix, "./chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
-        assert_eq!(map_input(unix, "chapters/../appendix.tex").as_deref(), Some("appendix.tex"));
-        assert_eq!(map_input(unix, "/usr/share/texlive/texmf-dist/tex/latex/base/article.cls"), None);
-        assert_eq!(map_input(unix, "../secrets.tex"), None);
-        assert_eq!(map_input(unix, "./../thesis-old/main.tex"), None);
-        assert_eq!(map_input(unix, "/home/ada/thesis-old/main.tex"), None);
-        assert_eq!(map_input(unix, ""), None);
+        assert_eq!(map_input(unix, unix, "/home/ada/thesis/main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(unix, unix, "/home/ada/thesis/./main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(unix, unix, "./chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
+        assert_eq!(map_input(unix, unix, "chapters/../appendix.tex").as_deref(), Some("appendix.tex"));
+        assert_eq!(map_input(unix, unix, "/usr/share/texlive/texmf-dist/tex/latex/base/article.cls"), None);
+        assert_eq!(map_input(unix, unix, "../secrets.tex"), None);
+        assert_eq!(map_input(unix, unix, "./../thesis-old/main.tex"), None);
+        assert_eq!(map_input(unix, unix, "/home/ada/thesis-old/main.tex"), None);
+        assert_eq!(map_input(unix, unix, ""), None);
 
         let win = Path::new(r"C:\Users\Ada\Thesis");
-        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
-        assert_eq!(map_input(win, r"c:/users/ada/thesis/chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
-        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis\chapters/mit space.tex").as_deref(), Some("chapters/mit space.tex"));
-        assert_eq!(map_input(Path::new(r"\\?\C:\Users\Ada\Thesis"), r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
-        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis"), None);
-        assert_eq!(map_input(win, r"D:\Users\Ada\Thesis\main.tex"), None);
+        assert_eq!(map_input(win, win, r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(win, win, r"c:/users/ada/thesis/chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
+        assert_eq!(map_input(win, win, r"C:\Users\Ada\Thesis\chapters/mit space.tex").as_deref(), Some("chapters/mit space.tex"));
+        let verbatim = Path::new(r"\\?\C:\Users\Ada\Thesis");
+        assert_eq!(map_input(verbatim, verbatim, r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(win, win, r"C:\Users\Ada\Thesis"), None);
+        assert_eq!(map_input(win, win, r"D:\Users\Ada\Thesis\main.tex"), None);
     }
 
     #[test]
