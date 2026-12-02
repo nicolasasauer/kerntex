@@ -7,6 +7,12 @@ import type {
   PdfSpot, SourceSpot, GitPrompt,
 } from "./types";
 
+/** What the native menu bar shows: every command, grouped and enabled like in the palette. */
+export interface MenuSpec {
+  visible: boolean;
+  commands: { id: string; title: string; group: string; shortcut: string | null; enabled: boolean }[];
+}
+
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 type Listen = (event: string, cb: (payload: unknown) => void) => Promise<() => void>;
 
@@ -120,6 +126,9 @@ export const api = {
   mcpAddToClaudeCode: () => call<string>("mcp_add_to_claude_code"),
   onMcpRequest: async (cb: (r: McpRequest) => void) => (await load()).listen("mcp://request", (p) => cb(p as McpRequest)),
   onMcpClients: async (cb: (c: McpClient[]) => void) => (await load()).listen("mcp://clients", (p) => cb(p as McpClient[])),
+  // Native menu bar (src/lib/menu.svelte.ts, src-tauri/src/core/menu.rs).
+  setMenu: (spec: MenuSpec) => call<void>("set_menu", { spec }),
+  onMenuCommand: async (cb: (id: string) => void) => (await load()).listen("menu://command", (p) => cb(String(p))),
   onMcpActivity: async (cb: (a: McpActivity) => void) => (await load()).listen("mcp://activity", (p) => cb(p as McpActivity)),
 };
 

@@ -2877,6 +2877,7 @@ version = "0.3.0"
 dependencies = [
  "flate2",
  "getrandom 0.4.3",
+ "gtk",
  "interprocess",
  "kerntex-mcp",
  "notify",

@@ -6,6 +6,7 @@ use crate::core::askpass::{self, Answer, Prompts};
 use crate::core::compile::{self, CancelHandle, CompileRequest, CompileResult, EngineStatus};
 use crate::core::error::{AppError, ErrorSource, Result};
 use crate::core::git::{self, CommitInfo, GitCancel, GitStatus, PullResult};
+use crate::core::menu::{self, MenuSpec, TopMenu};
 use crate::core::project::{self, FileNode, ProjectInfo, BUILD_DIR};
 use crate::core::refs::{self, ProjectRefs};
 use crate::core::settings::{self, ProjectSettings};
@@ -15,9 +16,11 @@ use crate::core::templates::{self, Template};
 use crate::core::typst_sync;
 use crate::core::watch::{self, ProjectWatcher};
 use crate::mcp::{self, Hub};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Emitter, Manager, State, Window, Wry};
 
 #[derive(Default)]
 pub struct AppState {
@@ -30,6 +33,15 @@ pub struct AppState {
     /// Parsed SyncTeX file of the last PDF ↔ source jump (LaTeX; Typst keeps
     /// the document of its last build in `core::typst_sync`).
     pub synctex: Arc<synctex::Cache>,
+    /// The native menu bar, once the frontend has described it.
+    pub menu: Mutex<Option<NativeMenu>>,
+}
+
+/// The menu bar as built, so state changes only toggle items.
+pub struct NativeMenu {
+    layout: Vec<TopMenu>,
+    items: HashMap<String, MenuItem<Wry>>,
+    shown: bool,
 }
 
 /// Runs blocking core work off the main thread.
@@ -517,4 +529,103 @@ pub async fn mcp_add_to_claude_code(app: AppHandle) -> Result<String> {
         mcp::setup::add_to_claude_code(&command).map_err(|e| AppError::new(ErrorSource::App, "Couldn't connect Claude Code").detail(e))
     })
     .await
+}
+
+/// Event a menu click emits; the payload is the command id.
+pub const MENU_EVENT: &str = "menu://command";
+
+/// Builds, updates, shows or hides the native menu bar from the frontend's
+/// command registry (see `core::menu`). Synchronous, so it runs on the main
+/// thread like all menu work.
+#[tauri::command]
+pub fn set_menu(window: Window, state: State<'_, AppState>, spec: MenuSpec) -> Result<()> {
+    let failed = |e: tauri::Error| {
+        AppError::new(ErrorSource::App, "Couldn't update the menu bar")
+            .detail(e.to_string())
+            .hint("Every action is still in the command palette (Ctrl+K).")
+    };
+    let mut current = state.menu.lock().unwrap_or_else(|e| e.into_inner());
+    let layout = menu::layout(&spec.commands);
+    match current.as_mut() {
+        Some(m) if menu::same_structure(&m.layout, &layout) => {
+            for (old, new) in
+                m.layout.iter().flat_map(|t| t.sections.iter().flatten()).zip(layout.iter().flat_map(|t| t.sections.iter().flatten()))
+            {
+                if old.enabled != new.enabled {
+                    if let Some(item) = m.items.get(&new.id) {
+                        item.set_enabled(new.enabled).map_err(failed)?;
+                    }
+                }
+            }
+            m.layout = layout;
+        }
+        // Nothing to rebuild while the menu bar is off and was never built.
+        None if !spec.visible => return Ok(()),
+        _ => {
+            let (built, items) = build_menu(&window, &layout).map_err(failed)?;
+            window.set_menu(built).map_err(failed)?;
+            #[cfg(target_os = "linux")]
+            {
+                // Queued after the menu's own main-thread work, so its widgets exist.
+                let w = window.clone();
+                window.run_on_main_thread(move || gtk_shortcut_labels(&w)).map_err(failed)?;
+            }
+            *current = Some(NativeMenu { layout, items, shown: true });
+        }
+    }
+    if let Some(m) = current.as_mut() {
+        if m.shown != spec.visible {
+            if spec.visible { window.show_menu() } else { window.hide_menu() }.map_err(failed)?;
+            m.shown = spec.visible;
+        }
+    }
+    Ok(())
+}
+
+type BuiltMenu = (Menu<Wry>, HashMap<String, MenuItem<Wry>>);
+
+fn build_menu(window: &Window, layout: &[TopMenu]) -> tauri::Result<BuiltMenu> {
+    let menu = Menu::new(window)?;
+    let mut items = HashMap::new();
+    for top in layout {
+        let sub = Submenu::new(window, &top.title, true)?;
+        for (i, section) in top.sections.iter().enumerate() {
+            if i > 0 {
+                sub.append(&PredefinedMenuItem::separator(window)?)?;
+            }
+            for e in section {
+                // No accelerator: the shortcut is part of the label only, see `core::menu`.
+                let item = MenuItem::with_id(window, &e.id, &e.label, e.enabled, None::<&str>)?;
+                sub.append(&item)?;
+                items.insert(e.id.clone(), item);
+            }
+        }
+        menu.append(&sub)?;
+    }
+    Ok((menu, items))
+}
+
+/// GTK shows a tab in a label as a plain gap. Moves the shortcut after the
+/// tab into the item's accelerator *label* (right-aligned, like Windows does
+/// with the tab) without registering an accelerator, see `core::menu`.
+#[cfg(target_os = "linux")]
+fn gtk_shortcut_labels(window: &Window) {
+    use gtk::prelude::*;
+    let Ok(vbox) = window.default_vbox() else { return };
+    let bars = vbox.children().into_iter().filter_map(|w| w.downcast::<gtk::MenuBar>().ok());
+    let menus = bars.flat_map(|bar| bar.children()).filter_map(|w| w.downcast::<gtk::MenuItem>().ok()?.submenu());
+    for item in menus.flat_map(|m| m.downcast::<gtk::Menu>().map(|m| m.children()).unwrap_or_default()) {
+        let Some(label) = item.downcast_ref::<gtk::MenuItem>().and_then(|i| i.child()).and_then(|c| c.downcast::<gtk::AccelLabel>().ok())
+        else {
+            continue;
+        };
+        let text = label.label();
+        let Some((title, shortcut)) = text.split_once('\t') else { continue };
+        let Some(accel) = menu::gtk_accelerator(shortcut) else { continue };
+        let (key, mods) = gtk::accelerator_parse(&accel);
+        if key != 0 {
+            label.set_label(title);
+            label.set_accel(key, mods);
+        }
+    }
 }

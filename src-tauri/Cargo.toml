@@ -45,6 +45,11 @@ tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] 
 # One-time token for the Git sign-in prompt (core/askpass.rs); already in the tree through `uuid`.
 getrandom = "0.4"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already in the tree through Tauri; only used to right-align shortcut text in
+# the native menu bar (commands.rs, `gtk_shortcut_labels`).
+gtk = "0.18"
+
 [target.'cfg(windows)'.dependencies]
 # The TeX engine's AppContainer sandbox (core/sandbox.rs).
 windows-sys = { version = "0.61", features = [
