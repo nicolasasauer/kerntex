@@ -193,6 +193,13 @@
     gap: 16px;
     min-height: 40px;
   }
+  :global(html.mobile) .row {
+    flex-wrap: wrap;
+    gap: 6px 16px;
+  }
+  :global(html.mobile) .row select {
+    max-width: 100%;
+  }
   label {
     display: flex;
     flex-direction: column;

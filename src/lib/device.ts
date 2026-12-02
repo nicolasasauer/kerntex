@@ -5,6 +5,7 @@ interface AndroidBridge {
   share(path: string, mime: string, title: string): boolean;
   saveAs(path: string, mime: string, name: string): boolean;
   setTheme(theme: string): void;
+  takeIncoming(): string;
 }
 
 function bridge(): AndroidBridge | null {
@@ -63,3 +64,18 @@ export function setSystemBarTheme(theme: "light" | "dark" | "system") {
 }
 
 export const hasBridge = () => bridge() !== null;
+
+/** A ZIP another app handed to KernTeX ("Open with" / "Share"), once. */
+export function takeIncoming(): string | null {
+  return bridge()?.takeIncoming() || null;
+}
+
+/** Calls `cb` now and whenever another app hands over a ZIP. */
+export function onIncoming(cb: (path: string) => void) {
+  const check = () => {
+    const p = takeIncoming();
+    if (p) cb(p);
+  };
+  (window as unknown as { __kerntexIncoming?: () => void }).__kerntexIncoming = check;
+  check();
+}

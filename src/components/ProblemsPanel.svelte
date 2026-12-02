@@ -248,7 +248,20 @@
     border-top: none;
   }
   .problems.fill .head {
+    flex: none;
     flex-wrap: wrap;
+    height: auto;
+    padding: 6px;
+    gap: 6px;
+  }
+  .problems.fill .tabs {
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .problems.fill .chip {
+    flex: none;
+    white-space: nowrap;
   }
   .problems.fill .body {
     flex: 1;

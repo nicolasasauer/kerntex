@@ -31,7 +31,7 @@
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import { platform, viewport, isCompact, initPlatform } from "../lib/platform.svelte";
-  import { setSystemBarTheme } from "../lib/device";
+  import { setSystemBarTheme, onIncoming } from "../lib/device";
   import type { MobileView } from "../lib/commands.svelte";
 
   let dragging = $state(false);
@@ -132,6 +132,7 @@
   onMount(() => {
     initPlatform().then(async () => {
       if (!platform.mobile || !isTauri) return;
+      onIncoming((zip) => void ws.importZipFromPath(zip));
       const { onBackButtonPress } = await import("@tauri-apps/api/app");
       await onBackButtonPress(() => void back());
     });
@@ -179,10 +180,16 @@
       if (ws.dirtyCount > 0) ws.saveAll();
     };
     window.addEventListener("beforeunload", beforeUnload);
+    // Android may end an app in the background without warning: save when it leaves the screen.
+    const hidden = () => {
+      if (document.visibilityState === "hidden" && ws.dirtyCount > 0) ws.saveAll();
+    };
+    document.addEventListener("visibilitychange", hidden);
     return () => {
       unlisten?.();
       ws.dispose();
       window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("focus", onFocus);
     };
   });

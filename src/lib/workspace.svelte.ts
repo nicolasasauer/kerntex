@@ -238,7 +238,8 @@ class Workspace {
       const root = kind === "typst" ? await api.typstWelcomeProject(fresh) : await api.welcomeProject(fresh);
       settings.welcomed = true;
       await this.openProject(root);
-      toast({ kind: "info", source: "KernTeX", title: "Example project", body: `Saved in ${root}` }, 6000);
+      // On Android the project is in the app's list; its folder means nothing to the user.
+      if (!platform.mobile) toast({ kind: "info", source: "KernTeX", title: "Example project", body: `Saved in ${root}` }, 6000);
     } catch (e) {
       toastError(toAppError(e));
     } finally {
@@ -267,6 +268,20 @@ class Workspace {
       this.busy = "Importing ZIP…";
       const root = await api.importZip(zip, dest);
       toast({ kind: "success", source: "ZIP", title: "Project imported", body: root });
+      await this.openProject(root);
+    } catch (e) {
+      toastError(toAppError(e));
+    } finally {
+      this.busy = null;
+    }
+  }
+
+  /** Android: a ZIP another app handed over ("Open with" / "Share") becomes a new project. */
+  async importZipFromPath(zip: string) {
+    try {
+      this.busy = "Importing ZIP…";
+      const root = await api.importZip(zip, platform.projectsDir);
+      toast({ kind: "success", source: "ZIP", title: "Project imported", body: zip.split("/").pop() ?? null });
       await this.openProject(root);
     } catch (e) {
       toastError(toAppError(e));

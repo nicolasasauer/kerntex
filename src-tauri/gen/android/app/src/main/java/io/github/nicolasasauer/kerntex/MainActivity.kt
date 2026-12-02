@@ -5,7 +5,9 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -25,6 +27,8 @@ class MainActivity : TauriActivity() {
   private lateinit var saveLauncher: ActivityResultLauncher<Intent>
   /** Theme chosen in the app (null = follow the system). */
   private var appDark: Boolean? = null
+  /** A ZIP handed to KernTeX by another app, copied into the cache, until the UI takes it. */
+  @Volatile private var incoming: String? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -47,6 +51,8 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    receive(intent)
+
     // Android 15+ always draws apps edge to edge. Keep the web UI clear of the
     // status bar, the navigation bar, display cutouts and the on-screen
     // keyboard by padding the content view with their insets; the padding
@@ -60,6 +66,40 @@ class MainActivity : TauriActivity() {
       v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    receive(intent)
+  }
+
+  /** Copies a ZIP from "Open with" / "Share" into the cache and tells the UI. */
+  private fun receive(intent: Intent?) {
+    if (intent == null) return
+    val uri: Uri? = when (intent.action) {
+      Intent.ACTION_VIEW -> intent.data
+      Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+      else -> null
+    }
+    if (uri == null) return
+    Thread {
+      try {
+        var name = "project.zip"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+          if (c.moveToFirst()) c.getString(0)?.let { n -> name = n.substringAfterLast('/') }
+        }
+        if (!name.lowercase().endsWith(".zip")) name += ".zip"
+        val dir = File(cacheDir, "incoming").apply { deleteRecursively(); mkdirs() }
+        val dest = File(dir, name)
+        contentResolver.openInputStream(uri)!!.use { input -> dest.outputStream().use { input.copyTo(it) } }
+        incoming = dest.path
+        runOnUiThread { webView?.evaluateJavascript("window.__kerntexIncoming && window.__kerntexIncoming()", null) }
+      } catch (e: Exception) {
+        // Nothing to import; the app opens as usual.
+      }
+    }.start()
+    intent.action = null
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -133,6 +173,14 @@ class MainActivity : TauriActivity() {
         pendingSave = null
         false
       }
+    }
+
+    /** Path of a ZIP another app handed over ("" if none); taken once. */
+    @JavascriptInterface
+    fun takeIncoming(): String {
+      val p = incoming ?: return ""
+      incoming = null
+      return p
     }
 
     /** "light", "dark" or "system": colours of the status and navigation bars. */
