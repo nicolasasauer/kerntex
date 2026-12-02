@@ -48,7 +48,7 @@ exec path (symlinks under the real helper names), and a credential store for the
 Git sign-ins. The Rust code that runs them (`core/compile.rs`, `core/git.rs`) is
 the same as on the desktop.
 
-Sizes: the APK for one architecture is about 50 MB (Tectonic with ICU's data is
+Sizes: the APK for one architecture is about 45 MB (Tectonic with ICU's data is
 the largest part); Google Play delivers only the device's architecture. The
 LaTeX packages are downloaded on demand and cached (typically 50–200 MB).
 
@@ -60,7 +60,9 @@ workflow**, and as part of **Ship release** (`ship.yml`). It
 
 1. builds Tectonic and Git for `arm64-v8a` and `x86_64` (cached until the build
    scripts change),
-2. builds the signed **APK** (arm64 + x86_64) and **AAB**,
+2. builds the signed **APKs** (`…_android_arm64.apk` for phones and tablets,
+   `…_android_x86_64.apk` for Chromebooks and emulators) and the **AAB** for
+   Google Play,
 3. runs the end-to-end test on a **phone and a tablet emulator**
    (`scripts/android/e2e.mjs`, see below),
 4. for releases: attaches the APK to the GitHub release and uploads the AAB to

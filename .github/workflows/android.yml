@@ -194,18 +194,22 @@ jobs:
           fi
 
       - name: Build APK and App Bundle
-        run: npx tauri android build --apk --aab --target aarch64 --target x86_64 --ci
+        # One APK per architecture (phones need arm64); the AAB holds both for Google Play.
+        run: npx tauri android build --apk --aab --split-per-abi --target aarch64 --target x86_64 --ci
 
       - name: Collect
         id: out
         run: |
           mkdir -p dist-android
           v=${{ steps.version.outputs.version }}
-          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release*.apk' | head -n1)
-          aab=$(find src-tauri/gen/android/app/build/outputs/bundle -name '*.aab' | head -n1)
-          cp "$apk" "dist-android/KernTeX_${v}_android.apk"
+          out=src-tauri/gen/android/app/build/outputs
+          arm=$(find $out/apk -name '*arm64*release*.apk' | head -n1)
+          x86=$(find $out/apk -name '*x86_64*release*.apk' | head -n1)
+          aab=$(find $out/bundle -name '*.aab' | head -n1)
+          cp "$arm" "dist-android/KernTeX_${v}_android_arm64.apk"
+          cp "$x86" "dist-android/KernTeX_${v}_android_x86_64.apk"
           cp "$aab" "dist-android/KernTeX_${v}_android.aab"
-          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/apksigner" verify --print-certs "dist-android/KernTeX_${v}_android.apk" | head -n 3
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/apksigner" verify --print-certs "dist-android/KernTeX_${v}_android_arm64.apk" | head -n 3
           ls -lh dist-android | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -217,6 +221,7 @@ jobs:
       # end-to-end test can drive the app.
       - name: Build the test APK (x86_64, e2e)
         run: |
+          rm -rf src-tauri/gen/android/app/build/outputs/apk
           npx tauri android build --apk --target x86_64 --features e2e --ci
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release*.apk' | head -n1)
           mkdir -p dist-e2e && cp "$apk" dist-e2e/KernTeX-e2e.apk
