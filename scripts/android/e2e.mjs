@@ -64,33 +64,59 @@ function within(ms, what, promise) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/** The pid of the app's process, once it is running. */
+async function appPid() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const pid = adb("shell", "pidof", PKG).split(/\s+/)[0];
+      if (pid) return pid;
+    } catch {}
+    await sleep(500);
+  }
+  throw new Error(`${PKG} did not start within 30 s`);
+}
+
 async function connectOnce() {
-  // Playwright's Android support attaches to an app's WebView through adb.
-  console.log("e2e: looking for the device …");
-  const [device] = await within(60_000, "adb device list", _android.devices());
-  if (!device) throw new Error("no Android device or emulator found by adb");
-  console.log(`e2e: starting ${PKG} on ${device.serial()} …`);
+  // Restart the app before Playwright looks at the device: a device object made
+  // while an older app process was alive still lists that process's WebView
+  // socket for a moment, and attaching to a dead socket waits forever.
   // No -W: on slow emulators "wait for the launch to finish" can block forever.
+  console.log(`e2e: starting ${PKG} …`);
   adb("shell", "am", "force-stop", PKG);
   adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
-  console.log("e2e: waiting for the WebView …");
-  const webview = await within(150_000, "the app's WebView (built with the e2e feature?)", device.webView({ pkg: PKG }, { timeout: 140_000 }));
-  const page = await within(60_000, "the WebView's page", webview.page());
-  await page.waitForFunction(() => "__TAURI_INTERNALS__" in window, null, { timeout: 60_000 });
-  console.log("e2e: connected");
-  return { browser: { close: () => device.close() }, page };
+  const pid = await appPid();
+  // Playwright's Android support attaches to an app's WebView through adb.
+  console.log(`e2e: looking for the device (app pid ${pid}) …`);
+  const [device] = await within(60_000, "adb device list", _android.devices());
+  if (!device) throw new Error("no Android device or emulator found by adb");
+  try {
+    console.log("e2e: waiting for the WebView …");
+    // The WebView of this very process, not one left over from an earlier one.
+    const socketName = `webview_devtools_remote_${pid}`;
+    const webview = await within(150_000, "the app's WebView (built with the e2e feature?)", device.webView({ socketName }, { timeout: 140_000 }));
+    const page = await within(60_000, "the WebView's page", webview.page());
+    await page.waitForFunction(() => "__TAURI_INTERNALS__" in window, null, { timeout: 60_000 });
+    console.log("e2e: connected");
+    return { browser: { close: () => device.close() }, page };
+  } catch (e) {
+    // Drop the hung connection before the next attempt makes a new one.
+    await within(10_000, "closing the device", device.close()).catch(() => {});
+    throw e;
+  }
 }
 
 async function connect() {
-  try {
-    return await connectOnce();
-  } catch (e) {
-    console.log(`e2e: ${e.message} — trying once more`);
+  for (let attempt = 1; ; attempt++) {
     try {
-      adb("reconnect");
-    } catch {}
-    await sleep(10_000);
-    return connectOnce();
+      return await connectOnce();
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      console.log(`e2e: ${e.message} — trying again (${attempt + 1}/3)`);
+      try {
+        adb("reconnect");
+      } catch {}
+      await sleep(10_000);
+    }
   }
 }
 
