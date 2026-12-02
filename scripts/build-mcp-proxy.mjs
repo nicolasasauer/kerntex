@@ -4,7 +4,8 @@
 // `externalBin` (src-tauri/tauri.tectonic.conf.json) picks it up and installs
 // it next to the app. AI assistants start this command to reach KernTeX.
 //
-// Usage: node scripts/build-mcp-proxy.mjs
+// Usage: node scripts/build-mcp-proxy.mjs [--target <triple>]
+// (or TAURI_TARGET_TRIPLE, e.g. to build the Intel Mac app on Apple Silicon)
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
@@ -25,14 +26,25 @@ export function sidecarName(triple) {
   return `kerntex-mcp-${triple}${triple.includes("windows") ? ".exe" : ""}`;
 }
 
+/** Cargo arguments and the folder the binary lands in, for an explicit target or the host. */
+export function cargoBuild(target) {
+  const args = ["build", "--release", "-p", "kerntex-mcp"];
+  if (!target) return { args, dir: ["release"] };
+  return { args: [...args, "--target", target], dir: [target, "release"] };
+}
+
 function main() {
-  const triple = hostTriple(execFileSync("rustc", ["-vV"], { encoding: "utf8" }));
+  const argv = process.argv.slice(2);
+  const ti = argv.indexOf("--target");
+  const target = (ti >= 0 ? argv[ti + 1] : process.env.TAURI_TARGET_TRIPLE) || "";
+  const triple = target || hostTriple(execFileSync("rustc", ["-vV"], { encoding: "utf8" }));
   const manifest = join(root, "src-tauri", "Cargo.toml");
-  execFileSync("cargo", ["build", "--release", "--manifest-path", manifest, "-p", "kerntex-mcp"], { stdio: "inherit" });
+  const build = cargoBuild(target);
+  execFileSync("cargo", [...build.args, "--manifest-path", manifest], { stdio: "inherit" });
   const exe = triple.includes("windows") ? "kerntex-mcp.exe" : "kerntex-mcp";
   const out = join(root, "src-tauri", "binaries");
   mkdirSync(out, { recursive: true });
-  copyFileSync(join(root, "src-tauri", "target", "release", exe), join(out, sidecarName(triple)));
+  copyFileSync(join(root, "src-tauri", "target", ...build.dir, exe), join(out, sidecarName(triple)));
   console.log(`✔ src-tauri/binaries/${sidecarName(triple)}`);
 }
 

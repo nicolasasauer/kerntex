@@ -54,6 +54,18 @@ class GitState {
     return !!s?.repo && !!s.identity && !this.op && (s.changes.length > 0 || s.merging) && this.conflicts.length === 0;
   }
 
+  /** Local commits that aren't on the remote yet (or the branch was never pushed). */
+  get unpushed() {
+    const s = this.status;
+    return !!s?.repo && !!s.remote && s.hasCommits && !!s.branch && (!s.upstream || s.ahead > 0);
+  }
+
+  /** Nothing to commit, but commits to push: the primary button pushes instead. */
+  get canPush() {
+    const s = this.status;
+    return this.unpushed && !this.op && !s?.merging && s?.changes.length === 0;
+  }
+
   async init() {
     this.#unlisten ??= await api.onGitProgress((p) => {
       if (this.op) this.op = { ...this.op, line: p.line };
@@ -289,19 +301,29 @@ class GitState {
     }
   }
 
-  async setRemote(url: string): Promise<boolean> {
+  /** Saves the remote URL; with `push`, uploads the existing commits right away. */
+  async setRemote(url: string, push = false): Promise<boolean> {
     const root = this.#root;
     if (!root) return false;
     try {
       await api.gitSetRemote(root, url);
-      toast({ kind: "success", source: "Git", title: "Remote saved", body: url.trim() });
-      return true;
     } catch (e) {
       toastError(toAppError(e));
-      return false;
-    } finally {
       await this.refresh();
+      return false;
     }
+    await this.refresh();
+    if (push && this.unpushed) {
+      await this.push();
+    } else {
+      toast({
+        kind: "success",
+        source: "Git",
+        title: "Remote saved",
+        body: this.unpushed ? "Your commits aren't on the remote yet — push to upload them." : url.trim(),
+      });
+    }
+    return true;
   }
 
   async setIdentity(name: string, email: string): Promise<boolean> {

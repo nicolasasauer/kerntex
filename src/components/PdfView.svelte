@@ -11,6 +11,7 @@
   import type { PdfSpot } from "../lib/types";
   import { loadPdfjs } from "../lib/pdfjs";
   import { pageLinks, resolveDest, type PdfLink } from "../lib/pdfLinks";
+  import { fromViewPoint, toViewRect } from "../lib/pdfRotate";
 
   /** A document point (page + fraction of that page) and where it sits in the viewport. */
   type Anchor = { index: number; fx: number; fy: number; px: number; py: number };
@@ -23,7 +24,10 @@
   let currentPage = $state(1);
   let error: string | null = $state(null);
   let loading = $state(false);
+  /** Page sizes as shown (after `/Rotate`), in big points. */
   let sizes: { w: number; h: number }[] = [];
+  /** The unrotated page sizes and `/Rotate`: SyncTeX positions are on the unrotated page. */
+  let unrotated: { w: number; h: number; rotate: number }[] = [];
   let layer: HTMLDivElement | null = null;
   let layerScale = 1;
   let observer: IntersectionObserver | null = null;
@@ -220,10 +224,12 @@
   function applySync() {
     const spot = pendingSync;
     const size = spot && sizes[spot.page - 1];
+    const raw = spot && unrotated[spot.page - 1];
     const page = spot && layer?.querySelector<HTMLDivElement>(`.page[data-index="${spot.page - 1}"]`);
-    if (!spot || !size || !page || !scroller) return;
+    if (!spot || !size || !raw || !page || !scroller) return;
     pendingSync = null;
-    const first = spot.boxes[0];
+    const boxes = spot.boxes.map((b) => toViewRect(b, raw.rotate, raw.w, raw.h));
+    const first = boxes[0];
     const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (first) {
       // The target a third down the view; sideways only when zoomed in past the width.
@@ -236,7 +242,7 @@
     }
     page.querySelectorAll(".synchl").forEach((el) => el.remove());
     const pad = 2; // big points around each line
-    for (const b of spot.boxes) {
+    for (const b of boxes) {
       const hl = document.createElement("div");
       hl.className = "synchl";
       Object.assign(hl.style, {
@@ -257,12 +263,14 @@
     if (!page || target.closest(".pdflink") || ws.isTypst) return;
     const i = Number(page.dataset.index);
     const r = page.getBoundingClientRect();
-    if (!sizes[i] || r.width === 0 || r.height === 0) return;
+    const raw = unrotated[i];
+    if (!sizes[i] || !raw || r.width === 0 || r.height === 0) return;
     e.preventDefault();
     window.getSelection()?.removeAllRanges();
     const fx = (e.clientX - r.left) / r.width;
     const fy = (e.clientY - r.top) / r.height;
-    void ws.showSource(i + 1, fx * sizes[i].w, fy * sizes[i].h);
+    const [x, y] = fromViewPoint(fx * sizes[i].w, fy * sizes[i].h, raw.rotate, raw.w, raw.h);
+    void ws.showSource(i + 1, x, y);
   }
 
   function scheduleBuild(delay: number) {
@@ -292,13 +300,18 @@
       const data = new Uint8Array(bytes);
       const next = await lib.getDocument({ data }).promise;
       const nextSizes: { w: number; h: number }[] = [];
+      const nextUnrotated: { w: number; h: number; rotate: number }[] = [];
       for (let i = 1; i <= next.numPages; i++) {
-        const vp = (await next.getPage(i)).getViewport({ scale: 1 });
+        const page = await next.getPage(i);
+        const vp = page.getViewport({ scale: 1 });
         nextSizes.push({ w: vp.width, h: vp.height });
+        const [x0, y0, x1, y1] = page.view;
+        nextUnrotated.push({ w: Math.abs(x1 - x0), h: Math.abs(y1 - y0), rotate: page.rotate });
       }
       const old = doc;
       doc = next;
       sizes = nextSizes;
+      unrotated = nextUnrotated;
       pageCount = next.numPages;
       error = null;
       await buildLayer();
