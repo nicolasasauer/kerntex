@@ -36,6 +36,9 @@ const SOURCE_LABEL: Record<AppError["source"], string> = {
   app: "KernTeX",
 };
 
-export function toastError(e: AppError) {
-  return toast({ kind: "error", source: SOURCE_LABEL[e.source] ?? "KernTeX", title: e.title, body: [e.hint, e.detail].filter(Boolean).join("\n\n") });
+export function toastError(e: AppError, action?: Toast["action"]) {
+  return toast(
+    { kind: "error", source: SOURCE_LABEL[e.source] ?? "KernTeX", title: e.title, body: [e.hint, e.detail].filter(Boolean).join("\n\n"), action },
+    action ? 15000 : undefined,
+  );
 }

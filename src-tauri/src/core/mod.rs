@@ -3,6 +3,7 @@
 //! docs/mcp.md).
 
 pub mod archive;
+pub mod askpass;
 pub mod buildinfo;
 pub mod compile;
 pub mod diagnostics;

@@ -42,6 +42,8 @@ kerntex-mcp = { path = "mcp-proxy" }
 interprocess = { version = "2.4", features = ["tokio"] }
 schemars = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] }
+# One-time token for the Git sign-in prompt (core/askpass.rs); already in the tree through `uuid`.
+getrandom = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # The TeX engine's AppContainer sandbox (core/sandbox.rs).

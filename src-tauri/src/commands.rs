@@ -2,6 +2,7 @@
 //! argument plumbing, threading and event emission.
 
 use crate::core::archive;
+use crate::core::askpass::{self, Answer, Prompts};
 use crate::core::compile::{self, CancelHandle, CompileRequest, CompileResult, EngineStatus};
 use crate::core::error::{AppError, ErrorSource, Result};
 use crate::core::git::{self, CommitInfo, GitCancel, GitStatus, PullResult};
@@ -22,6 +23,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 pub struct AppState {
     pub compile: CancelHandle,
     pub git: GitCancel,
+    /// Sign-in prompts of a running pull/push, waiting for the user.
+    pub prompts: Prompts,
     /// Watches the open project for changes made outside KernTeX.
     pub watcher: Mutex<Option<ProjectWatcher>>,
     /// Parsed SyncTeX file of the last PDF ↔ source jump (LaTeX; Typst keeps
@@ -340,13 +343,38 @@ pub async fn git_commit(root: String, message: String) -> Result<CommitInfo> {
     blocking(move || git::commit(Path::new(&root), &message)).await
 }
 
+/// Sign-in prompts go to the UI as `git://askpass` events; the answer comes
+/// back through [`git_askpass_respond`]. `git://askpass-closed` tells the UI
+/// that a prompt ended without an answer (timeout).
+fn git_ask(app: &AppHandle, prompts: &Prompts) -> git::Ask {
+    let (app, prompts) = (app.clone(), prompts.clone());
+    Arc::new(move |prompt| {
+        prompts.ask(
+            prompt,
+            |p| {
+                let _ = app.emit("git://askpass", p);
+            },
+            |id| {
+                let _ = app.emit("git://askpass-closed", id);
+            },
+            askpass::PROMPT_TIMEOUT,
+        )
+    })
+}
+
 #[tauri::command]
 pub async fn git_pull(app: AppHandle, state: State<'_, AppState>, root: String) -> Result<PullResult> {
     let cancel = state.git.clone();
+    let ask = git_ask(&app, &state.prompts);
     blocking(move || {
-        git::pull(Path::new(&root), &cancel, |p| {
-            let _ = app.emit("git://progress", p);
-        })
+        git::pull(
+            Path::new(&root),
+            &cancel,
+            |p| {
+                let _ = app.emit("git://progress", p);
+            },
+            &ask,
+        )
     })
     .await
 }
@@ -354,17 +382,30 @@ pub async fn git_pull(app: AppHandle, state: State<'_, AppState>, root: String) 
 #[tauri::command]
 pub async fn git_push(app: AppHandle, state: State<'_, AppState>, root: String) -> Result<()> {
     let cancel = state.git.clone();
+    let ask = git_ask(&app, &state.prompts);
     blocking(move || {
-        git::push(Path::new(&root), &cancel, |p| {
-            let _ = app.emit("git://progress", p);
-        })
+        git::push(
+            Path::new(&root),
+            &cancel,
+            |p| {
+                let _ = app.emit("git://progress", p);
+            },
+            &ask,
+        )
     })
     .await
 }
 
 #[tauri::command]
 pub fn git_cancel(state: State<'_, AppState>) -> bool {
+    state.prompts.cancel_all();
     state.git.cancel()
+}
+
+/// The user's answer to a `git://askpass` prompt; `None` = canceled.
+#[tauri::command]
+pub fn git_askpass_respond(state: State<'_, AppState>, id: u64, answer: Option<Answer>) -> bool {
+    state.prompts.respond(id, answer)
 }
 
 #[tauri::command]

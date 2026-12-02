@@ -4,7 +4,7 @@
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
   ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
-  PdfSpot, SourceSpot,
+  PdfSpot, SourceSpot, GitPrompt,
 } from "./types";
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -102,6 +102,12 @@ export const api = {
   gitSetIdentity: (root: string, name: string, email: string) => call<void>("git_set_identity", { root, name, email }),
   gitAbortMerge: (root: string) => call<void>("git_abort_merge", { root }),
   onGitProgress: async (cb: (p: GitProgress) => void) => (await load()).listen("git://progress", (p) => cb(p as GitProgress)),
+  /** Git needs a username / password or token that no credential helper had. */
+  onGitAskpass: async (cb: (p: GitPrompt) => void) => (await load()).listen("git://askpass", (p) => cb(p as GitPrompt)),
+  /** A prompt ended without an answer (timed out). */
+  onGitAskpassClosed: async (cb: (id: number) => void) => (await load()).listen("git://askpass-closed", (p) => cb(p as number)),
+  /** `answer` null = canceled. */
+  gitAskpassRespond: (id: number, answer: { value: string; remember: boolean } | null) => call<boolean>("git_askpass_respond", { id, answer }),
 
   // MCP server: AI agents working on the open project (src-tauri/src/mcp).
   mcpConfigure: (config: { enabled: boolean; allowEdits: boolean; root: string | null; name: string | null; mainFile: string | null }) =>
