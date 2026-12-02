@@ -53,12 +53,14 @@ pub fn init(dirs: &Dirs) {
     mkdir(&tmp);
     set("TMPDIR", &tmp);
 
-    // Android keeps its CA certificates as hashed PEM files, the layout
-    // OpenSSL's CApath expects (Tectonic's and Typst's downloads use OpenSSL).
-    let certs = Path::new("/system/etc/security/cacerts");
-    if certs.is_dir() {
-        set("SSL_CERT_DIR", certs);
-        set("GIT_SSL_CAPATH", certs);
+    // HTTPS for Tectonic's package downloads, Typst packages and Git: OpenSSL
+    // and curl get Android's trusted CAs as one PEM file. (Android names its
+    // certificate files with the old OpenSSL hash, which today's OpenSSL
+    // can't look up, so the folder itself is no use as a CA path.)
+    if let Some(bundle) = ca_bundle(&dirs.data) {
+        set("SSL_CERT_FILE", &bundle);
+        set("GIT_SSL_CAINFO", &bundle);
+        set("CURL_CA_BUNDLE", &bundle);
     }
 
     // Tectonic keeps the downloaded LaTeX packages here; not in the cache
@@ -121,4 +123,34 @@ pub fn init(dirs: &Dirs) {
         let path = std::env::var("PATH").unwrap_or_else(|_| "/system/bin".into());
         std::env::set_var("PATH", format!("{}:{path}", exec.display()));
     }
+}
+
+/// Folders with Android's trusted CA certificates, newest source first: the
+/// updatable Conscrypt module (Android 14+), then the system image.
+const CA_DIRS: [&str; 2] = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"];
+
+/// Writes all trusted CA certificates into `<data>/cacert.pem` and returns
+/// its path. Rewritten when the certificate count changed (system update).
+pub fn ca_bundle(data: &Path) -> Option<PathBuf> {
+    let dir = CA_DIRS.iter().map(Path::new).find(|d| d.is_dir())?;
+    let mut files: Vec<PathBuf> = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    files.sort();
+    let out = data.join("cacert.pem");
+    let marker = format!("# KernTeX CA bundle: {} certificates from {}\n", files.len(), dir.display());
+    if fs::read_to_string(&out).map(|t| t.starts_with(&marker)).unwrap_or(false) {
+        return Some(out);
+    }
+    let mut pem = marker;
+    for f in &files {
+        // Each file holds one PEM block (plus a text dump that OpenSSL ignores; keep only the block).
+        let Ok(text) = fs::read_to_string(f) else { continue };
+        if let (Some(a), Some(b)) = (text.find("-----BEGIN CERTIFICATE-----"), text.find("-----END CERTIFICATE-----")) {
+            pem.push_str(&text[a..b + "-----END CERTIFICATE-----".len()]);
+            pem.push('\n');
+        }
+    }
+    let tmp = out.with_extension("tmp");
+    fs::write(&tmp, pem).ok()?;
+    fs::rename(&tmp, &out).ok()?;
+    Some(out)
 }

@@ -2,6 +2,8 @@
   import { onMount, untrack } from "svelte";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
+  import Share2 from "@lucide/svelte/icons/share-2";
+  import { platform } from "../lib/platform.svelte";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import FileWarning from "@lucide/svelte/icons/file-warning";
   import { ws } from "../lib/workspace.svelte";
@@ -363,7 +365,33 @@
       }, 150);
     });
     ro.observe(scroller!);
+    // Touch screens: pinch to zoom around the fingers (the page itself never zooms).
+    let pinch: number | null = null;
+    const dist = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    const tStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) pinch = dist(e);
+    };
+    const tMove = (e: TouchEvent) => {
+      if (pinch == null || e.touches.length !== 2) return;
+      e.preventDefault();
+      const d = dist(e);
+      const f = d / pinch;
+      if (Math.abs(f - 1) < 0.03) return;
+      zoom(Math.max(0.5, Math.min(2, f)), (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+      pinch = d;
+    };
+    const tEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinch = null;
+    };
+    scroller!.addEventListener("touchstart", tStart, { passive: true });
+    scroller!.addEventListener("touchmove", tMove, { passive: false });
+    scroller!.addEventListener("touchend", tEnd, { passive: true });
+    scroller!.addEventListener("touchcancel", tEnd, { passive: true });
     return () => {
+      scroller?.removeEventListener("touchstart", tStart);
+      scroller?.removeEventListener("touchmove", tMove);
+      scroller?.removeEventListener("touchend", tEnd);
+      scroller?.removeEventListener("touchcancel", tEnd);
       ro.disconnect();
       clearTimeout(buildTimer);
       observer?.disconnect();
@@ -452,7 +480,11 @@
     <div class="group">
       {#if pageCount > 0}<span class="pages muted">Page {currentPage} / {pageCount}</span>{/if}
       {#if loading}<span class="spinner" title="Loading PDF"></span>{/if}
-      <button class="icon-btn" title="Show PDF in file manager" aria-label="Show PDF in file manager" onclick={reveal} disabled={pageCount === 0}><FolderSearch size={16} /></button>
+      {#if platform.mobile}
+        <button class="icon-btn" title="Share PDF" aria-label="Share PDF" onclick={() => ws.exportToDevice("pdf", "share")} disabled={pageCount === 0}><Share2 size={16} /></button>
+      {:else}
+        <button class="icon-btn" title="Show PDF in file manager" aria-label="Show PDF in file manager" onclick={reveal} disabled={pageCount === 0}><FolderSearch size={16} /></button>
+      {/if}
     </div>
   </div>
   <!-- Double-click (PDF → source) is a pointer shortcut on top of the pages, not a control. -->

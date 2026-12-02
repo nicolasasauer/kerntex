@@ -74,6 +74,7 @@ SOURCES=(
   "expat-2.6.4.tar.xz|https://github.com/libexpat/libexpat/releases/download/R_2_6_4/expat-2.6.4.tar.xz|a695629dae047055b37d50a0ff4776d1d45d0a4c842cf4ccee158441f55ff7ee"
   "fontconfig-2.15.0.tar.xz|https://www.freedesktop.org/software/fontconfig/release/fontconfig-2.15.0.tar.xz|63a0658d0e06e0fa886106452b58ef04f21f58202ea02a94c39de0d3335d7c0e"
   "icu4c-76_1-src.tgz|https://github.com/unicode-org/icu/releases/download/release-76-1/icu4c-76_1-src.tgz|dfacb46bfe4747410472ce3e1144bf28a102feeaa4e3875bac9b4c6cf30f4f3e"
+  "icu4c-76_1-data.zip|https://github.com/unicode-org/icu/releases/download/release-76-1/icu4c-76_1-data.zip|133ae58a67d68b46f7296822904cd3c30126a0b4b2f65f0f905e7f47c0ef9e47"
 )
 
 fetch() {
@@ -181,22 +182,49 @@ if [ ! -f "$ICU_HOST/.done" ]; then
     env -u CC -u CXX -u AR -u RANLIB -u CFLAGS -u CXXFLAGS make -j"$JOBS" >/dev/null)
   touch "$ICU_HOST/.done"
 fi
-if ! stamp icu; then
+# XeTeX uses ICU for line breaking (\XeTeXlinebreaklocale), input encodings
+# (converters) and bidi. ICU's full data is ~31 MB; leave out what XeTeX never
+# touches (collation, currencies, time zones, language/region names, units …).
+ICU_FILTER="$WORK/icu-filter.json"
+cat > "$ICU_FILTER" <<'JSON'
+{
+  "strategy": "subtractive",
+  "featureFilters": {
+    "coll_tree": "exclude",
+    "coll_ucadata": "exclude",
+    "curr_tree": "exclude",
+    "lang_tree": "exclude",
+    "region_tree": "exclude",
+    "zone_tree": "exclude",
+    "unit_tree": "exclude",
+    "rbnf_tree": "exclude",
+    "translit": "exclude",
+    "confusables": "exclude",
+    "unames": "exclude"
+  }
+}
+JSON
+if ! stamp icu-filtered; then
   unpack icu4c-76_1-src.tgz icu
+  # Filtering needs the data sources instead of the prebuilt .dat.
+  rm -rf "$WORK/icu/source/data"
+  unzip -q "$SRC/icu4c-76_1-data.zip" -d "$WORK/icu/source"
   mkdir -p "$WORK/icu/b"
   (
     cd "$WORK/icu/b"
-    ../source/configure --host="$HOST" --prefix="$PREFIX" \
+    ICU_DATA_FILTER_FILE="$ICU_FILTER" ../source/configure --host="$HOST" --prefix="$PREFIX" \
       --with-cross-build="$ICU_HOST/icu/source" \
       --enable-static --disable-shared --with-data-packaging=static \
       --disable-tests --disable-samples --disable-extras --disable-tools --disable-icuio --disable-layoutex \
       CXXFLAGS="$CXXFLAGS -std=c++17" LIBS="-lc++_static -lc++abi" >/dev/null
-    make -j"$JOBS" >/dev/null
+    ICU_DATA_FILTER_FILE="$ICU_FILTER" make -j"$JOBS" >/dev/null
     make install >/dev/null
   )
   # Static ICU is C++; whoever links it needs the C++ runtime too.
-  sed -i 's/^Libs: .*/& -lc++_static -lc++abi/' "$PREFIX/lib/pkgconfig/icu-uc.pc"
-  done_ icu
+  grep -q 'lc++abi' "$PREFIX/lib/pkgconfig/icu-uc.pc" || sed -i 's/^Libs: .*/& -lc++_static -lc++abi/' "$PREFIX/lib/pkgconfig/icu-uc.pc"
+  ls -la "$PREFIX/lib/libicudata.a"
+  done_ icu-filtered
+  rm -f "$PREFIX/.done-tectonic-$TECTONIC_VERSION"
 fi
 
 # --- Tectonic -----------------------------------------------------------
