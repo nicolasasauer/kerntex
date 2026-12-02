@@ -55,18 +55,43 @@ async function screenshot(name) {
 
 // ---------- Start the app and attach to its WebView ----------
 
-async function connect() {
-  // Playwright's Android support attaches to an app's WebView through adb.
-  const [device] = await _android.devices();
-  if (!device) throw new Error("no Android device or emulator found by adb");
-  await device.shell(`am force-stop ${PKG}`);
-  await device.shell(`am start -W -n ${PKG}/.MainActivity`);
-  const webview = await device.webView({ pkg: PKG }, { timeout: 120_000 }).catch((e) => {
-    throw new Error(`the app's WebView did not appear (built with the e2e feature?): ${e.message}`);
+/** Rejects after `ms` with a message saying which stage hung. */
+function within(ms, what, promise) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what}: no answer within ${ms / 1000} s`)), ms);
   });
-  const page = await webview.page();
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function connectOnce() {
+  // Playwright's Android support attaches to an app's WebView through adb.
+  console.log("e2e: looking for the device …");
+  const [device] = await within(60_000, "adb device list", _android.devices());
+  if (!device) throw new Error("no Android device or emulator found by adb");
+  console.log(`e2e: starting ${PKG} on ${device.serial()} …`);
+  // No -W: on slow emulators "wait for the launch to finish" can block forever.
+  adb("shell", "am", "force-stop", PKG);
+  adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
+  console.log("e2e: waiting for the WebView …");
+  const webview = await within(150_000, "the app's WebView (built with the e2e feature?)", device.webView({ pkg: PKG }, { timeout: 140_000 }));
+  const page = await within(60_000, "the WebView's page", webview.page());
   await page.waitForFunction(() => "__TAURI_INTERNALS__" in window, null, { timeout: 60_000 });
+  console.log("e2e: connected");
   return { browser: { close: () => device.close() }, page };
+}
+
+async function connect() {
+  try {
+    return await connectOnce();
+  } catch (e) {
+    console.log(`e2e: ${e.message} — trying once more`);
+    try {
+      adb("reconnect");
+    } catch {}
+    await sleep(10_000);
+    return connectOnce();
+  }
 }
 
 let { browser, page } = await connect();

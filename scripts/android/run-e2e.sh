@@ -22,7 +22,7 @@ adb logcat > "$OUT/logcat.txt" 2>&1 &
 LOGCAT=$!
 adb shell wm size | tee "$OUT/device.txt"
 adb shell getprop ro.build.version.release >> "$OUT/device.txt"
-timeout 3000 node scripts/android/e2e.mjs --out "$OUT"
+timeout 2400 node scripts/android/e2e.mjs --out "$OUT"
 status=$?
 kill "$LOGCAT" 2>/dev/null
 # Crashes and kills land in the job log, so they can be read without the artifacts.
