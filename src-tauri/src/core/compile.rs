@@ -380,6 +380,16 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
         Engine::Tectonic => {
             let mut d = diagnostics::parse_tectonic(&log);
             diagnostics::merge_tex_log(&mut d, &tex_log, Some(&root));
+            // Only the .blg files of this build: older ones stay in the output folder.
+            let read_blg =
+                |name: &str| std::fs::read(out_dir.join(format!("{name}.blg"))).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+            let runs = diagnostics::bibtex_runs(&log);
+            if !runs.is_empty() {
+                let main = runs.contains(&stem).then(|| read_blg(&stem)).flatten();
+                let others: Vec<(String, String)> =
+                    runs.iter().filter(|n| **n != stem).filter_map(|n| Some((n.clone(), read_blg(n)?))).collect();
+                diagnostics::apply_bibtex_logs(&mut d, main.as_deref(), &others);
+            }
             d
         }
         Engine::Latexmk => {
@@ -404,6 +414,10 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
         }
     }
 
+    // Tectonic names the bundle's package files (`fmtcount.sty:22: …`) like project files.
+    // Files LaTeX writes (thesis.bbl …) are in the output folder: those are the document's own.
+    diagnostics::mark_foreign_files(&mut diags, |f| root.join(f).is_file() || out_dir.join(f).is_file());
+    diagnostics::mark_unconfirmed_reruns(&mut diags);
     diagnostics::mark_follow_ups(&mut diags);
     diagnostics::locate_missing_files(&mut diags, |f| project::read_text(&root, f).ok());
 
