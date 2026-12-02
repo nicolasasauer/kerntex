@@ -19,4 +19,5 @@ pub mod spell;
 pub mod synctex;
 pub mod templates;
 pub mod typst_engine;
+pub mod typst_sync;
 pub mod watch;

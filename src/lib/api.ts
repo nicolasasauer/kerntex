@@ -84,9 +84,9 @@ export const api = {
   exportPdf: (root: string, mainFile: string, dest: string) => call<void>("export_pdf", { root, mainFile, dest }),
   compile: (request: CompileRequest) => call<CompileResult>("compile", { request }),
   cancelCompile: () => call<boolean>("cancel_compile"),
-  /** SyncTeX: where `line` of `file` is in the PDF of the last compile (null: not in it). */
+  /** SyncTeX (LaTeX) or the kept Typst document: where `line` of `file` is in the PDF of the last compile (null: not in it). */
   synctexForward: (root: string, mainFile: string, file: string, line: number) => call<PdfSpot | null>("synctex_forward", { root, mainFile, file, line }),
-  /** SyncTeX: the source line behind (x, y) in big points from the top-left of `page` (1-based). */
+  /** SyncTeX (LaTeX) or the kept Typst document: the source line behind (x, y) in big points from the top-left of `page` (1-based). */
   synctexBackward: (root: string, mainFile: string, page: number, x: number, y: number) =>
     call<SourceSpot | null>("synctex_backward", { root, mainFile, page, x, y }),
   onProgress: async (cb: (p: Progress) => void) => (await load()).listen("compile://progress", (p) => cb(p as Progress)),

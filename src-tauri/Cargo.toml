@@ -34,6 +34,8 @@ typst = "0.15.1"
 typst-pdf = "0.15.1"
 typst-kit = { version = "0.15.1", features = ["embedded-fonts", "scan-fonts", "system-files", "system-downloader", "datetime"] }
 typst-layout = "0.15.1"
+# PDF ↔ source jumps for Typst (core/typst_sync.rs); its dependencies are already in the tree through typst.
+typst-ide = "0.15.1"
 rmcp = { version = "3.11", default-features = false, features = ["server", "macros"] }
 tokio-util = "0.7"
 kerntex-mcp = { path = "mcp-proxy" }

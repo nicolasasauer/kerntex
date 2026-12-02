@@ -890,7 +890,8 @@ class Workspace {
       if (this.project !== p) return;
       if (!spot) {
         const name = path.split("/").pop();
-        toast({ kind: "info", source: "KernTeX", title: `“${name}” isn't in the PDF`, body: `Compile first, or check that the main file includes it (\\input{…} or \\include{…}).` });
+        const how = this.isTypst ? `#include "…"` : `\\input{…} or \\include{…}`;
+        toast({ kind: "info", source: "KernTeX", title: `“${name}” isn't in the PDF`, body: `Compile first, or check that the main file includes it (${how}).` });
         return;
       }
       settings.layout.pdfOpen = true;
@@ -919,7 +920,7 @@ class Workspace {
   }
 
   #syncError(err: AppError) {
-    if (err.code === "synctexMissing" || err.code === "synctexUnavailable") {
+    if (err.code === "synctexMissing") {
       toast({ kind: "info", source: "KernTeX", title: err.title, body: err.hint });
     } else {
       toastError(err);
