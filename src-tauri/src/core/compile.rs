@@ -955,6 +955,42 @@ mod tests {
         }
     }
 
+    /// A `pdflscape` landscape page: SyncTeX doesn't record the turn, so
+    /// forward search must still land on the page, as a tall line (the PDF
+    /// viewer turns the page upright). Runs with every engine installed.
+    #[test]
+    fn landscape_page_maps_onto_the_page() {
+        let engines: Vec<Engine> =
+            [find_in_path("latexmk").map(|_| Engine::Latexmk), find_tectonic().map(|_| Engine::Tectonic)].into_iter().flatten().collect();
+        if engines.is_empty() {
+            eprintln!("no TeX engine found; skipping");
+            return;
+        }
+        let _serial = tectonic_lock();
+        let src = include_str!("testdata/synctex/landscape-project/main.tex");
+        for engine in engines {
+            let root = std::env::temp_dir().join(format!("kerntex-e2e-landscape-{engine:?}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            project::write_text(&root, "main.tex", src).unwrap();
+            let req =
+                CompileRequest { root: root.display().to_string(), main_file: "main.tex".into(), engine, flavor: TexFlavor::Pdflatex };
+            let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
+            assert!(res.ok, "{engine:?}: {:?}", res.diagnostics);
+            let sync = super::super::synctex::load(&root, "main.tex").unwrap();
+            for line in [9, 11] {
+                let spot = sync.forward("main.tex", line).unwrap();
+                assert_eq!(spot.page, 2, "{engine:?}");
+                let b = spot.boxes[0];
+                // Letter paper: 612 × 792 bp.
+                assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= 612.0 && b.y + b.height <= 792.0, "{engine:?} line {line}: {b:?}");
+                assert!(b.height > 5.0 * b.width, "{engine:?} line {line}: {b:?}");
+                let back = sync.backward(2, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap();
+                assert_eq!(back.line, line, "{engine:?}");
+            }
+            std::fs::remove_dir_all(root).ok();
+        }
+    }
+
     /// The bundled engine must build the welcome project (runs where Tectonic
     /// is available, e.g. in CI after `npm run setup:tectonic`).
     #[test]
