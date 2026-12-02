@@ -54,8 +54,8 @@ LaTeX packages are downloaded on demand and cached (typically 50–200 MB).
 
 ## Building in GitHub Actions
 
-`.github/workflows/android.yml` runs on pushes to `main`, `android/**` and
-`claude/**`, on pull requests, on `v*` tags, from **Actions → Android → Run
+`.github/workflows/android.yml` runs on pushes to `main` and `android/**`, on
+pull requests, on `v*` tags, from **Actions → Android → Run
 workflow**, and as part of **Ship release** (`ship.yml`). It
 
 1. builds Tectonic and Git for `arm64-v8a` and `x86_64` (cached until the build

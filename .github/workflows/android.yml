@@ -15,8 +15,9 @@ name: Android
 # testing, but not installable over a Play Store version.
 
 on:
+  # Branches are built through their pull request (one run, not two).
   push:
-    branches: [main, "android/**", "claude/**"]
+    branches: [main, "android/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -110,6 +111,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Fewer downloads from Maven Central, which rate-limits shared runners.
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -197,8 +203,10 @@ jobs:
         # One APK per architecture (phones need arm64); one AAB with both for Google Play
         # (--split-per-abi would split the AAB too). The second build reuses the compiled Rust.
         run: |
-          npx tauri android build --aab --target aarch64 --target x86_64 --ci
-          npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci
+          # Maven Central sometimes answers "429 Too Many Requests": try again after a pause.
+          retry() { for i in 1 2 3; do "$@" && return 0; echo "::warning::attempt $i failed; retrying in $((i * 60)) s"; sleep $((i * 60)); done; return 1; }
+          retry npx tauri android build --aab --target aarch64 --target x86_64 --ci
+          retry npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci
 
       - name: Collect
         id: out
@@ -226,7 +234,7 @@ jobs:
       - name: Build the test APK (x86_64, e2e)
         run: |
           rm -rf src-tauri/gen/android/app/build/outputs/apk
-          npx tauri android build --apk --target x86_64 --features e2e --ci
+          for i in 1 2 3; do npx tauri android build --apk --target x86_64 --features e2e --ci && break; [ $i = 3 ] && exit 1; sleep $((i * 60)); done
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release*.apk' | head -n1)
           mkdir -p dist-e2e && cp "$apk" dist-e2e/KernTeX-e2e.apk
 
