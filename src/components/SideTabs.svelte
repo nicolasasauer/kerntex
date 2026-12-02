@@ -28,7 +28,7 @@
 <div class="tabs" role="tablist" aria-label="Sidebar">
   <button role="tab" class="tab" class:active={L.side === "files"} aria-selected={L.side === "files"} title="Files ({fmt('Mod+B')} toggles the sidebar)" onclick={() => (L.side = "files")}>
     <Files size={14} aria-hidden="true" />
-    Files
+    <span class="label">Files</span>
   </button>
   <button role="tab" class="tab" class:active={L.side === "git"} aria-selected={L.side === "git"} title="Git: commit, push, pull ({fmt('Mod+Shift+G')})" onclick={() => (L.side = "git")}>
     {#key pop}
@@ -39,7 +39,7 @@
         <circle cx="6" cy="18" r="3" />
       </svg>
     {/key}
-    Git
+    <span class="label">Git</span>
     {#if git.changeCount > 0}
       {#key pop}<span class="badge" class:pop={pop > 0} aria-label="{git.changeCount} changes">{git.changeCount > 99 ? "99+" : git.changeCount}</span>{/key}
     {/if}
@@ -82,6 +82,21 @@
   }
   .tab :global(svg) {
     flex: none;
+  }
+  /* A sidebar header with many tools (the file tree's) and too little room:
+     icons only, so the tools aren't cut off. The names stay for screen readers. */
+  @container sidebar-head (max-width: 289px) {
+    .tab {
+      padding: 0 7px;
+    }
+    .label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
   /* Push / pull running */
   .tab:has(.branch.flow) {

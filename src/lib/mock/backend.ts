@@ -5,7 +5,11 @@
 import welcomeTex from "../../../src-tauri/templates/welcome/main.tex?raw";
 import welcomeBib from "../../../src-tauri/templates/welcome/references.bib?raw";
 import articleTex from "../../../src-tauri/templates/article.tex?raw";
-import samplePdfUrl from "./sample.pdf?url";
+import welcomeTyp from "../../../src-tauri/templates/typst-welcome/main.typ?raw";
+import welcomeTypBib from "../../../src-tauri/templates/typst-welcome/references.bib?raw";
+import latexPdfUrl from "./sample.pdf?url";
+// The Typst tour, compiled: `cargo test --lib mock_typst_sample -- --ignored` (core/typst_engine.rs).
+import typstPdfUrl from "./typst-sample.pdf?url";
 import exampleImageUrl from "../../../src-tauri/templates/welcome/images/example.png?url";
 import sampleDetails from "./details.json";
 import { contentTag } from "../workspace.svelte";
@@ -13,8 +17,17 @@ import type { BuildDetails, CiteRef, CompileRequest, CompileResult, Diagnostic, 
 
 const emptyDetails: BuildDetails = { program: null, format: null, documentClass: null, packages: [], passes: 0, enginePath: null, outDir: null, logPath: null };
 
-const ROOT = "/home/demo/Documents/Welcome to KernTeX";
-const files = new Map<string, string>([
+// `?demo=typst` opens the Typst tour instead of the LaTeX one.
+const demoTypst = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "typst";
+const PROJECT_NAME = demoTypst ? "Welcome to Typst" : "Welcome to KernTeX";
+const ROOT = `/home/demo/Documents/${PROJECT_NAME}`;
+const MAIN = demoTypst ? "main.typ" : "main.tex";
+const samplePdfUrl = demoTypst ? typstPdfUrl : latexPdfUrl;
+const files = new Map<string, string>(demoTypst ? [
+  ["main.typ", welcomeTyp],
+  ["references.bib", welcomeTypBib],
+  ["images/example.png", "<binary>"],
+] : [
   ["main.tex", welcomeTex],
   ["references.bib", welcomeBib],
   ["images/example.png", "<binary>"],
@@ -22,7 +35,7 @@ const files = new Map<string, string>([
   ["main.aux", ""],
   ["main.log", ""],
 ]);
-const dirs = new Set(["images", "chapters"]);
+const dirs = new Set(demoTypst ? ["images"] : ["images", "chapters"]);
 /** Pages the SyncTeX stand-in assumes the sample PDF has. */
 const MOCK_PAGES = 4;
 let settings: Record<string, unknown> = { version: 1 };
@@ -87,7 +100,7 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
        ...["SHA256SUM", "xelatex.fmt", "article.cls", "amsmath.sty", "hyperref.sty", "biblatex.sty"].map((f, i): [string, string, number] => [`Downloading packages (${i + 1})`, f, 700])]
     : [];
   demoFirstRun = false;
-  const stages: [string, string | null, number][] = downloads.length ? [...downloads, ["Typesetting (pass 1)", null, 500], ["Writing PDF", null, 200]] : req.engine === "tectonic"
+  const stages: [string, string | null, number][] = demoTypst ? [["Typesetting", "Typst 0.15.1", 60]] : downloads.length ? [...downloads, ["Typesetting (pass 1)", null, 500], ["Writing PDF", null, 200]] : req.engine === "tectonic"
     ? [["Starting engine", "Tectonic", 80], ["Typesetting (pass 1)", null, 500], ["Processing bibliography", null, 250], ["Typesetting (pass 2)", "because of changed references", 400], ["Writing PDF", null, 200]]
     : [["Starting engine", "latexmk (pdfLaTeX)", 80], ["Typesetting (pass 1)", "pdflatex", 500], ["Processing bibliography", "bibtex", 250], ["Typesetting (pass 2)", "pdflatex", 400]];
   for (const [stage, detail, ms] of stages) {
@@ -115,6 +128,10 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
   const ok = !diagnostics.some((d) => d.severity === "error");
   // The simulated time, not the measured one, so screenshots don't vary between runs.
   const durationMs = stages.reduce((sum, [, , ms]) => sum + ms, 0);
+  if (demoTypst) {
+    const details: BuildDetails = { ...emptyDetails, program: "Typst 0.15.1", passes: 1, outDir: `${ROOT}/.kerntex/out` };
+    return { ok, canceled: false, pdfPath: `${ROOT}/.kerntex/out/main.pdf`, diagnostics, durationMs, log: "", engineLabel: "Typst 0.15.1", details };
+  }
   return { ok, canceled: false, pdfPath: `${ROOT}/.kerntex/out/main.pdf`, diagnostics, durationMs, log: "This is a mock log.\n(./main.tex\nLaTeX Warning: ...\n)", engineLabel: req.engine === "tectonic" ? "Tectonic" : "latexmk (pdfLaTeX)", details: sampleDetails as BuildDetails };
 }
 
@@ -127,16 +144,17 @@ export async function invoke<T>(cmd: string, args: Record<string, any> = {}): Pr
 async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
   switch (cmd) {
     case "detect_engines":
-      return { tectonic: "/opt/kerntex/tectonic", latexmk: "/usr/bin/latexmk", tectonicCacheReady: !demoFirstRun, tectonicVersion: "Tectonic 0.17.0", latexmkVersion: "Latexmk, John Collins, 31 Jan. 2024. Version 4.83", tectonicCacheDir: "/home/demo/.cache/Tectonic" };
+      return { tectonic: "/opt/kerntex/tectonic", latexmk: "/usr/bin/latexmk", tectonicCacheReady: !demoFirstRun, tectonicVersion: "Tectonic 0.17.0", latexmkVersion: "Latexmk, John Collins, 31 Jan. 2024. Version 4.83", tectonicCacheDir: "/home/demo/.cache/Tectonic", typstVersion: "0.15.1" };
     case "project_exists":
       return true;
     case "welcome_project":
+    case "typst_welcome_project":
     case "new_project":
     case "import_zip":
       if (cmd === "new_project") files.set("main.tex", articleTex);
       return ROOT;
     case "open_project": {
-      const info: ProjectInfo = { root: ROOT, name: "Welcome to KernTeX", tree: tree(), mainFile: (settings.mainFile as string) ?? "main.tex", settings: settings as any, hints: { flavor: null, hasLatexmkrc: false } };
+      const info: ProjectInfo = { root: ROOT, name: PROJECT_NAME, tree: tree(), mainFile: (settings.mainFile as string) ?? MAIN, settings: settings as any, hints: { flavor: null, hasLatexmkrc: false } };
       return info;
     }
     case "read_tree":
@@ -238,19 +256,19 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "cancel_compile":
       cancelFlag = true;
       return true;
-    // SyncTeX stand-in: spreads main.tex evenly over the sample PDF (A4).
+    // SyncTeX stand-in: spreads the main file evenly over the sample PDF (A4).
     case "synctex_forward": {
       const lines = (files.get(a.file) ?? "").split("\n").length;
-      if (a.file !== "main.tex" || a.line > lines) return null;
+      if (a.file !== MAIN || a.line > lines) return null;
       const t = (a.line - 1) / lines;
       const page = Math.floor(t * MOCK_PAGES) + 1;
       const y = 72 + (t * MOCK_PAGES - (page - 1)) * 690;
       return { page, line: a.line, boxes: [{ x: 72, y, width: 451, height: 12 }] };
     }
     case "synctex_backward": {
-      const lines = (files.get("main.tex") ?? "").split("\n").length;
+      const lines = (files.get(MAIN) ?? "").split("\n").length;
       const t = (a.page - 1 + Math.max(0, Math.min(1, (a.y - 72) / 690))) / MOCK_PAGES;
-      return { file: "main.tex", line: Math.max(1, Math.min(lines, Math.round(t * lines) + 1)) };
+      return { file: MAIN, line: Math.max(1, Math.min(lines, Math.round(t * lines) + 1)) };
     }
     // MCP: `?demo=agent` pretends Claude Code is connected (for UI work and screenshots).
     case "set_menu": // no native menu bar in the browser
@@ -350,7 +368,7 @@ const gitRepo = {
 };
 const committed = new Map(files);
 // The last commit had an older heading and sentence: a small, typical diff.
-committed.set("main.tex", welcomeTex.replace("\\section{Structure}", "\\section{Document structure}").replace("The table of contents above is generated automatically.", "The table of contents is generated."));
+if (!demoTypst) committed.set("main.tex", welcomeTex.replace("\\section{Structure}", "\\section{Document structure}").replace("The table of contents above is generated automatically.", "The table of contents is generated."));
 committed.delete("chapters/appendix.tex");
 let lastCommit = { hash: "3f2c1ab", subject: "Add bibliography", time: Math.floor(Date.now() / 1000) - 7200 };
 let gitCancel = false;
