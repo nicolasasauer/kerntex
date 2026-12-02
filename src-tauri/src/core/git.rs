@@ -846,9 +846,10 @@ pub fn abort_merge(root: &Path) -> Result<()> {
 /// Folder name Git would pick for a clone of `url`: last path segment without `.git`.
 pub fn clone_dir_name(url: &str) -> Option<String> {
     let trimmed = url.trim().trim_end_matches('/');
-    let last = trimmed.rsplit(['/', ':']).next()?;
+    // URLs, scp-style `host:path` and local paths (Windows too).
+    let last = trimmed.rsplit(['/', ':', '\\']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
-    let ok = !name.is_empty() && name != "." && name != ".." && !name.contains(['\\', '\0']);
+    let ok = !name.is_empty() && name != "." && name != ".." && !name.contains('\0');
     ok.then(|| name.to_string())
 }
 
@@ -1510,6 +1511,7 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         assert_eq!(clone_dir_name("https://git.overleaf.com/64ab12cd").as_deref(), Some("64ab12cd"));
         assert_eq!(clone_dir_name("git@github.com:you/notes.git").as_deref(), Some("notes"));
         assert_eq!(clone_dir_name("https://github.com/you/.."), None);
+        assert_eq!(clone_dir_name(r"C:\Users\me\thesis").as_deref(), Some("thesis"));
     }
 
     #[test]
@@ -1550,14 +1552,16 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         git(&src, &["add", "."]);
         git(&src, &["commit", "-qm", "init"]);
         let parent = tmp();
-        let url = format!("file://{}", src.display());
+        // A local path works as a clone source on every system (file:// URLs differ on Windows).
+        let url = src.display().to_string();
         let dest = clone(&parent, &url, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
         assert!(dest.join("main.tex").is_file());
         // A second clone into the same folder is refused, the first stays intact.
         assert!(clone(&parent, &url, &GitCancel::default(), |_| {}, &no_prompts()).is_err());
         assert!(dest.join("main.tex").is_file());
         // A failed clone leaves no folder behind.
-        assert!(clone(&parent, "file:///nonexistent/repo.git", &GitCancel::default(), |_| {}, &no_prompts()).is_err());
+        let missing = parent.join("nonexistent").join("repo.git").display().to_string();
+        assert!(clone(&parent, &missing, &GitCancel::default(), |_| {}, &no_prompts()).is_err());
         assert!(!parent.join("repo").exists());
         fs::remove_dir_all(src).ok();
         fs::remove_dir_all(parent).ok();
