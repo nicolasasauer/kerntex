@@ -70,6 +70,9 @@ async function connect() {
 }
 
 const { browser, page } = await connect();
+const consoleLines = [];
+page.on("console", (m) => consoleLines.push(`[${m.type()}] ${m.text()}`));
+page.on("pageerror", (e) => consoleLines.push(`[pageerror] ${e.message}`));
 page.setDefaultTimeout(20 * 60_000);
 await sleep(2000);
 await screenshot("01-start");
@@ -199,7 +202,7 @@ for (const name of [...projects.filter((p) => p.startsWith("latex")), ...project
     for (const [rel] of Object.entries(expect.binary ?? {})) {
       const sub = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
       if (sub) await invoke("create_dir", { root: rootDir, path: sub }).catch(() => {});
-      await invoke("upload_file", {}, { raw: [...png(16, 16)], headers: { "x-root": encodeURIComponent(rootDir), "x-dir": encodeURIComponent(sub), "x-name": encodeURIComponent(rel.split("/").pop()) } });
+      await invoke("upload_file", { root: rootDir, dir: sub, name: rel.split("/").pop(), data: png(16, 16).toString("base64") });
     }
   });
   if (!ok) continue;
@@ -235,6 +238,9 @@ for (const name of [...projects.filter((p) => p.startsWith("latex")), ...project
         return `${r.engineLabel}, ${(pdf.length / 1024).toFixed(0)} KB PDF, ${r.diagnostics.length} messages`;
       }
       if (r.ok) throw new Error("compiled, but an error was expected");
+      if (expect.hintContains && !errors.some((d) => (d.hint ?? "").includes(expect.hintContains))) {
+        throw new Error(`no hint about “${expect.hintContains}”: ${JSON.stringify(errors.map((d) => [d.message, d.hint])).slice(0, 400)}`);
+      }
       if (expect.errorLine && !errors.some((d) => d.line === expect.errorLine)) {
         throw new Error(`no error on line ${expect.errorLine}: ${JSON.stringify(errors.map((d) => [d.line, d.message]))}`);
       }
@@ -270,16 +276,24 @@ await step("welcome projects", async () => {
 
 await step("spell check (German)", async () => {
   const rootDir = `${P}/e2e-latex-german-babel`;
-  const r = await invoke("spell_check", { root: rootDir, path: "main.tex", text: "\\section{Einführung}\nDas ist ein Tesst mit Fehlern.", mainFile: "main.tex", fallback: null });
-  const words = (r.issues ?? r.words ?? r.misspelled ?? []).map((w) => w.word ?? w);
-  return `language ${r.language ?? "?"}, flagged: ${JSON.stringify(words).slice(0, 100)}`;
+  const text = "\\documentclass{article}\n\\usepackage[ngerman]{babel}\n\\begin{document}\nDas ist ein Tesst mit Fehlern.\n\\end{document}\n";
+  const r = await invoke("spell_check", { root: rootDir, path: "main.tex", text, mainFile: "main.tex", fallback: null });
+  const words = r.misspelled.map(([a, b]) => text.slice(a, b));
+  if (!r.language || !words.includes("Tesst") || words.includes("Fehlern")) throw new Error(`language ${r.language}, flagged ${JSON.stringify(words)}`);
+  return `language ${r.language}, flagged ${JSON.stringify(words)}`;
 });
 
 await step("export PDF and ZIP for sharing", async () => {
   const rootDir = `${P}/e2e-latex-article-math`;
   const pdf = await invoke("export_for_share", { root: rootDir, mainFile: "main.tex", kind: "pdf" });
   const zip = await invoke("export_for_share", { root: rootDir, mainFile: "main.tex", kind: "clean-zip" });
-  return `${pdf.split("/").pop()}, ${zip.split("/").pop()}`;
+  // The exported ZIP comes back in as a new project ("Open with KernTeX" takes this path).
+  const imported = await invoke("import_zip", { zip, destParent: P });
+  const proj = await invoke("open_project", { root: imported });
+  if (proj.mainFile !== "main.tex") throw new Error(`imported project has main file ${proj.mainFile}`);
+  const r = await invoke("compile", { request: { root: imported, mainFile: "main.tex", engine: "tectonic", flavor: "xelatex" } });
+  if (!r.ok) throw new Error("the imported project doesn't compile");
+  return `${pdf.split("/").pop()}, ${zip.split("/").pop()} → ${proj.name}`;
 });
 
 // ---------- Git ----------
@@ -347,6 +361,18 @@ await step("UI: open a project and compile", async () => {
   if (await compile.count()) await compile.click();
   await sleep(8000);
   await screenshot("04-compiled");
+  // Phone: the PDF is one tab away.
+  const pdfTab = page.locator(".tabbar").getByText("PDF", { exact: true });
+  if (await pdfTab.count()) {
+    await pdfTab.click();
+    await sleep(3000);
+    await screenshot("04b-pdf");
+  }
+  if (await page.getByText("Couldn't display the PDF").count()) throw new Error("the PDF preview shows an error");
+  const canvases = await page.locator(".pdf canvas, .scroller canvas").count();
+  if (!canvases) throw new Error("no PDF page was drawn");
+  const editTab = page.locator(".tabbar").getByText("Edit", { exact: true });
+  if (await editTab.count()) await editTab.click();
 });
 
 for (const [orientation, rot] of [["landscape", "1"], ["portrait", "0"]]) {
@@ -362,11 +388,14 @@ await step("UI: dark mode", async () => {
   adb("shell", "cmd", "uimode", "night", "yes");
   await sleep(2500);
   await screenshot("06-dark");
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   adb("shell", "cmd", "uimode", "night", "no");
+  if (theme !== "dark") throw new Error(`the app stayed “${theme}” in system dark mode`);
 });
 
 // ---------- Report ----------
 
+writeFileSync(path.join(OUT, "console.txt"), consoleLines.join("\n") + "\n");
 await browser.close().catch(() => {});
 const lines = [
   `## KernTeX Android end-to-end test`,

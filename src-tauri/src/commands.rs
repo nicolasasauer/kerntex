@@ -555,38 +555,15 @@ pub async fn git_remove_login(host: String) -> Result<()> {
     blocking(move || git::remove_login(&credentials()?, &host)).await
 }
 
-/// A file picked on the device, sent as raw bytes; `x-name` header = file name.
-fn upload(request: &tauri::ipc::Request<'_>) -> Result<(String, Vec<u8>)> {
-    let header = |k: &str| -> Result<String> {
-        let v = request.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
-        // Headers carry URI-encoded values (file names may be non-ASCII).
-        Ok(percent_decode(v))
-    };
-    let name = header("x-name")?;
-    let name = Path::new(&name).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty() && n != "." && n != "..");
+/// A file picked on the device: its name (folders stripped) and base64 content.
+fn upload(name: &str, data: &str) -> Result<(String, Vec<u8>)> {
+    use base64::Engine;
+    let name = Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty() && n != "." && n != "..");
     let name = name.ok_or_else(|| AppError::new(ErrorSource::App, "The file has no name"))?;
-    match request.body() {
-        tauri::ipc::InvokeBody::Raw(b) => Ok((name, b.clone())),
-        _ => Err(AppError::new(ErrorSource::App, "No file data received")),
-    }
-}
-
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|e| AppError::new(ErrorSource::App, "The file didn't arrive intact").detail(e.to_string()).hint("Try adding it again."))?;
+    Ok((name, bytes))
 }
 
 /// Writes uploaded bytes to a fresh temp folder as `name`; the folder is removed on drop.
@@ -607,13 +584,11 @@ impl Drop for TempUpload {
     }
 }
 
-/// Adds an uploaded file to folder `x-dir` of project `x-root`; returns its project path.
+/// Adds a file picked on the device to folder `dir` of the project; returns its project path.
 #[tauri::command]
-pub async fn upload_file(request: tauri::ipc::Request<'_>) -> Result<Vec<String>> {
-    let (name, bytes) = upload(&request)?;
-    let h = |k: &str| percent_decode(request.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or(""));
-    let (root, dir) = (h("x-root"), h("x-dir"));
+pub async fn upload_file(root: String, dir: String, name: String, data: String) -> Result<Vec<String>> {
     blocking(move || {
+        let (name, bytes) = upload(&name, &data)?;
         let tmp = TempUpload::new(&name, &bytes)?;
         project::import_files(Path::new(&root), &dir, std::slice::from_ref(&tmp.1))
     })
@@ -622,10 +597,10 @@ pub async fn upload_file(request: tauri::ipc::Request<'_>) -> Result<Vec<String>
 
 /// Imports an uploaded ZIP (e.g. an Overleaf download) as a new project.
 #[tauri::command]
-pub async fn upload_zip(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String> {
-    let (name, bytes) = upload(&request)?;
+pub async fn upload_zip(app: AppHandle, name: String, data: String) -> Result<String> {
     let dir = documents_dir(&app)?;
     blocking(move || {
+        let (name, bytes) = upload(&name, &data)?;
         let tmp = TempUpload::new(&name, &bytes)?;
         archive::import_zip(&tmp.1, &dir).map(|p| p.display().to_string())
     })

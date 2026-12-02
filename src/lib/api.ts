@@ -44,15 +44,12 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
-/** Sends raw bytes (a file picked on the device) with string metadata in headers. */
-async function callRaw<T>(cmd: string, bytes: Uint8Array, headers: Record<string, string>): Promise<T> {
-  const b = await load();
-  const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, encodeURIComponent(v)]));
-  try {
-    return await (b.invoke as unknown as (c: string, a: unknown, o: unknown) => Promise<T>)(cmd, bytes, { headers: h });
-  } catch (e) {
-    throw toAppError(e);
-  }
+/** Binary command results arrive as an ArrayBuffer, or (Android's IPC) as an array of numbers. */
+function asArrayBuffer(r: unknown): ArrayBuffer {
+  if (r instanceof ArrayBuffer) return r;
+  if (ArrayBuffer.isView(r)) return r.buffer.slice(r.byteOffset, r.byteOffset + r.byteLength) as ArrayBuffer;
+  if (Array.isArray(r)) return new Uint8Array(r).buffer;
+  throw { source: "app", title: "Unexpected data from the backend", detail: typeof r, hint: "Please report this on GitHub." };
 }
 
 export function toAppError(e: unknown): AppError {
@@ -82,7 +79,7 @@ export const api = {
   renamePath: (root: string, from: string, to: string) => call<void>("rename_path", { root, from, to }),
   trashPath: (root: string, path: string) => call<void>("trash_path", { root, path }),
   importFiles: (root: string, dir: string, sources: string[]) => call<string[]>("import_files", { root, dir, sources }),
-  readBinary: (root: string, path: string) => call<ArrayBuffer>("read_binary", { root, path }),
+  readBinary: (root: string, path: string) => call<unknown>("read_binary", { root, path }).then(asArrayBuffer),
   scanRefs: (root: string) => call<ProjectRefs>("scan_refs", { root }),
   saveProjectSettings: (root: string, settings: ProjectSettings) => call<void>("save_project_settings", { root, settings }),
   texRoot: (root: string, path: string) => call<string | null>("tex_root", { root, path }),
@@ -91,7 +88,7 @@ export const api = {
   typstWelcomeProject: (fresh: boolean) => call<string>("typst_welcome_project", { fresh }),
   importZip: (zip: string, destParent: string) => call<string>("import_zip", { zip, destParent }),
   exportZip: (root: string, dest: string, clean: boolean) => call<number>("export_zip", { root, dest, clean }),
-  readPdf: (root: string, mainFile: string) => call<ArrayBuffer>("read_pdf", { root, mainFile }),
+  readPdf: (root: string, mainFile: string) => call<unknown>("read_pdf", { root, mainFile }).then(asArrayBuffer),
   exportPdf: (root: string, mainFile: string, dest: string) => call<void>("export_pdf", { root, mainFile, dest }),
   compile: (request: CompileRequest) => call<CompileResult>("compile", { request }),
   cancelCompile: () => call<boolean>("cancel_compile"),
@@ -122,9 +119,9 @@ export const api = {
   gitLogins: () => call<GitLogin[]>("git_logins"),
   gitSaveLogin: (host: string, username: string, token: string) => call<GitLogin>("git_save_login", { host, username, token }),
   gitRemoveLogin: (host: string) => call<void>("git_remove_login", { host }),
-  uploadFile: (root: string, dir: string, name: string, bytes: Uint8Array) =>
-    callRaw<string[]>("upload_file", bytes, { "x-root": root, "x-dir": dir, "x-name": name }),
-  uploadZip: (name: string, bytes: Uint8Array) => callRaw<string>("upload_zip", bytes, { "x-name": name }),
+  /** `data`: the file's content, base64-encoded (Android's IPC carries no binary bodies). */
+  uploadFile: (root: string, dir: string, name: string, data: string) => call<string[]>("upload_file", { root, dir, name, data }),
+  uploadZip: (name: string, data: string) => call<string>("upload_zip", { name, data }),
   /** kind: "pdf" | "zip" | "clean-zip"; returns the exported file's path. */
   exportForShare: (root: string, mainFile: string | null, kind: "pdf" | "zip" | "clean-zip") =>
     call<string>("export_for_share", { root, mainFile, kind }),

@@ -2,7 +2,7 @@
 // read this state and call its methods; all backend access goes through `api`.
 
 import { platform } from "./platform.svelte";
-import { pickDeviceFiles, fileBytes, saveFileAs, shareFile } from "./device";
+import { pickDeviceFiles, fileBase64, saveFileAs, shareFile } from "./device";
 import { api, joinPath, parentDir, pickFiles, pickFolder, pickSavePath, pickZip, confirmDialog, toAppError } from "./api";
 import { settings, addRecent, removeRecent } from "./settings.svelte";
 import { toast, toastError } from "./toasts.svelte";
@@ -296,7 +296,7 @@ class Workspace {
     if (!file) return;
     try {
       this.busy = "Importing ZIP…";
-      const root = await api.uploadZip(file.name, await fileBytes(file));
+      const root = await api.uploadZip(file.name, await fileBase64(file));
       toast({ kind: "success", source: "ZIP", title: "Project imported", body: file.name });
       await this.openProject(root);
     } catch (e) {
@@ -829,7 +829,7 @@ class Workspace {
     try {
       this.busy = files.length === 1 ? `Adding ${files[0].name}…` : `Adding ${files.length} files…`;
       const added: string[] = [];
-      for (const f of files) added.push(...(await api.uploadFile(p.root, dir, f.name, await fileBytes(f))));
+      for (const f of files) added.push(...(await api.uploadFile(p.root, dir, f.name, await fileBase64(f))));
       await this.refreshTree();
       const first = added[0];
       const target = this.lastTextTab && this.tabs.some((t) => t.path === this.lastTextTab) ? this.lastTextTab : null;

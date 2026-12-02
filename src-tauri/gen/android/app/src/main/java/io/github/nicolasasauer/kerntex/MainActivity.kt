@@ -110,6 +110,10 @@ class MainActivity : TauriActivity() {
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     applyBackground()
+    // The activity isn't recreated on a dark-mode switch (uiMode is in
+    // configChanges), so the WebView wouldn't notice: tell the UI directly.
+    val dark = systemDark()
+    webView?.evaluateJavascript("window.__kerntexSystemDark && window.__kerntexSystemDark($dark)", null)
   }
 
   private fun systemDark(): Boolean =
@@ -174,6 +178,10 @@ class MainActivity : TauriActivity() {
         false
       }
     }
+
+    /** The system's dark mode (the UI's "follow system" theme). */
+    @JavascriptInterface
+    fun systemDark(): Boolean = this@MainActivity.systemDark()
 
     /** Path of a ZIP another app handed over ("" if none); taken once. */
     @JavascriptInterface

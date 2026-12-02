@@ -6,6 +6,7 @@ interface AndroidBridge {
   saveAs(path: string, mime: string, name: string): boolean;
   setTheme(theme: string): void;
   takeIncoming(): string;
+  systemDark(): boolean;
 }
 
 function bridge(): AndroidBridge | null {
@@ -34,8 +35,14 @@ export function pickDeviceFiles(opts: { accept?: string; multiple?: boolean } = 
   });
 }
 
-export async function fileBytes(f: File): Promise<Uint8Array> {
-  return new Uint8Array(await f.arrayBuffer());
+/** The file's content, base64-encoded. */
+export function fileBase64(f: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+    r.onerror = () => reject({ source: "fileSystem", title: `Couldn't read “${f.name}”`, detail: String(r.error), hint: "Try picking the file again." });
+    r.readAsDataURL(f);
+  });
 }
 
 const MIME: Record<string, string> = { pdf: "application/pdf", zip: "application/zip" };
@@ -78,4 +85,12 @@ export function onIncoming(cb: (path: string) => void) {
   };
   (window as unknown as { __kerntexIncoming?: () => void }).__kerntexIncoming = check;
   check();
+}
+
+/** Follows Android's dark mode: calls `cb` now and on every switch. */
+export function onSystemDark(cb: (dark: boolean) => void) {
+  const b = bridge();
+  if (!b) return;
+  (window as unknown as { __kerntexSystemDark?: (dark: boolean) => void }).__kerntexSystemDark = cb;
+  cb(b.systemDark());
 }

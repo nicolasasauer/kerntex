@@ -881,6 +881,9 @@ pub fn hint_for(msg: &str) -> Option<String> {
         "KernTeX runs the TeX engine in a sandbox that can only read the project, TeX's packages and system fonts, so documents can't reach your other files. Copy the file into the project and use a relative path such as images/logo.png.".to_string()
     } else if m.starts_with(BLOCKED) {
         "KernTeX runs the TeX engine in a sandbox that can only write into the build folder. Use a plain file name in \\openout (e.g. notes.txt, without ../ or C:/); it ends up in .kerntex/out.".to_string()
+    } else if m.contains("Invalid font") {
+        "The PDF writer (xdvipdfmx) couldn't embed a font. The usual cause is a variable font — one file with all weights, like Roboto on newer Android versions or many Google Fonts — which XeTeX can't embed. Use a font with separate files per weight instead (e.g. \\setmainfont{Noto Serif}, or put a static font's .ttf/.otf files into the project and load them with \\setmainfont{name.ttf}[Path=./])."
+            .to_string()
     } else if m.contains("Undefined control sequence") {
         "This command isn't defined. Check its spelling, or load the package that provides it with \\usepackage{…} in the preamble."
             .to_string()
@@ -1515,5 +1518,11 @@ mod tests {
         let mut d = parse_tectonic("error: main.tex:7: LaTeX Error: File `other.sty' not found.\n");
         locate_missing_files(&mut d, |_| Some("\\usepackage{otherx}\n\\usepackagex{other}\n".into()));
         assert_eq!((d[0].line, d[0].column), (Some(7), None));
+    }
+
+    #[test]
+    fn explains_variable_fonts() {
+        let h = hint_for("the xdvipdfmx engine had an unrecoverable error: Invalid font: -1 (0)").unwrap();
+        assert!(h.contains("variable font"));
     }
 }

@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { git } from "../lib/git.svelte";
   import { ws } from "../lib/workspace.svelte";
-  import { settings, effectiveTheme } from "../lib/settings.svelte";
+  import { settings, effectiveTheme, setSystemDark } from "../lib/settings.svelte";
   import { ui, handleGlobalKey } from "../lib/commands.svelte";
   import { isTauri } from "../lib/api";
   import { toast } from "../lib/toasts.svelte";
@@ -31,7 +31,7 @@
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import { platform, viewport, isCompact, initPlatform } from "../lib/platform.svelte";
-  import { setSystemBarTheme, onIncoming } from "../lib/device";
+  import { setSystemBarTheme, onIncoming, onSystemDark } from "../lib/device";
   import type { MobileView } from "../lib/commands.svelte";
 
   let dragging = $state(false);
@@ -133,6 +133,7 @@
     initPlatform().then(async () => {
       if (!platform.mobile || !isTauri) return;
       onIncoming((zip) => void ws.importZipFromPath(zip));
+      onSystemDark(setSystemDark);
       const { onBackButtonPress } = await import("@tauri-apps/api/app");
       await onBackButtonPress(() => void back());
     });
