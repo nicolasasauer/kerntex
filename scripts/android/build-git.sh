@@ -107,7 +107,7 @@ if ! stamp curl; then
   done_ curl
 fi
 
-if ! stamp git-2.47.1 || [ ! -x "$WORK/git-2.47.1/git-remote-http" ]; then
+if ! stamp git-2.47.1-16k || [ ! -x "$WORK/git-2.47.1/git-remote-http" ]; then
 unpack git-2.47.1.tar.xz git-2.47.1
 (
   cd "$WORK/git-2.47.1"
@@ -128,7 +128,7 @@ H
   # without REG_STARTEND; hooks and aliases run through Android's shell.
   make -j"$JOBS" \
     CC="$CC_" AR="$AR_" \
-    CFLAGS="-O2 -fPIC -I$PREFIX/include -include $WORK/git-2.47.1/android-compat.h" LDFLAGS="-L$PREFIX/lib -static-libgcc" \
+    CFLAGS="-O2 -fPIC -I$PREFIX/include -include $WORK/git-2.47.1/android-compat.h" LDFLAGS="-L$PREFIX/lib -static-libgcc -Wl,-z,max-page-size=16384" \
     uname_S=Linux uname_M="$UNAME_M" uname_O=Android uname_R=1 uname_P=unknown uname_V=1 \
     prefix=/kerntex gitexecdir=/kerntex/libexec/git-core \
     NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_PERL=YesPlease NO_PYTHON=YesPlease \
@@ -139,7 +139,7 @@ H
     CURL_LDFLAGS="-lcurl -lssl -lcrypto -lz" \
     git git-remote-http >/dev/null
 )
-done_ git-2.47.1
+done_ git-2.47.1-16k
 fi
 
 cp "$WORK/git-2.47.1/git" "$OUT/$ABI/libgit.so"
