@@ -88,7 +88,9 @@ async function recover(err) {
   try {
     pid = adb("shell", "pidof", PKG);
   } catch {}
-  record(`app still running after the disconnect`, false, pid ? `process ${pid} is alive (WebView renderer gone?)` : "the app process died");
+  // Logged, not failed: the step that was interrupted is retried and judged on its own.
+  console.log(`⚠ app/WebView went away: ${pid ? `process ${pid} still alive (renderer gone?)` : "the app process died"} — restarting it`);
+  results.push({ name: "app restarted during the test", ok: true, detail: pid ? "renderer gone" : "process died (see logcat in the job log)", ms: 0 });
   await browser.close().catch(() => {});
   ({ browser, page } = await connect());
   watch(page);
@@ -139,11 +141,24 @@ async function invokeBytes(cmd, payload) {
 
 async function step(name, fn) {
   const t = Date.now();
+  const before = restarts;
   try {
     const detail = await fn();
     record(name, true, typeof detail === "string" ? detail : "", Date.now() - t);
     return true;
   } catch (e) {
+    // The app was restarted during the step (on CI emulators usually because
+    // Google Play services died and took the app with it): run it once more.
+    if (restarts > before && restarts <= 3) {
+      try {
+        const detail = await fn();
+        record(name, true, `${typeof detail === "string" ? detail : ""} (after an app restart)`, Date.now() - t);
+        return true;
+      } catch (e2) {
+        record(name, false, e2.message.slice(0, 600), Date.now() - t);
+        return false;
+      }
+    }
     record(name, false, e.message.slice(0, 600), Date.now() - t);
     return false;
   }

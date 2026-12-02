@@ -16,7 +16,8 @@ status=$?
 kill "$LOGCAT" 2>/dev/null
 # Crashes and kills land in the job log, so they can be read without the artifacts.
 echo "::group::Crashes and process deaths (logcat)"
-grep -E "FATAL EXCEPTION|Fatal signal|backtrace:|#0[0-9] pc|lowmemorykiller|has died|am_crash|Renderer process|render process|crashed|Killing [0-9]+:io.github" "$OUT/logcat.txt" | head -80 || true
+grep -E "FATAL EXCEPTION|Fatal signal|backtrace:|#0[0-9] pc|lowmemorykiller|Renderer process|render process|kerntex" "$OUT/logcat.txt" \
+  | grep -E "FATAL|Fatal|backtrace|#0[0-9] pc|lowmemorykiller|[Rr]ender|Kill|died|crash|AndroidRuntime" | head -60 || true
 echo "::endgroup::"
 echo "::group::Free memory"
 adb shell cat /proc/meminfo | head -5 || true
