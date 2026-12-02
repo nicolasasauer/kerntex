@@ -380,6 +380,16 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
         Engine::Tectonic => {
             let mut d = diagnostics::parse_tectonic(&log);
             diagnostics::merge_tex_log(&mut d, &tex_log, Some(&root));
+            // Only the .blg files of this build: older ones stay in the output folder.
+            let read_blg =
+                |name: &str| std::fs::read(out_dir.join(format!("{name}.blg"))).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+            let runs = diagnostics::bibtex_runs(&log);
+            if !runs.is_empty() {
+                let main = runs.contains(&stem).then(|| read_blg(&stem)).flatten();
+                let others: Vec<(String, String)> =
+                    runs.iter().filter(|n| **n != stem).filter_map(|n| Some((n.clone(), read_blg(n)?))).collect();
+                diagnostics::apply_bibtex_logs(&mut d, main.as_deref(), &others);
+            }
             d
         }
         Engine::Latexmk => {
@@ -404,6 +414,10 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
         }
     }
 
+    // Tectonic names the bundle's package files (`fmtcount.sty:22: …`) like project files.
+    // Files LaTeX writes (thesis.bbl …) are in the output folder: those are the document's own.
+    diagnostics::mark_foreign_files(&mut diags, |f| root.join(f).is_file() || out_dir.join(f).is_file());
+    diagnostics::mark_unconfirmed_reruns(&mut diags);
     diagnostics::mark_follow_ups(&mut diags);
     diagnostics::locate_missing_files(&mut diags, |f| project::read_text(&root, f).ok());
 
@@ -937,6 +951,42 @@ mod tests {
             let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
             let errors: Vec<_> = res.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
             assert!(res.ok && res.pdf_path.is_some(), "{engine:?}: {errors:?}\n{}", &res.log[res.log.len().saturating_sub(3000)..]);
+            std::fs::remove_dir_all(root).ok();
+        }
+    }
+
+    /// A `pdflscape` landscape page: SyncTeX doesn't record the turn, so
+    /// forward search must still land on the page, as a tall line (the PDF
+    /// viewer turns the page upright). Runs with every engine installed.
+    #[test]
+    fn landscape_page_maps_onto_the_page() {
+        let engines: Vec<Engine> =
+            [find_in_path("latexmk").map(|_| Engine::Latexmk), find_tectonic().map(|_| Engine::Tectonic)].into_iter().flatten().collect();
+        if engines.is_empty() {
+            eprintln!("no TeX engine found; skipping");
+            return;
+        }
+        let _serial = tectonic_lock();
+        let src = include_str!("testdata/synctex/landscape-project/main.tex");
+        for engine in engines {
+            let root = std::env::temp_dir().join(format!("kerntex-e2e-landscape-{engine:?}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            project::write_text(&root, "main.tex", src).unwrap();
+            let req =
+                CompileRequest { root: root.display().to_string(), main_file: "main.tex".into(), engine, flavor: TexFlavor::Pdflatex };
+            let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
+            assert!(res.ok, "{engine:?}: {:?}", res.diagnostics);
+            let sync = super::super::synctex::load(&root, "main.tex").unwrap();
+            for line in [9, 11] {
+                let spot = sync.forward("main.tex", line).unwrap();
+                assert_eq!(spot.page, 2, "{engine:?}");
+                let b = spot.boxes[0];
+                // Letter paper: 612 × 792 bp.
+                assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= 612.0 && b.y + b.height <= 792.0, "{engine:?} line {line}: {b:?}");
+                assert!(b.height > 5.0 * b.width, "{engine:?} line {line}: {b:?}");
+                let back = sync.backward(2, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap();
+                assert_eq!(back.line, line, "{engine:?}");
+            }
             std::fs::remove_dir_all(root).ok();
         }
     }

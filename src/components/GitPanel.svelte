@@ -61,7 +61,10 @@
 
   async function saveRemote(e: SubmitEvent) {
     e.preventDefault();
-    if (await git.setRemote(remoteUrl)) editingRemote = false;
+    // Connecting for the first time: upload the existing commits right away,
+    // so "connected" also means "online".
+    const pushNow = !st?.remote && !!st?.hasCommits;
+    if (await git.setRemote(remoteUrl, pushNow)) editingRemote = false;
   }
 
   async function saveIdentity(e: SubmitEvent) {
@@ -75,6 +78,7 @@
       e.preventDefault();
       e.stopPropagation();
       if (git.canCommit) git.commit(!!st?.remote);
+      else if (git.canPush) git.push();
     }
   }
 
@@ -126,7 +130,8 @@
       <div class="branch" title={st.remoteUrl ?? "No remote"}>
         <GitBranch size={14} />
         <span class="name">{st.branch ?? "detached HEAD"}</span>
-        {#if st.ahead > 0}<span class="sync" title="{st.ahead} commit(s) not pushed yet">↑{st.ahead}</span>{/if}
+        {#if st.remote && st.hasCommits && st.branch && !st.upstream}<span class="sync warn" title="This branch isn't on {st.remote} yet — push to upload it">↑ not pushed</span>
+        {:else if st.ahead > 0}<span class="sync" title="{st.ahead} commit(s) not pushed yet">↑{st.ahead}</span>{/if}
         {#if st.behind > 0}<span class="sync" title="{st.behind} commit(s) on the remote you don't have yet">↓{st.behind}</span>{/if}
         {#if st.remoteUrl && !editingRemote}
           <button class="remote" title="{st.remoteUrl} — click to change" onclick={() => { remoteUrl = st.remoteUrl ?? ""; editingRemote = true; }}>{remoteLabel(st.remoteUrl)}</button>
@@ -136,11 +141,13 @@
       {#if !st.remote || editingRemote}
         <form class="card" onsubmit={saveRemote}>
           <p class="card-title"><Link size={14} />{st.remote ? "Change remote" : "Connect to GitHub, GitLab or Overleaf"}</p>
-          <p class="muted small">Paste the repository URL, e.g. of a new, empty GitHub repository or your Overleaf Git URL (Overleaf: Menu → Git).</p>
+          <p class="muted small">Paste the repository URL, e.g. of a new, empty GitHub repository or your Overleaf Git URL (Overleaf: Menu → Git).{#if !st.remote && st.hasCommits} Your commits are uploaded right after saving.{/if}</p>
           <!-- svelte-ignore a11y_autofocus -->
           <input class="input" placeholder="https://github.com/you/thesis.git" bind:value={remoteUrl} autofocus={editingRemote} spellcheck="false" aria-label="Remote URL" />
           <div class="row">
-            <button class="btn primary" type="submit" disabled={!remoteUrl.trim()}>Save</button>
+            <button class="btn primary" type="submit" disabled={!remoteUrl.trim() || !!git.op}>
+              {#if !st.remote && st.hasCommits}<CloudUpload size={15} />Save & Push{:else}Save{/if}
+            </button>
             {#if editingRemote}<button class="btn ghost" type="button" onclick={() => (editingRemote = false)}>Cancel</button>{/if}
           </div>
         </form>
@@ -194,7 +201,11 @@
           ><WandSparkles size={14} /></button>
         </div>
         <div class="actions">
-          {#if st.remote}
+          {#if git.canPush}
+            <button class="btn primary grow" title="Upload your commits to {st.remote} (Ctrl+Enter)" onclick={() => git.push()}>
+              <CloudUpload size={15} />{st.upstream ? `Push ${st.ahead} commit${st.ahead === 1 ? "" : "s"}` : `Push to ${st.remote}`}
+            </button>
+          {:else if st.remote}
             <button class="btn primary grow" disabled={!git.canCommit} title="Commit all changes, get the latest from {st.remote}, then push (Ctrl+Enter)" onclick={() => git.commit(true)}>
               <CloudUpload size={15} />Commit & Push
             </button>
@@ -332,6 +343,11 @@
     border-radius: 999px;
     background: var(--accent-soft);
     color: var(--accent);
+    white-space: nowrap;
+  }
+  .sync.warn {
+    background: var(--warning-soft);
+    color: var(--warning);
   }
   .remote {
     margin-left: auto;

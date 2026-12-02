@@ -293,9 +293,17 @@ export async function listen(event: string, cb: (p: unknown) => void) {
   return () => listeners.set(event, (listeners.get(event) ?? []).filter((x) => x !== cb));
 }
 
-// --- Git (pretend repository; ?nogit starts without one) ---
+// --- Git (pretend repository; ?nogit starts without one, ?noremote without a remote) ---
 
-const gitRepo = { repo: !new URLSearchParams(location.search).has("nogit"), remoteUrl: "https://github.com/demo/welcome-to-kerntex.git" as string | null, ahead: 0, identity: true };
+const gitParams = new URLSearchParams(location.search);
+const gitRepo = {
+  repo: !gitParams.has("nogit"),
+  remoteUrl: (gitParams.has("noremote") ? null : "https://github.com/demo/welcome-to-kerntex.git") as string | null,
+  /** The branch is on the remote (has an upstream). */
+  pushed: !gitParams.has("noremote"),
+  ahead: 0,
+  identity: true,
+};
 const committed = new Map(files);
 // The last commit had an older heading and sentence: a small, typical diff.
 committed.set("main.tex", welcomeTex.replace("\\section{Structure}", "\\section{Document structure}").replace("The table of contents above is generated automatically.", "The table of contents is generated."));
@@ -334,7 +342,7 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "git_status":
       return {
         gitVersion: "git version 2.47.0", repo: gitRepo.repo, branch: gitRepo.repo ? "main" : null,
-        upstream: gitRepo.repo && gitRepo.remoteUrl ? "origin/main" : null, ahead: gitRepo.ahead, behind: 0,
+        upstream: gitRepo.repo && gitRepo.remoteUrl && gitRepo.pushed ? "origin/main" : null, ahead: gitRepo.ahead, behind: 0,
         remote: gitRepo.remoteUrl ? "origin" : null, remoteUrl: gitRepo.remoteUrl, hasCommits: true,
         lastCommit: gitRepo.repo ? lastCommit : null, merging: false,
         identity: gitRepo.identity ? { name: "Demo User", email: "demo@example.com" } : null,
@@ -368,7 +376,10 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
         for (const cb of listeners.get("git://progress") ?? []) cb({ op: cmd.slice(4), line });
         await delay(500);
       }
-      if (cmd === "git_push") gitRepo.ahead = 0;
+      if (cmd === "git_push") {
+        gitRepo.ahead = 0;
+        gitRepo.pushed = true;
+      }
       return cmd === "git_pull" ? { updated: false, conflicts: [] } : null;
     }
     case "git_cancel":
