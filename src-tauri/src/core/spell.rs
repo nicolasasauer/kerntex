@@ -886,7 +886,8 @@ Siehe \ref{fig:plot} und \cite[S.~3]{knuth84}, \label{sec:intro}
 
         // babel set up in a file the main file \input's; the main file itself too
         project::write_text(&root, "macros.tex", "\\usepackage[english]{babel}\n").unwrap();
-        let thesis = "\\documentclass{thesisclass}\n%\\input{nothing}\n\\input{macros}\n\\begin{document}\n\\input{kapitel}\n\\end{document}\n";
+        let thesis =
+            "\\documentclass{thesisclass}\n%\\input{nothing}\n\\input{macros}\n\\begin{document}\n\\input{kapitel}\n\\end{document}\n";
         project::write_text(&root, "thesis.tex", thesis).unwrap();
         let r = check_file(&root, "kapitel.tex", "Hello world", Some("thesis.tex"), Some("de-DE")).unwrap();
         assert_eq!(r.language, Some(Lang::En), "babel from \\input{{macros}}");
