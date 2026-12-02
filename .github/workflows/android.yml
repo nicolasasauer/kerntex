@@ -194,8 +194,11 @@ jobs:
           fi
 
       - name: Build APK and App Bundle
-        # One APK per architecture (phones need arm64); the AAB holds both for Google Play.
-        run: npx tauri android build --apk --aab --split-per-abi --target aarch64 --target x86_64 --ci
+        # One APK per architecture (phones need arm64); one AAB with both for Google Play
+        # (--split-per-abi would split the AAB too). The second build reuses the compiled Rust.
+        run: |
+          npx tauri android build --aab --target aarch64 --target x86_64 --ci
+          npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci
 
       - name: Collect
         id: out
@@ -206,6 +209,7 @@ jobs:
           arm=$(find $out/apk -name '*arm64*release*.apk' | head -n1)
           x86=$(find $out/apk -name '*x86_64*release*.apk' | head -n1)
           aab=$(find $out/bundle -name '*.aab' | head -n1)
+          [ "$(find $out/bundle -name '*.aab' | wc -l)" = 1 ] || { echo "::error::expected one AAB"; find $out/bundle -name '*.aab'; exit 1; }
           cp "$arm" "dist-android/KernTeX_${v}_android_arm64.apk"
           cp "$x86" "dist-android/KernTeX_${v}_android_x86_64.apk"
           cp "$aab" "dist-android/KernTeX_${v}_android.aab"
