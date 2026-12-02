@@ -2,15 +2,19 @@
   // Android has no Git credential manager: sign-ins (user name + access
   // token per server) are stored in the app's private folder and used for
   // clone, pull and push. The token never comes back to the UI.
+  // GitHub also works without making a token by hand: the app shows a code,
+  // the user confirms it on github.com (src-tauri/src/core/github.rs).
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import KeyRound from "@lucide/svelte/icons/key-round";
   import ExternalLink from "@lucide/svelte/icons/external-link";
+  import Copy from "@lucide/svelte/icons/copy";
   import Modal from "./Modal.svelte";
-  import { onMount } from "svelte";
-  import { api, openUrl, toAppError } from "../lib/api";
+  import { onDestroy, onMount } from "svelte";
+  import { api, copyText, openUrl, toAppError } from "../lib/api";
   import { ui } from "../lib/commands.svelte";
+  import { platform } from "../lib/platform.svelte";
   import { toast, toastError } from "../lib/toasts.svelte";
-  import type { GitLogin } from "../lib/types";
+  import type { GitLogin, GithubUserCode } from "../lib/types";
 
   let logins: GitLogin[] = $state([]);
   let host = $state("github.com");
@@ -54,6 +58,44 @@
     }
   }
 
+  // Sign in with GitHub. `attempt` tells a canceled wait from the current one.
+  let github: "idle" | "starting" | GithubUserCode = $state("idle");
+  let copied = $state(false);
+  let attempt = 0;
+
+  async function githubSignIn() {
+    const mine = ++attempt;
+    github = "starting";
+    copied = false;
+    try {
+      const code = await api.githubSignInStart();
+      if (mine !== attempt) return;
+      github = code;
+      const l = await api.githubSignInWait();
+      if (mine !== attempt) return;
+      toast({ kind: "success", source: "Git", title: `Signed in to ${l.host}`, body: `as ${l.username}` });
+      await load();
+    } catch (err) {
+      if (mine === attempt) toastError(toAppError(err));
+    } finally {
+      if (mine === attempt) github = "idle";
+    }
+  }
+
+  function cancelGithub() {
+    if (github === "idle") return;
+    attempt++;
+    github = "idle";
+    api.githubSignInCancel().catch(() => {});
+  }
+  onDestroy(cancelGithub);
+
+  /** One tap: the code is on the clipboard, GitHub's page opens to paste it. */
+  async function openGithub(code: GithubUserCode) {
+    copied = await copyText(code.userCode);
+    openUrl(code.verificationUri);
+  }
+
   async function remove(l: GitLogin) {
     try {
       await api.gitRemoveLogin(l.host);
@@ -80,8 +122,31 @@
       <p class="muted small">No sign-ins yet. Public repositories can be cloned without one; pushing needs one.</p>
     {/if}
 
+    {#if platform.githubSignIn}
+      <section class="github">
+        {#if typeof github === "object"}
+          {@const code = github}
+          <p class="small">Enter this code on GitHub to let KernTeX read and write your repositories:</p>
+          <output class="code" aria-label="Code for GitHub">{code.userCode}</output>
+          <div class="foot">
+            <button type="button" class="btn" onclick={cancelGithub}>Cancel</button>
+            <button type="button" class="btn primary" onclick={() => openGithub(code)}><Copy size={14} /> Copy code and open GitHub</button>
+          </div>
+          <p class="muted small waiting" role="status">
+            <span class="spinner"></span>
+            {copied ? "Code copied. Paste it on GitHub, confirm, then come back here." : "Waiting for you to confirm on GitHub…"}
+          </p>
+        {:else}
+          <button type="button" class="btn primary wide" disabled={github === "starting"} onclick={githubSignIn}>
+            {#if github === "starting"}<span class="spinner"></span>{:else}<KeyRound size={15} />{/if} Sign in with GitHub
+          </button>
+          <p class="muted small">No access token needed: you confirm a code on github.com.</p>
+        {/if}
+      </section>
+    {/if}
+
     <form onsubmit={save}>
-      <h3>Add a sign-in</h3>
+      <h3>{platform.githubSignIn ? "Or add a sign-in with an access token" : "Add a sign-in"}</h3>
       <label>
         <span>Server</span>
         <input class="input" bind:value={host} list="git-hosts" autocapitalize="off" spellcheck="false" required />
@@ -175,5 +240,34 @@
   .foot {
     display: flex;
     justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .github {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .wide {
+    justify-content: center;
+  }
+  .code {
+    align-self: center;
+    padding: 8px 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-family: var(--font-mono);
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    user-select: all;
+    -webkit-user-select: all;
+  }
+  .waiting {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 </style>

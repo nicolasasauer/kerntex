@@ -1,6 +1,6 @@
 # KernTeX Privacy Policy
 
-*Last updated: 1 December 2026 (Git sign-in added)*
+*Last updated: 2 December 2026 (Sign in with GitHub on Android added)*
 
 KernTeX is a LaTeX and Typst editor that runs entirely on your computer. It has no user accounts, no analytics, no telemetry, no ads and no tracking.
 
@@ -8,16 +8,17 @@ KernTeX is a LaTeX and Typst editor that runs entirely on your computer. It has 
 
 - **Your documents** stay in the folders you open or create. KernTeX reads and writes only there; build output goes to a `.kerntex` folder inside your project.
 - **Settings and the list of recent projects** are stored locally on your computer.
-- **Git sign-ins.** If Git needs a username and password or token that no credential helper has, KernTeX asks you and hands the answer to Git, which sends it only to the Git server you push to or pull from. KernTeX doesn't store it. If you tick *Remember*, Git saves it in your system's credential store (for example Git Credential Manager, the macOS Keychain or libsecret) — never in a KernTeX file.
+- **Git sign-ins.** If Git needs a username and password or token that no credential helper has, KernTeX asks you and hands the answer to Git, which sends it only to the Git server you push to or pull from. KernTeX doesn't store it. If you tick *Remember*, Git saves it in your system's credential store (for example Git Credential Manager, the macOS Keychain or libsecret) — never in a KernTeX file. The Android app has no system credential store for Git: there, sign-ins you add (a token you type in, or the one from *Sign in with GitHub*) are kept in the app's private storage on the device until you remove them.
 - Nothing of this is sent anywhere by KernTeX.
 
 ## Network connections
 
-KernTeX itself does not contact any server. Three things can use the internet:
+KernTeX itself does not contact any server on its own. Four things can use the internet:
 
 1. **The built-in TeX engine (Tectonic)** downloads the LaTeX packages a document needs from the Tectonic project's package server — always on the first compile, later only for packages it hasn't downloaded yet. Like any web server, that server receives your IP address and the names of the requested package files. It does **not** receive your documents. The downloaded packages are cached on your computer. This is operated by the open-source Tectonic project ([tectonic-typesetting.github.io](https://tectonic-typesetting.github.io)), not by KernTeX.
 2. **Typst packages.** If a Typst document imports a package (`#import "@preview/…"`), the built-in Typst compiler downloads it once from Typst Universe (packages.typst.org) and caches it on your computer. That server receives your IP address and the package name, not your documents. Documents without such imports never go online.
-3. **Links you click** (for example "Look up on CTAN" or "KernTeX on GitHub") open in your web browser; the browser's and the website's privacy policies apply.
+3. **Sign in with GitHub** (Android, only when you tap it). KernTeX asks github.com for a one-time code, you confirm it in your browser, and KernTeX fetches the access token and your GitHub user name from GitHub. GitHub receives your IP address; nothing about your documents is sent. You can withdraw the access at any time under GitHub → Settings → Applications.
+4. **Links you click** (for example "Look up on CTAN" or "KernTeX on GitHub") open in your web browser; the browser's and the website's privacy policies apply.
 
 If you use your own TeX distribution (latexmk with TeX Live or MiKTeX), its own package manager decides when to go online.
 

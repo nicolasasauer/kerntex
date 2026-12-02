@@ -2881,6 +2881,7 @@ dependencies = [
  "gtk",
  "interprocess",
  "kerntex-mcp",
+ "native-tls",
  "notify",
  "openssl",
  "rmcp",
@@ -2900,6 +2901,7 @@ dependencies = [
  "typst-kit",
  "typst-layout",
  "typst-pdf",
+ "ureq",
  "windows-sys 0.61.2",
  "zip",
 ]

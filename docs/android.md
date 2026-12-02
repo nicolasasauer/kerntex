@@ -13,7 +13,7 @@ first use (as on the desktop) and the Git remotes you push to.
 | Projects | Any folder | Stored inside the app (`Projects` on the start screen). Get them in with **New project**, **Clone from Git** or **Import ZIP**; get them out with Git, **Share** or **Export** |
 | Layout | Tree · editor · PDF | Phone: one panel at a time with a tab bar (Files, Edit, PDF, Problems, Git). Tablet: side by side; in portrait the sidebar slides over the editor |
 | LaTeX engine | Tectonic or latexmk | Tectonic (bundled) |
-| Git sign-in | Your system's Git (credential manager, SSH) | **Git sign-ins**: user name + access token per server (GitHub, GitLab, Overleaf, Codeberg …), stored in the app's private storage |
+| Git sign-in | Your system's Git (credential manager, SSH) | **Git sign-ins**: *Sign in with GitHub* (confirm a code in the browser, no token to create), or user name + access token per server (GitLab, Overleaf, Codeberg …), stored in the app's private storage |
 | Deleting | System trash | The app's own trash, emptied after 30 days |
 | Exports | Save dialog | **Save to device** (choose a place) or **Share** (any app) |
 | AI assistants (MCP) | Yes | No |
