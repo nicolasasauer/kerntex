@@ -18,7 +18,11 @@ first use (as on the desktop) and the Git remotes you push to.
 | Exports | Save dialog | **Save to device** (choose a place) or **Share** (any app) |
 | AI assistants (MCP) | Yes | No |
 
-Extras on Android: a key bar above the keyboard (`\ { } $ [ ] _ ^ & % …`, undo,
+Extras on Android: **Open with / Share → KernTeX** on a ZIP (an Overleaf
+download from Files, Gmail or Drive) imports it as a project; the system fonts
+(Roboto, Noto …) work in Typst (`#set text(font: "Roboto")`) and LaTeX
+(`\setmainfont{Roboto}`); pinch to zoom the PDF; open files are saved
+whenever the app leaves the screen; a key bar above the keyboard (`\ { } $ [ ] _ ^ & % …`, undo,
 redo, indent, cursor keys), the back button closes dialogs and panels, then the
 project, and the status/navigation bars follow the app's theme.
 
