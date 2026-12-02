@@ -1,6 +1,6 @@
 # KernTeX Privacy Policy
 
-*Last updated: 25 November 2026 (AI assistants added)*
+*Last updated: 1 December 2026 (Git sign-in added)*
 
 KernTeX is a LaTeX and Typst editor that runs entirely on your computer. It has no user accounts, no analytics, no telemetry, no ads and no tracking.
 
@@ -8,6 +8,7 @@ KernTeX is a LaTeX and Typst editor that runs entirely on your computer. It has 
 
 - **Your documents** stay in the folders you open or create. KernTeX reads and writes only there; build output goes to a `.kerntex` folder inside your project.
 - **Settings and the list of recent projects** are stored locally on your computer.
+- **Git sign-ins.** If Git needs a username and password or token that no credential helper has, KernTeX asks you and hands the answer to Git, which sends it only to the Git server you push to or pull from. KernTeX doesn't store it. If you tick *Remember*, Git saves it in your system's credential store (for example Git Credential Manager, the macOS Keychain or libsecret) — never in a KernTeX file.
 - Nothing of this is sent anywhere by KernTeX.
 
 ## Network connections
@@ -46,6 +47,7 @@ KernTeX ist ein LaTeX- und Typst-Editor, der vollständig auf deinem Computer l�
 - **Die eingebaute TeX-Engine (Tectonic)** lädt die LaTeX-Pakete, die ein Dokument braucht, vom Paketserver des Tectonic-Projekts herunter – immer beim ersten Kompilieren, später nur für noch fehlende Pakete. Dieser Server erhält dabei wie jeder Webserver deine IP-Adresse und die Namen der angeforderten Paketdateien, **nicht** deine Dokumente. Betreiber ist das Open-Source-Projekt Tectonic, nicht KernTeX.
 - **Typst-Pakete:** Importiert ein Typst-Dokument ein Paket (`#import "@preview/…"`), lädt der eingebaute Typst-Compiler es einmalig von Typst Universe (packages.typst.org) und speichert es lokal. Der Server erhält dabei deine IP-Adresse und den Paketnamen, nicht deine Dokumente.
 - **KI-Assistenten (optional, standardmäßig aus):** Schaltest du *AI assistants* ein und verbindest einen Assistenten (z. B. Claude Code, Claude Desktop, Cursor oder VS Code), kann er Dateien des in KernTeX geöffneten Projekts lesen und ändern. KernTeX übergibt die Daten nur lokal auf deinem Computer, nicht über das Netzwerk. **Der Assistent selbst kann das Gelesene an seinen KI-Dienst senden** – dafür gilt die Datenschutzerklärung seines Anbieters. Du kannst Assistenten auf Nur-Lesen stellen, alles Getane in KernTeX einsehen und sie mit einem Klick trennen.
+- **Git-Anmeldung:** Braucht Git einen Benutzernamen und ein Passwort oder Token, das kein Credential Helper kennt, fragt KernTeX dich und gibt die Antwort an Git weiter, das sie nur an den Git-Server sendet, mit dem du synchronisierst. KernTeX speichert sie nicht. Setzt du das Häkchen *Remember*, speichert Git sie im Anmeldespeicher deines Systems (z. B. Git Credential Manager, macOS-Schlüsselbund oder libsecret) – nie in einer KernTeX-Datei.
 - **Links**, die du anklickst (z. B. zu CTAN oder GitHub), öffnen sich in deinem Browser; dort gelten die Datenschutzbestimmungen des Browsers und der Website.
 
 Fragen: [github.com/nicolasasauer/kerntex/issues](https://github.com/nicolasasauer/kerntex/issues).

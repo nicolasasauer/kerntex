@@ -59,6 +59,7 @@ pub fn run() {
             commands::git_pull,
             commands::git_push,
             commands::git_cancel,
+            commands::git_askpass_respond,
             commands::git_set_remote,
             commands::git_set_identity,
             commands::git_abort_merge,

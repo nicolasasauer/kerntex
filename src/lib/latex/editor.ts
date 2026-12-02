@@ -29,7 +29,7 @@ export interface EditorHost extends SpellHost {
   getPreamble(path: string): string | null;
   /** Called when the quick fix wants to edit another file (the main file). */
   addPackage(pkg: string, path: string): void;
-  /** Ctrl+click (Cmd+click on macOS): show this line in the PDF (SyncTeX). */
+  /** Ctrl+click (Cmd+click on macOS): show this line in the PDF (SyncTeX, or Typst's own positions). */
   showInPdf(path: string, line: number): void;
 }
 

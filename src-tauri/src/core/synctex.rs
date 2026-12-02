@@ -243,17 +243,12 @@ pub fn file_for(root: &Path, main_file: &str) -> Option<PathBuf> {
 
 /// Reads and parses the SyncTeX file of the last compile.
 pub fn load(root: &Path, main_file: &str) -> Result<SyncTex> {
-    if super::typst_engine::is_typst(main_file) {
-        return Err(AppError::new(ErrorSource::App, "Jumping between PDF and source isn't available for Typst yet")
-            .code("synctexUnavailable")
-            .hint("It works for LaTeX documents. For Typst, use the outline or search for now."));
-    }
     let path = file_for(root, main_file).ok_or_else(missing)?;
     let text = read(&path)?;
     Ok(SyncTex::parse(&text, root))
 }
 
-fn missing() -> AppError {
+pub(super) fn missing() -> AppError {
     AppError::new(ErrorSource::FileSystem, "No position data for this PDF yet")
         .code("synctexMissing")
         .hint("Compile the document once; KernTeX then knows which source line made which part of the PDF.")
@@ -289,10 +284,24 @@ struct Cached {
 }
 
 impl Cache {
-    pub fn get(&self, root: &Path, main_file: &str) -> Result<Arc<SyncTex>> {
+    /// Source → PDF for the last build of `main_file`: SyncTeX for LaTeX, the
+    /// kept document for Typst (see `typst_sync`).
+    pub fn forward(&self, root: &Path, main_file: &str, file: &str, line: u32) -> Result<Option<PdfSpot>> {
         if super::typst_engine::is_typst(main_file) {
-            return load(root, main_file).map(Arc::new);
+            return super::typst_sync::forward(root, main_file, file, line);
         }
+        Ok(self.get(root, main_file)?.forward(file, line))
+    }
+
+    /// PDF → source for the last build of `main_file`; see [`Cache::forward`].
+    pub fn backward(&self, root: &Path, main_file: &str, page: u32, x: f64, y: f64) -> Result<Option<SourceSpot>> {
+        if super::typst_engine::is_typst(main_file) {
+            return super::typst_sync::backward(root, main_file, page, x, y);
+        }
+        Ok(self.get(root, main_file)?.backward(page, x, y))
+    }
+
+    pub fn get(&self, root: &Path, main_file: &str) -> Result<Arc<SyncTex>> {
         let path = file_for(root, main_file).ok_or_else(missing)?;
         let meta = std::fs::metadata(&path).map_err(|e| AppError::io("read the SyncTeX file", &path, e))?;
         let stamp = (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len());
@@ -337,12 +346,15 @@ impl SyncTex {
         let mut in_content = false;
         let mut page: Option<Page> = None;
         let mut stack: Vec<usize> = Vec::new();
+        // TeX writes the real path of the folder it ran in.
+        let real_root = std::fs::canonicalize(root).ok().filter(|r| r != root);
 
         for raw in text.lines() {
             let line = raw.trim_end_matches('\r');
             if let Some(rest) = line.strip_prefix("Input:") {
                 if let Some((tag, name)) = rest.split_once(':') {
-                    if let (Ok(tag), Some(rel)) = (tag.parse(), map_input(root, name)) {
+                    let rel = map_input(root, root, name).or_else(|| real_root.as_deref().and_then(|r| map_input(root, r, name)));
+                    if let (Ok(tag), Some(rel)) = (tag.parse(), rel) {
                         out.files.insert(tag, rel);
                     }
                 }
@@ -619,7 +631,7 @@ fn close(a: &PdfRect, b: &PdfRect) -> bool {
 }
 
 /// `line` if present, else the nearest one (ties go to the line below).
-fn nearest(lines: &BTreeSet<u32>, line: u32) -> Option<u32> {
+pub(super) fn nearest(lines: &BTreeSet<u32>, line: u32) -> Option<u32> {
     let below = lines.range(line..).next().copied();
     let above = lines.range(..line).next_back().copied();
     match (above, below) {
@@ -628,7 +640,7 @@ fn nearest(lines: &BTreeSet<u32>, line: u32) -> Option<u32> {
     }
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(super) fn same_path(a: &str, b: &str) -> bool {
     a == b || (cfg!(windows) && a.eq_ignore_ascii_case(b))
 }
 
@@ -636,12 +648,16 @@ fn same_path(a: &str, b: &str) -> bool {
 /// `None` for files outside the project (and the empty names Tectonic
 /// writes for files from its bundle). Works on the text of the path, so
 /// Windows names are handled the same on every OS (tests run on both).
-fn map_input(root: &Path, name: &str) -> Option<String> {
+///
+/// `written_root` is the project folder as the engine may have written it:
+/// `root` itself, or its real path when `root` goes through a symbolic link
+/// (on macOS the temporary folder `/var/…` is `/private/var/…`).
+fn map_input(root: &Path, written_root: &Path, name: &str) -> Option<String> {
     let name = name.trim();
     if name.is_empty() {
         return None;
     }
-    let root_text = root.to_string_lossy();
+    let root_text = written_root.to_string_lossy();
     let windows = is_windows_path(&root_text) || is_windows_path(name);
     let root_parts = normalize(&root_text)?;
     let parts = if is_absolute(name) {
@@ -945,6 +961,23 @@ mod tests {
         assert!(contains(&h.boxes[0], 143.7 - 3.0, 648.5 - 10.0), "{:?}", h.boxes);
     }
 
+    /// A project opened through a symbolic link: TeX writes the real path.
+    #[cfg(unix)]
+    #[test]
+    fn maps_the_real_path_of_a_linked_project() {
+        let base = std::env::temp_dir().join(format!("kerntex-synctex-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let text = format!("SyncTeX Version:1\nInput:1:{}/./main.tex\nInput:2:/usr/share/texmf/article.cls\n", real.display());
+        let s = SyncTex::parse(&text, &link);
+        assert_eq!(s.files().into_iter().collect::<Vec<_>>(), vec!["main.tex"]);
+        std::fs::remove_dir_all(base).ok();
+    }
+
     #[test]
     fn unknown_files_and_pages_give_nothing() {
         let s = welcome();
@@ -955,23 +988,24 @@ mod tests {
     #[test]
     fn maps_paths_like_tex_writes_them() {
         let unix = Path::new("/home/ada/thesis");
-        assert_eq!(map_input(unix, "/home/ada/thesis/main.tex").as_deref(), Some("main.tex"));
-        assert_eq!(map_input(unix, "/home/ada/thesis/./main.tex").as_deref(), Some("main.tex"));
-        assert_eq!(map_input(unix, "./chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
-        assert_eq!(map_input(unix, "chapters/../appendix.tex").as_deref(), Some("appendix.tex"));
-        assert_eq!(map_input(unix, "/usr/share/texlive/texmf-dist/tex/latex/base/article.cls"), None);
-        assert_eq!(map_input(unix, "../secrets.tex"), None);
-        assert_eq!(map_input(unix, "./../thesis-old/main.tex"), None);
-        assert_eq!(map_input(unix, "/home/ada/thesis-old/main.tex"), None);
-        assert_eq!(map_input(unix, ""), None);
+        assert_eq!(map_input(unix, unix, "/home/ada/thesis/main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(unix, unix, "/home/ada/thesis/./main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(unix, unix, "./chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
+        assert_eq!(map_input(unix, unix, "chapters/../appendix.tex").as_deref(), Some("appendix.tex"));
+        assert_eq!(map_input(unix, unix, "/usr/share/texlive/texmf-dist/tex/latex/base/article.cls"), None);
+        assert_eq!(map_input(unix, unix, "../secrets.tex"), None);
+        assert_eq!(map_input(unix, unix, "./../thesis-old/main.tex"), None);
+        assert_eq!(map_input(unix, unix, "/home/ada/thesis-old/main.tex"), None);
+        assert_eq!(map_input(unix, unix, ""), None);
 
         let win = Path::new(r"C:\Users\Ada\Thesis");
-        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
-        assert_eq!(map_input(win, r"c:/users/ada/thesis/chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
-        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis\chapters/mit space.tex").as_deref(), Some("chapters/mit space.tex"));
-        assert_eq!(map_input(Path::new(r"\\?\C:\Users\Ada\Thesis"), r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
-        assert_eq!(map_input(win, r"C:\Users\Ada\Thesis"), None);
-        assert_eq!(map_input(win, r"D:\Users\Ada\Thesis\main.tex"), None);
+        assert_eq!(map_input(win, win, r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(win, win, r"c:/users/ada/thesis/chapters/intro.tex").as_deref(), Some("chapters/intro.tex"));
+        assert_eq!(map_input(win, win, r"C:\Users\Ada\Thesis\chapters/mit space.tex").as_deref(), Some("chapters/mit space.tex"));
+        let verbatim = Path::new(r"\\?\C:\Users\Ada\Thesis");
+        assert_eq!(map_input(verbatim, verbatim, r"C:\Users\Ada\Thesis\main.tex").as_deref(), Some("main.tex"));
+        assert_eq!(map_input(win, win, r"C:\Users\Ada\Thesis"), None);
+        assert_eq!(map_input(win, win, r"D:\Users\Ada\Thesis\main.tex"), None);
     }
 
     #[test]
