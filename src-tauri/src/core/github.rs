@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 /// → OAuth Apps, with “Enable Device Flow” ticked). It is public by design:
 /// it only names the app on GitHub's confirmation page. Empty = the feature
 /// is switched off.
-pub const CLIENT_ID: &str = "";
+pub const CLIENT_ID: &str = "Ov23liHdDXsnS55aOBiK";
 
 /// Read and write access to the user's repositories, private ones included:
 /// the smallest OAuth scope that allows pushing.
