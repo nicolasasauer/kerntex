@@ -6,6 +6,7 @@
   import FileWarning from "@lucide/svelte/icons/file-warning";
   import { ws } from "../lib/workspace.svelte";
   import { api, joinPath, revealInFolder, toAppError } from "../lib/api";
+  import { platform } from "../lib/platform.svelte";
   import { loadPdfjs } from "../lib/pdfjs";
   import { toast } from "../lib/toasts.svelte";
 
@@ -100,9 +101,11 @@
         </button>
       {/if}
       <button class="btn" onclick={copySnippet} title="Copy the \includegraphics command"><Copy size={14} /> Copy <code>\includegraphics</code></button>
-      <button class="icon-btn" title="Show in file manager" aria-label="Show in file manager" onclick={() => ws.project && revealInFolder(joinPath(ws.project.root, path))}>
-        <FolderSearch size={16} />
-      </button>
+      {#if !platform.mobile}
+        <button class="icon-btn" title="Show in file manager" aria-label="Show in file manager" onclick={() => ws.project && revealInFolder(joinPath(ws.project.root, path))}>
+          <FolderSearch size={16} />
+        </button>
+      {/if}
     </div>
   </div>
   <div class="stage" class:actual>

@@ -205,7 +205,7 @@ pub async fn typst_welcome_project(app: AppHandle, fresh: bool) -> Result<String
 fn documents_dir(app: &AppHandle) -> Result<PathBuf> {
     #[cfg(target_os = "android")]
     {
-        return Ok(app.state::<crate::mobile::Dirs>().projects.clone());
+        Ok(app.state::<crate::mobile::Dirs>().projects.clone())
     }
     #[cfg(not(target_os = "android"))]
     {

@@ -1,0 +1,65 @@
+// Android: picking files on the device, sharing and saving exports, the
+// system bar colours. Native parts live in MainActivity.kt (KernTeXAndroid).
+
+interface AndroidBridge {
+  share(path: string, mime: string, title: string): boolean;
+  saveAs(path: string, mime: string, name: string): boolean;
+  setTheme(theme: string): void;
+}
+
+function bridge(): AndroidBridge | null {
+  return (window as unknown as { KernTeXAndroid?: AndroidBridge }).KernTeXAndroid ?? null;
+}
+
+/** Opens the system file picker; resolves with the chosen files (empty when cancelled). */
+export function pickDeviceFiles(opts: { accept?: string; multiple?: boolean } = {}): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    if (opts.accept) input.accept = opts.accept;
+    input.multiple = !!opts.multiple;
+    input.style.display = "none";
+    let done = false;
+    const finish = (files: File[]) => {
+      if (done) return;
+      done = true;
+      input.remove();
+      resolve(files);
+    };
+    input.addEventListener("change", () => finish(Array.from(input.files ?? [])));
+    input.addEventListener("cancel", () => finish([]));
+    document.body.appendChild(input);
+    input.click();
+  });
+}
+
+export async function fileBytes(f: File): Promise<Uint8Array> {
+  return new Uint8Array(await f.arrayBuffer());
+}
+
+const MIME: Record<string, string> = { pdf: "application/pdf", zip: "application/zip" };
+
+export function mimeOf(path: string): string {
+  return MIME[path.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
+}
+
+/** Opens Android's share sheet for an exported file. */
+export function shareFile(path: string, title: string): boolean {
+  return bridge()?.share(path, mimeOf(path), title) ?? false;
+}
+
+/** Lets the user pick where to save an exported file. Resolves when done: true = saved. */
+export function saveFileAs(path: string): Promise<{ ok: boolean; error: string }> {
+  const b = bridge();
+  if (!b) return Promise.resolve({ ok: false, error: "Saving needs the Android app." });
+  return new Promise((resolve) => {
+    (window as unknown as { __kerntexSaved?: (ok: boolean, error: string) => void }).__kerntexSaved = (ok, error) => resolve({ ok, error });
+    if (!b.saveAs(path, mimeOf(path), path.split("/").pop() ?? "export")) resolve({ ok: false, error: "The file couldn't be handed to Android." });
+  });
+}
+
+export function setSystemBarTheme(theme: "light" | "dark" | "system") {
+  bridge()?.setTheme(theme);
+}
+
+export const hasBridge = () => bridge() !== null;

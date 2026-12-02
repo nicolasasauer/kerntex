@@ -6,6 +6,7 @@
   import type { Engine, ProjectSettings, TexFlavor } from "../lib/types";
   import { APP_VERSION } from "../lib/about";
   import { mcp, agentName } from "../lib/mcp.svelte";
+  import { platform } from "../lib/platform.svelte";
 
   const p = $derived(ws.project);
 
@@ -80,6 +81,9 @@
           </select>
         </div>
       {/if}
+      {#if platform.mobile}
+      <p class="engines muted">LaTeX: {ws.engines?.tectonicVersion ?? "Tectonic"} (built in, downloads the packages a document uses) · Typst {ws.engines?.typstVersion ?? ""}</p>
+      {:else}
       <div class="row">
         <label for="eng">Default engine <small>For projects without their own choice</small></label>
         <select id="eng" class="input" bind:value={settings.engine}>
@@ -100,8 +104,10 @@
       <p class="engines muted">
         Tectonic: {ws.engines?.tectonic ? "found" : "not found"} · latexmk: {ws.engines?.latexmk ? "found" : "not found"}
       </p>
+      {/if}
     </section>
 
+    {#if !platform.mobile}
     <section>
       <h3>AI assistants</h3>
       <div class="row">
@@ -109,6 +115,7 @@
         <button id="mcp-open" class="btn" onclick={() => { ui.settings = false; mcp.dialog = true; }}>Set up…</button>
       </div>
     </section>
+    {/if}
 
     {#if p}
       <section>
@@ -122,7 +129,7 @@
             <span>Engine</span>
             <span>Typst {ws.engines?.typstVersion ?? ""} <small class="muted">built in — Typst documents always use it</small></span>
           </div>
-        {:else}
+        {:else if !platform.mobile}
         <div class="row">
           <label for="peng">Engine</label>
           <select id="peng" class="input" value={p.settings.engine ?? "default"} onchange={(e) => setProjectEngine(e.currentTarget.value)}>

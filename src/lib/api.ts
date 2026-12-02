@@ -4,7 +4,7 @@
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
   ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
-  PdfSpot, SourceSpot,
+  PdfSpot, SourceSpot, PlatformInfo, ProjectEntry, GitLogin,
 } from "./types";
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -39,6 +39,17 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   const b = await load();
   try {
     return await b.invoke<T>(cmd, args);
+  } catch (e) {
+    throw toAppError(e);
+  }
+}
+
+/** Sends raw bytes (a file picked on the device) with string metadata in headers. */
+async function callRaw<T>(cmd: string, bytes: Uint8Array, headers: Record<string, string>): Promise<T> {
+  const b = await load();
+  const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, encodeURIComponent(v)]));
+  try {
+    return await (b.invoke as unknown as (c: string, a: unknown, o: unknown) => Promise<T>)(cmd, bytes, { headers: h });
   } catch (e) {
     throw toAppError(e);
   }
@@ -102,6 +113,21 @@ export const api = {
   gitSetIdentity: (root: string, name: string, email: string) => call<void>("git_set_identity", { root, name, email }),
   gitAbortMerge: (root: string) => call<void>("git_abort_merge", { root }),
   onGitProgress: async (cb: (p: GitProgress) => void) => (await load()).listen("git://progress", (p) => cb(p as GitProgress)),
+
+  // Mobile (Android): projects live in the app; files come and go through the system.
+  platformInfo: () => call<PlatformInfo>("platform_info"),
+  listProjects: () => call<ProjectEntry[]>("list_projects"),
+  deleteProject: (root: string) => call<void>("delete_project", { root }),
+  gitClone: (url: string) => call<string>("git_clone", { url }),
+  gitLogins: () => call<GitLogin[]>("git_logins"),
+  gitSaveLogin: (host: string, username: string, token: string) => call<GitLogin>("git_save_login", { host, username, token }),
+  gitRemoveLogin: (host: string) => call<void>("git_remove_login", { host }),
+  uploadFile: (root: string, dir: string, name: string, bytes: Uint8Array) =>
+    callRaw<string[]>("upload_file", bytes, { "x-root": root, "x-dir": dir, "x-name": name }),
+  uploadZip: (name: string, bytes: Uint8Array) => callRaw<string>("upload_zip", bytes, { "x-name": name }),
+  /** kind: "pdf" | "zip" | "clean-zip"; returns the exported file's path. */
+  exportForShare: (root: string, mainFile: string | null, kind: "pdf" | "zip" | "clean-zip") =>
+    call<string>("export_for_share", { root, mainFile, kind }),
 
   // MCP server: AI agents working on the open project (src-tauri/src/mcp).
   mcpConfigure: (config: { enabled: boolean; allowEdits: boolean; root: string | null; name: string | null; mainFile: string | null }) =>

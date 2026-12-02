@@ -123,7 +123,18 @@ jobs:
       - name: NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-36" > /dev/null
-          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          {
+            echo "NDK_HOME=$ndk"
+            echo "ANDROID_NDK_HOME=$ndk"
+            # OpenSSL (built from source for Typst's downloads) looks for these.
+            for t in aarch64_linux_android x86_64_linux_android; do
+              echo "AR_$t=$bin/llvm-ar"
+              echo "RANLIB_$t=$bin/llvm-ranlib"
+            done
+          } >> "$GITHUB_ENV"
 
       - name: Tag matches the project version
         if: env.TAG != ''

@@ -15,8 +15,11 @@
   import BuildDetails from "./BuildDetails.svelte";
   import type { Diagnostic, Severity } from "../lib/types";
 
+  /** fill: the phone layout's full-screen view (always open, takes all the room). */
+  let { fill = false }: { fill?: boolean } = $props();
   let filter: Severity | "all" = $state("all");
   const L = settings.layout;
+  const open = $derived(fill || L.problemsOpen);
 
   const groups = $derived(
     (["error", "warning", "info"] as Severity[]).map((s) => ({ severity: s, items: ws.diagnostics.filter((d) => d.severity === s) })),
@@ -51,20 +54,20 @@
   }
 
   function toggle() {
-    L.problemsOpen = !L.problemsOpen;
+    if (!fill) L.problemsOpen = !L.problemsOpen;
   }
 </script>
 
-<section class="problems" class:open={L.problemsOpen}>
+<section class="problems" class:open class:fill>
   <div class="head">
-    <button class="title" onclick={toggle} aria-expanded={L.problemsOpen} title="Toggle problems panel ({fmt('Mod+J')})">
-      <span class="chev" class:open={L.problemsOpen}><ChevronUp size={15} /></span>
+    <button class="title" onclick={toggle} aria-expanded={open} title="Toggle problems panel ({fmt('Mod+J')})">
+      {#if !fill}<span class="chev" class:open><ChevronUp size={15} /></span>{/if}
       <span>Problems</span>
       <span class="count err" class:zero={counts.error === 0}><CircleX size={13} /> {counts.error}</span>
       <span class="count warn" class:zero={counts.warning === 0}><TriangleAlert size={13} /> {counts.warning}</span>
       <span class="count inf" class:zero={counts.info === 0}><Info size={13} /> {counts.info}</span>
     </button>
-    {#if L.problemsOpen}
+    {#if open}
       <div class="tabs">
         {#if ui.bottomTab === "problems"}
           {#each [["all", "All"], ["error", "Errors"], ["warning", "Warnings"], ["info", "Info"]] as [v, label]}
@@ -79,8 +82,8 @@
     {/if}
   </div>
 
-  {#if L.problemsOpen}
-    <div class="body" style:height="{L.problems}px">
+  {#if open}
+    <div class="body" style:height={fill ? null : `${L.problems}px`}>
       {#if ui.bottomTab === "details"}
         <BuildDetails />
       {:else if ui.bottomTab === "log"}
@@ -238,6 +241,18 @@
     background: var(--accent-soft);
     color: var(--accent);
     font-weight: 600;
+  }
+  .problems.fill {
+    flex: 1;
+    min-height: 0;
+    border-top: none;
+  }
+  .problems.fill .head {
+    flex-wrap: wrap;
+  }
+  .problems.fill .body {
+    flex: 1;
+    min-height: 0;
   }
   .body {
     overflow: auto;

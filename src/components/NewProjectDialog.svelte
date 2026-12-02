@@ -5,6 +5,7 @@
   import { ws } from "../lib/workspace.svelte";
   import { settings } from "../lib/settings.svelte";
   import { pickFolder, parentDir } from "../lib/api";
+  import { platform } from "../lib/platform.svelte";
   import type { Template } from "../lib/types";
 
   type Format = "latex" | "typst";
@@ -37,7 +38,8 @@
     template = TEMPLATES[f][Math.max(0, i)].id;
   }
   let name = $state("My document");
-  let parent = $state(settings.recent[0] ? parentDir(settings.recent[0].root) : "");
+  // Android: projects always live in the app's projects folder.
+  let parent = $state(platform.mobile ? platform.projectsDir : settings.recent[0] ? parentDir(settings.recent[0].root) : "");
   let creating = $state(false);
 
   async function choose() {
@@ -79,6 +81,7 @@
       <span>Project name</span>
       <input class="input" bind:value={name} required spellcheck="false" />
     </label>
+    {#if !platform.mobile}
     <div class="loc">
       <span>Location</span>
       <div class="pick">
@@ -86,6 +89,7 @@
         <button type="button" class="btn" onclick={choose}><FolderOpen size={14} /> Choose…</button>
       </div>
     </div>
+    {/if}
     <div class="foot">
       <button type="button" class="btn ghost" onclick={() => (ui.newProject = false)}>Cancel</button>
       <button type="submit" class="btn primary" disabled={creating || !name.trim()}>

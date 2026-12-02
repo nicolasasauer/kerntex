@@ -1175,4 +1175,64 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "?? outside.txt");
         fs::remove_dir_all(base).ok();
     }
+
+    #[test]
+    fn clone_folder_names() {
+        assert_eq!(clone_dir_name("https://github.com/you/thesis.git").as_deref(), Some("thesis"));
+        assert_eq!(clone_dir_name("https://github.com/you/thesis/").as_deref(), Some("thesis"));
+        assert_eq!(clone_dir_name("https://git.overleaf.com/64ab12cd").as_deref(), Some("64ab12cd"));
+        assert_eq!(clone_dir_name("git@github.com:you/notes.git").as_deref(), Some("notes"));
+        assert_eq!(clone_dir_name("https://github.com/you/.."), None);
+    }
+
+    #[test]
+    fn login_store_round_trip() {
+        let dir = tmp();
+        let file = dir.join("home/.git-credentials");
+        save_login(&file, "https://GitHub.com/you/repo.git", "me@x", "t:o/k+en").unwrap();
+        save_login(&file, "git.overleaf.com", "git", "olp_123").unwrap();
+        // Saving again for a host replaces the old entry.
+        save_login(&file, "github.com", "me2", "new").unwrap();
+        let list = logins(&file);
+        assert_eq!(
+            list,
+            vec![
+                GitLogin { host: "git.overleaf.com".into(), username: "git".into() },
+                GitLogin { host: "github.com".into(), username: "me2".into() },
+            ]
+        );
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("https://me2:new@github.com"));
+        // Special characters are percent-encoded, as Git's credential store expects.
+        save_login(&file, "example.com", "a@b", "x:y/z").unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains("https://a%40b:x%3Ay%2Fz@example.com"));
+        assert_eq!(logins(&file).iter().find(|l| l.host == "example.com").unwrap().username, "a@b");
+        remove_login(&file, "github.com").unwrap();
+        assert!(!logins(&file).iter().any(|l| l.host == "github.com"));
+        assert!(save_login(&file, "not a host!", "u", "t").is_err());
+        assert!(save_login(&file, "github.com", "", "t").is_err());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn clone_from_a_local_repository() {
+        let src = tmp();
+        git(&src, &["init", "-q"]);
+        local_identity(&src);
+        fs::write(src.join("main.tex"), "x").unwrap();
+        git(&src, &["add", "."]);
+        git(&src, &["commit", "-qm", "init"]);
+        let parent = tmp();
+        let url = format!("file://{}", src.display());
+        let dest = clone(&parent, &url, &GitCancel::default(), |_| {}).unwrap();
+        assert!(dest.join("main.tex").is_file());
+        // A second clone into the same folder is refused, the first stays intact.
+        assert!(clone(&parent, &url, &GitCancel::default(), |_| {}).is_err());
+        assert!(dest.join("main.tex").is_file());
+        // A failed clone leaves no folder behind.
+        assert!(clone(&parent, "file:///nonexistent/repo.git", &GitCancel::default(), |_| {}).is_err());
+        assert!(!parent.join("repo").exists());
+        fs::remove_dir_all(src).ok();
+        fs::remove_dir_all(parent).ok();
+    }
 }

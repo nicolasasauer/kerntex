@@ -267,11 +267,54 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       return { command: "/opt/kerntex/kerntex-mcp", problem: null, endpoint: "/run/user/1000/kerntex-mcp.sock", claudeCode: "/home/demo/.local/bin/claude" };
     case "mcp_add_to_claude_code":
       return "Added stdio MCP server kerntex";
+    // Mobile (Android) commands; `?mobile` in the URL shows the Android UI.
+    case "platform_info":
+      return { mobile: false, projectsDir: "/data/user/0/io.github.nicolasasauer.kerntex/projects", managesGitLogins: false };
+    case "list_projects": {
+      const now = Math.floor(Date.now() / 1000);
+      return mockProjects.map((p, i) => ({ ...p, modified: now - i * 86400 - 3600 }));
+    }
+    case "delete_project":
+      mockProjects = mockProjects.filter((p) => p.root !== a.root);
+      return null;
+    case "git_clone": {
+      const name = String(a.url).replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");
+      for (const line of ["Cloning into '" + name + "'...", "Receiving objects:  45% (9/20)", "Receiving objects: 100% (20/20), done."]) {
+        emit("git://progress", { op: "clone", line });
+        await delay(300);
+      }
+      mockProjects.unshift({ root: `/data/projects/${name}`, name, kind: "latex", git: true });
+      return `/data/projects/${name}`;
+    }
+    case "git_logins":
+      return mockLogins;
+    case "git_save_login": {
+      const host = String(a.host).replace(/^https?:\/\//, "").split("/")[0].toLowerCase();
+      mockLogins = [...mockLogins.filter((l) => l.host !== host), { host, username: a.username }];
+      return { host, username: a.username };
+    }
+    case "git_remove_login":
+      mockLogins = mockLogins.filter((l) => l.host !== a.host);
+      return null;
+    case "upload_file":
+      return ["figure.png"];
+    case "upload_zip":
+      return ROOT;
+    case "export_for_share":
+      return `/data/cache/share/${a.kind === "pdf" ? "main.pdf" : "project.zip"}`;
     default:
       if (cmd.startsWith("git_")) return gitMock(cmd, a);
   }
   throw { source: "app", title: `Unknown command ${cmd}`, detail: null, hint: null };
 }
+
+let mockProjects: { root: string; name: string; kind: string; git: boolean }[] = [
+  { root: ROOT, name: "Welcome to KernTeX", kind: "latex", git: true },
+  { root: "/data/projects/Bachelor thesis", name: "Bachelor thesis", kind: "latex", git: true },
+  { root: "/data/projects/Typst notes", name: "Typst notes", kind: "typst", git: false },
+  { root: "/data/projects/Seminar slides", name: "Seminar slides", kind: "latex", git: false },
+];
+let mockLogins: { host: string; username: string }[] = [{ host: "github.com", username: "demo" }];
 
 let mockAgent = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "agent";
 if (mockAgent) {
