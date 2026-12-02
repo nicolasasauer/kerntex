@@ -21,14 +21,21 @@ env:
 
 jobs:
   build:
-    name: Build (${{ matrix.os }})
+    name: Build (${{ matrix.os }}${{ matrix.target && format(', {0}', matrix.target) || '' }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest # NSIS .exe + .msi
           - os: ubuntu-22.04 # .AppImage + .deb
+          - os: macos-latest # .dmg, Apple Silicon
+            target: aarch64-apple-darwin
+          - os: macos-latest # .dmg, Intel (cross-compiled)
+            target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
+    env:
+      # Sidecars (Tectonic, kerntex-mcp) and the app are built for this target; empty = the runner's own.
+      TAURI_TARGET_TRIPLE: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,10 +59,13 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.target }}
 
       - run: npm ci
 
@@ -97,8 +107,9 @@ jobs:
 
             **Windows:** `KernTeX_*_x64-setup.exe` (or the `.msi`). SmartScreen may warn because the installer isn't code-signed yet: click “More info” → “Run anyway”.
             **Linux:** `.AppImage` (make it executable, then run) or `.deb`.
+            **macOS:** `KernTeX_*_aarch64.dmg` (Apple Silicon) or `KernTeX_*_x64.dmg` (Intel). The app isn't notarized yet: if macOS says it can't be opened, open **System Settings → Privacy & Security** and click **Open Anyway**.
           releaseDraft: true
-          args: --config src-tauri/tauri.tectonic.conf.json
+          args: --config src-tauri/tauri.tectonic.conf.json ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
 
       - name: MSIX package for the Microsoft Store
         id: msix
@@ -126,4 +137,4 @@ jobs:
 
       - name: Installer sizes
         shell: bash
-        run: find src-tauri/target/release/bundle -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.msix' \) -exec ls -lh {} \; | tee -a "$GITHUB_STEP_SUMMARY"
+        run: find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.msix' -o -name '*.dmg' \) -exec ls -lh {} \; | tee -a "$GITHUB_STEP_SUMMARY"

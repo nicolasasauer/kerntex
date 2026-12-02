@@ -99,6 +99,8 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
             };
             push(&mut out, severity, source.to_string(), None, None, format!("Couldn't run {program}: program not found"));
         } else if !is_tectonic_noise(&message) {
+            // xdvipdfmx's notes about the fonts it embeds: nothing the document can change.
+            let severity = if severity == Severity::Warning && is_font_embedding_note(&message) { Severity::Info } else { severity };
             let source = if message.contains("biber") {
                 "Biber"
             } else if message.contains("bibtex") {
@@ -400,7 +402,7 @@ pub fn parse_bib_log(log: &str, biber: bool) -> Vec<Diagnostic> {
             (Severity::Warning, m)
         } else if let Some(m) = l.split_once("] ERROR - ").map(|(_, m)| m) {
             (Severity::Error, m)
-        } else if l.starts_with("I couldn't open") || l.contains("---line ") {
+        } else if l.starts_with("I couldn't open") || l.contains("---line ") || l.starts_with("I found no ") {
             (Severity::Error, l)
         } else {
             continue;
@@ -408,6 +410,138 @@ pub fn parse_bib_log(log: &str, biber: bool) -> Vec<Diagnostic> {
         push(&mut out, sev, src.into(), None, None, msg.to_string());
     }
     finish(out)
+}
+
+/// The `.aux` files Tectonic ran BibTeX on, from its console
+/// (`note: Running BibTeX on sections/affidavit.aux ...`), without `.aux`.
+pub fn bibtex_runs(console: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in console.lines() {
+        let Some(rest) = line.trim().strip_prefix("note: Running BibTeX on ") else { continue };
+        let Some(name) = rest.trim_end_matches(" ...").trim().strip_suffix(".aux") else { continue };
+        if !out.iter().any(|n| n == name) {
+            out.push(name.replace('\\', "/"));
+        }
+    }
+    out
+}
+
+/// BibTeX's complaint about an `.aux` file that has no bibliography of its own,
+/// as for each `\include`d file.
+fn is_no_bibliography_here(line: &str) -> bool {
+    ["I found no \\citation commands", "I found no \\bibdata command", "I found no \\bibstyle command"].iter().any(|p| line.starts_with(p))
+}
+
+/// The `(There were 3 error messages)` count at the end of a `.blg`.
+fn bibtex_error_count(blg: &str) -> usize {
+    blg.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            if l == "(There was 1 error message)" {
+                return Some(1);
+            }
+            l.strip_prefix("(There were ")?.strip_suffix(" error messages)")?.parse().ok()
+        })
+        .sum()
+}
+
+/// Tectonic runs BibTeX on every `.aux` file, also those of `\include`d files,
+/// which have no bibliography. BibTeX then complains that it found no
+/// `\citation`, `\bibdata` and `\bibstyle`, and Tectonic only says "errors were
+/// issued by BibTeX". Adds the real problems of the `.blg` files and drops that
+/// summary when it only stands for such complaints. `main` is the `.blg` of the
+/// main document, `others` those of the other `.aux` files with their names.
+pub fn apply_bibtex_logs(diags: &mut Vec<Diagnostic>, main: Option<&str>, others: &[(String, String)]) {
+    let mut found = main.map(|b| parse_bib_log(b, false)).unwrap_or_default();
+    let mut only_noise = main.is_some_and(|b| bibtex_error_count(b) == 0);
+    for (name, blg) in others {
+        let harmless = blg.lines().filter(|l| is_no_bibliography_here(l.trim())).count();
+        if bibtex_error_count(blg) == harmless {
+            continue;
+        }
+        only_noise = false;
+        for mut d in parse_bib_log(blg, false).into_iter().filter(|d| !is_no_bibliography_here(&d.message)) {
+            d.message = format!("{} (in {name}.blg)", d.message);
+            found.push(d);
+        }
+    }
+    let concrete = found.iter().any(|d| d.severity == Severity::Error);
+    if only_noise || concrete {
+        diags.retain(|d| !(d.file.is_none() && d.message.starts_with("errors were issued by BibTeX")));
+    }
+    for d in found {
+        if !diags.contains(&d) {
+            diags.push(d);
+        }
+    }
+    diags.sort_by_key(|d| d.severity);
+}
+
+/// biblatex asks for another BibTeX run and LaTeX then says "There were undefined
+/// references", also when every reference and citation resolved: with
+/// `backend=bibtex` and `sorting=none` the request comes back after every run,
+/// however many passes follow. Without a concrete undefined reference or
+/// citation, both are notes. Call once all diagnostics of a build are collected.
+pub fn mark_unconfirmed_reruns(diags: &mut [Diagnostic]) {
+    let concrete = diags.iter().any(|d| {
+        let m = d.message.as_str();
+        (m.starts_with("Reference `") || m.starts_with("Citation ")) && m.contains("undefined")
+    });
+    if concrete {
+        return;
+    }
+    for d in diags.iter_mut() {
+        let m = &d.message;
+        if d.severity == Severity::Warning && (m.starts_with("There were undefined references") || m.starts_with("Please (re)run BibTeX")) {
+            d.severity = Severity::Info;
+            d.hint = Some("No reference or citation is actually undefined: biblatex asks for another BibTeX run anyway. KernTeX already runs BibTeX and LaTeX as often as needed; with backend=bibtex and sorting=none this request comes back after every run. If your citations and the bibliography look right in the PDF, there's nothing to do.".into());
+        }
+    }
+    diags.sort_by_key(|d| d.severity);
+}
+
+/// Warnings about files outside the project (a TeX package's `.sty`, `.def` …)
+/// are notes: the user can neither open nor change those files. The file goes
+/// into the message, and equal messages from several package files become one.
+/// `in_project` says whether a project-relative path is one of the project's files.
+pub fn mark_foreign_files(diags: &mut Vec<Diagnostic>, in_project: impl Fn(&str) -> bool) {
+    let mut out: Vec<(Diagnostic, Vec<String>)> = Vec::new();
+    for mut d in std::mem::take(diags) {
+        let foreign = d.file.as_deref().filter(|f| !in_project(f)).map(str::to_string);
+        let Some(file) = foreign else {
+            out.push((d, vec![]));
+            continue;
+        };
+        d.file = None;
+        d.line = None;
+        d.column = None;
+        d.end_line = None;
+        d.end_column = None;
+        if d.severity == Severity::Warning {
+            d.severity = Severity::Info;
+        }
+        d.hint = Some("This comes from a file of a TeX package, not from your project, so you can't change it. Usually harmless.".into());
+        let key = |x: &Diagnostic| (x.severity, x.source.clone(), without_digits(&x.message));
+        match out.iter_mut().find(|(g, files)| !files.is_empty() && key(g) == key(&d)) {
+            Some((_, files)) => {
+                if !files.contains(&file) {
+                    files.push(file);
+                }
+            }
+            None => out.push((d, vec![file])),
+        }
+    }
+    *diags = out
+        .into_iter()
+        .map(|(mut d, files)| {
+            if !files.is_empty() {
+                let what = if files.len() == 1 { "the package file" } else { "the package files" };
+                d.message = format!("{} (in {what} {})", d.message.trim_end_matches('.'), files.join(", "));
+            }
+            d
+        })
+        .collect();
+    diags.sort_by_key(|d| d.severity);
 }
 
 fn push(out: &mut Vec<Diagnostic>, severity: Severity, source: String, file: Option<String>, line: Option<u32>, message: String) {
@@ -425,7 +559,7 @@ fn finish(out: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let mut grouped: Vec<(Diagnostic, usize)> = Vec::new();
     for mut d in out {
         place_generated(&mut d);
-        let key = |x: &Diagnostic| (x.severity, x.source.clone(), x.file.is_none(), without_digits(&x.message));
+        let key = |x: &Diagnostic| (x.severity, x.source.clone(), x.file.is_none(), group_key(&x.message));
         match grouped.iter_mut().find(|(g, _)| d.file.is_none() && key(g) == key(&d)) {
             Some((_, n)) => *n += 1,
             None => grouped.push((d, 1)),
@@ -484,6 +618,21 @@ pub fn mark_follow_ups(diags: &mut [Diagnostic]) {
     diags.sort_by_key(|d| d.severity);
 }
 
+/// What repeated messages are grouped by: the message without numbers, and for
+/// hyperref's `Object @page.ii already defined` without the whole name, since
+/// page labels are also roman numerals.
+fn group_key(msg: &str) -> String {
+    if let Some(rest) = msg.strip_prefix("Object @") {
+        if let Some((name, tail)) = rest.split_once(' ') {
+            if tail.starts_with("already defined") {
+                let kind = name.split('.').next().unwrap_or(name);
+                return format!("Object @{kind} {tail}");
+            }
+        }
+    }
+    without_digits(msg)
+}
+
 fn without_digits(s: &str) -> String {
     s.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
@@ -499,7 +648,11 @@ pub fn merge_tex_log(diags: &mut Vec<Diagnostic>, tex_log: &str, root: Option<&P
         let said = said.split(" in alignment").next().unwrap_or_default().split(" detected at").next().unwrap_or_default();
         let said = said.split(" (in the generated file").next().unwrap_or_default();
         let m: String = said.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(30).collect();
-        (d.line, m)
+        // Tectonic's console names the last line of a box's paragraph, the log
+        // parser the first: compare the start of "at lines 9--10" when there is one.
+        // A generated file's line is in the message (see `place_generated`).
+        let line = if d.message.contains(" (in the generated file") { None } else { box_start_line(&d.message).or(d.line) };
+        (line, m)
     };
     for w in parse_tex_log_in(tex_log, root) {
         if w.severity == Severity::Error {
@@ -525,6 +678,14 @@ pub fn merge_tex_log(diags: &mut Vec<Diagnostic>, tex_log: &str, root: Option<&P
     }
     let sorted = finish(std::mem::take(diags));
     *diags = sorted;
+}
+
+/// `Underfull \hbox (badness 2671) in paragraph at lines 9--10` → 9.
+fn box_start_line(msg: &str) -> Option<u32> {
+    if !(msg.starts_with("Overfull \\") || msg.starts_with("Underfull \\")) {
+        return None;
+    }
+    msg.split(" at lines ").nth(1)?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
 fn normalize_file(f: &str) -> String {
@@ -646,6 +807,13 @@ fn is_tectonic_noise(msg: &str) -> bool {
         || msg.starts_with("the TeX engine had an error")
         || msg.starts_with("failed to run ")
         || msg.starts_with("an error occurred while processing")
+        // Only points at the log, whose warnings KernTeX reads anyway.
+        || msg.starts_with("warnings were issued by the TeX engine")
+}
+
+/// xdvipdfmx about a Type 1 font it converts (`Obsolete four arguments of "endchar" …`).
+fn is_font_embedding_note(msg: &str) -> bool {
+    msg.starts_with("Obsolete four arguments of \"endchar\"")
 }
 
 /// biblatex's note that it runs BibTeX, not Biber ("fall-back BibTeX(8) backend").
@@ -749,8 +917,11 @@ pub fn hint_for(msg: &str) -> Option<String> {
     } else if m.starts_with("Underfull") {
         "A line or page is stretched more than LaTeX likes. Usually harmless; often caused by \\\\ or \\newline at the end of a paragraph."
             .to_string()
-    } else if m.contains("not set up for use with LaTeX") || m.contains("Invalid UTF-8") {
+    } else if m.contains("not set up for use with LaTeX") {
+        // Only pdfLaTeX says this; XeTeX (Tectonic) and LuaTeX read Unicode.
         "A special Unicode character can't be typeset with pdfLaTeX. Replace it with a LaTeX command, or switch the engine to XeLaTeX/LuaLaTeX (Tectonic supports Unicode natively).".to_string()
+    } else if m.contains("Invalid UTF-8") {
+        "The file isn't saved as UTF-8 (often it's Latin-1 or Windows-1252), so TeX replaced a character it couldn't read. Save the file as UTF-8 and compile again.".to_string()
     } else if m.contains("Font") && m.contains("not found") || m.contains("The font") && m.contains("cannot be found") {
         "This font isn't installed. Install it on your system or pick another font in \\setmainfont{…}.".to_string()
     } else if m.contains("biber") && m.contains("program not found") {
@@ -1036,6 +1207,160 @@ mod tests {
         // Without a located error, the generic message stays so something is shown.
         let bare = parse_tectonic("error: something bad happened inside XeTeX; its output follows:\n");
         assert_eq!(bare.len(), 1);
+    }
+
+    /// Real Tectonic 0.17 build of a KIT seminar thesis: KOMA-Script, biblatex
+    /// with backend=bibtex and sorting=none, `\include` for the title page,
+    /// affidavit and abstract. Console, final log and `.blg` files as written.
+    mod include_bibtex {
+        pub const CONSOLE: &str = include_str!("testdata/tectonic-include-bibtex/console.txt");
+        pub const LOG: &str = include_str!("testdata/tectonic-include-bibtex/thesis.log");
+        pub const MAIN_BLG: &str = include_str!("testdata/tectonic-include-bibtex/thesis.blg");
+        pub const TITLEPAGE_BLG: &str = include_str!("testdata/tectonic-include-bibtex/titlepage.blg");
+        pub const AFFIDAVIT_BLG: &str = include_str!("testdata/tectonic-include-bibtex/affidavit.blg");
+    }
+
+    /// The project's own files, for telling them from the bundle's packages.
+    fn kit_project(test: &str) -> std::path::PathBuf {
+        // One folder per test: tests run in parallel and each removes its own.
+        let root = std::env::temp_dir().join(format!("kerntex-diag-kit-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sections")).unwrap();
+        for f in ["thesis.tex", "thesisclass.cls", "macros.tex", "titlepage.tex"] {
+            std::fs::write(root.join(f), "").unwrap();
+        }
+        for s in
+            ["affidavit", "abstract", "introduction", "methodology", "fundamentals", "main_body", "discussion", "conclusion", "appendix"]
+        {
+            std::fs::write(root.join(format!("sections/{s}.tex")), "").unwrap();
+        }
+        root
+    }
+
+    /// What compile.rs does with a Tectonic build.
+    fn kit_diagnostics(root: &Path) -> Vec<Diagnostic> {
+        use include_bibtex::*;
+        let mut d = parse_tectonic(CONSOLE);
+        merge_tex_log(&mut d, LOG, Some(root));
+        let others = [("titlepage".to_string(), TITLEPAGE_BLG.to_string()), ("sections/affidavit".to_string(), AFFIDAVIT_BLG.to_string())];
+        apply_bibtex_logs(&mut d, Some(MAIN_BLG), &others);
+        mark_foreign_files(&mut d, |f| root.join(f).is_file());
+        mark_unconfirmed_reruns(&mut d);
+        mark_follow_ups(&mut d);
+        d
+    }
+
+    #[test]
+    fn include_and_bibtex_leave_only_real_warnings() {
+        let root = kit_project("warnings");
+        let d = kit_diagnostics(&root);
+        std::fs::remove_dir_all(&root).ok();
+        let warnings: Vec<&str> = d.iter().filter(|x| x.severity == Severity::Warning).map(|x| x.message.as_str()).collect();
+        for noise in [
+            "errors were issued by BibTeX",
+            "warnings were issued by the TeX engine",
+            "Invalid UTF-8",
+            "Obsolete four arguments",
+            "There were undefined",
+            "Please (re)run",
+        ] {
+            assert!(!warnings.iter().any(|m| m.contains(noise)), "{noise}: {warnings:#?}");
+        }
+        assert!(
+            d.iter().all(|x| !x.message.starts_with("errors were issued by BibTeX") && !x.message.starts_with("warnings were issued")),
+            "{d:#?}"
+        );
+        // Each box once, from the console, with its paragraph's lines.
+        for lines in ["lines 9--10", "lines 19--20"] {
+            let boxes: Vec<_> =
+                d.iter().filter(|x| x.file.as_deref() == Some("sections/introduction.tex") && x.message.starts_with("Underfull")).collect();
+            assert_eq!(boxes.iter().filter(|x| x.message.contains(lines)).count(), 1, "{boxes:#?}");
+        }
+        assert_eq!(
+            d.iter().filter(|x| x.message.starts_with("Underfull") && x.file.as_deref() == Some("sections/introduction.tex")).count(),
+            2,
+            "{d:#?}"
+        );
+        // hyperref's @page.1, .2, .i, .ii are one entry.
+        assert_eq!(d.iter().filter(|x| x.message.starts_with("Object @page")).count(), 1, "{d:#?}");
+        assert_eq!(warnings.len(), 8, "{warnings:#?}");
+    }
+
+    #[test]
+    fn package_files_are_notes_with_their_own_hint() {
+        let root = kit_project("packages");
+        let d = kit_diagnostics(&root);
+        std::fs::remove_dir_all(&root).ok();
+        let utf8: Vec<_> = d.iter().filter(|x| x.message.contains("Invalid UTF-8")).collect();
+        assert_eq!(utf8.len(), 1, "{utf8:#?}");
+        let u = utf8[0];
+        assert_eq!((u.severity, u.file.as_deref(), u.line), (Severity::Info, None, None));
+        assert!(
+            u.message.contains("fmtcount.sty") && u.message.contains("fcprefix.sty") && u.message.contains("fc-english.def"),
+            "{}",
+            u.message
+        );
+        assert!(!u.hint.as_deref().unwrap().contains("XeLaTeX"), "{u:?}");
+        // In a project file the hint is about the file's encoding, not about the engine.
+        let own = parse_tectonic("warning: main.tex:3: Invalid UTF-8 byte or sequence at line 3 replaced by U+FFFD.\n");
+        assert!(own[0].hint.as_deref().unwrap().contains("UTF-8") && !own[0].hint.as_deref().unwrap().contains("XeLaTeX"));
+        assert!(hint_for("Unicode character ä (U+00E4) not set up for use with LaTeX").unwrap().contains("pdfLaTeX"));
+    }
+
+    #[test]
+    fn bibtex_runs_on_included_aux_files() {
+        assert_eq!(bibtex_runs(include_bibtex::CONSOLE), ["thesis", "sections/affidavit", "sections/abstract", "titlepage"]);
+        let generic =
+            || parse_tectonic("warning: errors were issued by BibTeX, but were ignored; use --print and/or --keep-logs for details.\n");
+        // Only the "found no …" of included files: the summary goes.
+        let mut d = generic();
+        apply_bibtex_logs(&mut d, Some(include_bibtex::MAIN_BLG), &[("titlepage".into(), include_bibtex::TITLEPAGE_BLG.into())]);
+        assert!(d.is_empty(), "{d:#?}");
+        // The main document without a bibliography is a real problem.
+        let mut d = generic();
+        let main = include_bibtex::TITLEPAGE_BLG.replace("titlepage", "thesis");
+        apply_bibtex_logs(&mut d, Some(&main), &[]);
+        assert!(d.iter().all(|x| x.severity == Severity::Error && x.source == "BibTeX"), "{d:#?}");
+        assert!(d.iter().any(|x| x.message.starts_with("I found no \\bibdata")), "{d:#?}");
+        // Another error in an included file's .blg is named, the summary replaced.
+        let mut d = generic();
+        let other = "The top-level auxiliary file: a.aux\nI couldn't open style file plain.bst\n(There was 1 error message)\n";
+        apply_bibtex_logs(&mut d, Some(include_bibtex::MAIN_BLG), &[("a".into(), other.into())]);
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert!(d[0].message.ends_with("(in a.blg)"), "{}", d[0].message);
+        // Without the main .blg nothing says it was harmless.
+        let mut d = generic();
+        apply_bibtex_logs(&mut d, None, &[("titlepage".into(), include_bibtex::TITLEPAGE_BLG.into())]);
+        assert_eq!(d.len(), 1);
+        // BibTeX's warnings in the main .blg now show with Tectonic too.
+        let mut d = Vec::new();
+        apply_bibtex_logs(&mut d, Some("Warning--I didn't find a database entry for \"nokey\"\n(There was 1 warning)\n"), &[]);
+        assert_eq!((d.len(), d[0].severity), (1, Severity::Warning));
+    }
+
+    #[test]
+    fn rerun_requests_without_undefined_keys_are_notes() {
+        let log = "(main.tex\nLaTeX Warning: There were undefined references.\n\nPackage biblatex Warning: Please (re)run BibTeX on the file(s):\n(biblatex)                main\n(biblatex)                and rerun LaTeX afterwards.\n\n)";
+        let mut d = parse_tex_log(log);
+        mark_unconfirmed_reruns(&mut d);
+        assert_eq!(d.len(), 2, "{d:#?}");
+        assert!(d.iter().all(|x| x.severity == Severity::Info && x.hint.as_deref().unwrap().contains("sorting=none")), "{d:#?}");
+        // With a concrete undefined citation they stay warnings.
+        let log = log.replace(
+            "LaTeX Warning: There",
+            "LaTeX Warning: Citation `nokey' on page 1 undefined on input line 3.\n\nLaTeX Warning: There",
+        );
+        let mut d = parse_tex_log(&log);
+        mark_unconfirmed_reruns(&mut d);
+        assert!(d.iter().all(|x| x.severity == Severity::Warning), "{d:#?}");
+    }
+
+    #[test]
+    fn font_embedding_note_is_info() {
+        let d = parse_tectonic(
+            "note: Running xdvipdfmx ...\nwarning: Obsolete four arguments of \"endchar\" will be used for Type 1 \"seac\" operator.\n",
+        );
+        assert_eq!((d.len(), d[0].severity), (1, Severity::Info));
+        assert!(parse_tectonic("warning: warnings were issued by the TeX engine; use --print and/or --keep-logs for details.\n").is_empty());
     }
 
     #[test]
