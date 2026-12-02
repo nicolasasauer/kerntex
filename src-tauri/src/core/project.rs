@@ -158,6 +158,81 @@ pub fn open(root: &Path) -> Result<ProjectInfo> {
     })
 }
 
+/// A project folder in the app's projects folder (mobile start screen).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectEntry {
+    pub root: String,
+    pub name: String,
+    /// "latex", "typst" or "other", from the files at the top level.
+    pub kind: String,
+    /// Last change of the folder or a top-level file (Unix seconds).
+    pub modified: i64,
+    pub git: bool,
+}
+
+/// Folders directly inside `parent`, most recently changed first.
+pub fn list_projects(parent: &Path) -> Result<Vec<ProjectEntry>> {
+    let entries = match fs::read_dir(parent) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(AppError::io("read", parent, e)),
+    };
+    let secs = |t: std::io::Result<std::time::SystemTime>| {
+        t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+    };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let path = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !path.is_dir() {
+            continue;
+        }
+        let mut modified = secs(e.metadata().and_then(|m| m.modified()));
+        let (mut tex, mut typ) = (false, false);
+        if let Ok(files) = fs::read_dir(&path) {
+            for f in files.flatten() {
+                let n = f.file_name().to_string_lossy().to_ascii_lowercase();
+                tex |= n.ends_with(".tex");
+                typ |= n.ends_with(".typ");
+                modified = modified.max(secs(f.metadata().and_then(|m| m.modified())));
+            }
+        }
+        let kind = if tex {
+            "latex"
+        } else if typ {
+            "typst"
+        } else {
+            "other"
+        };
+        out.push(ProjectEntry { root: path.display().to_string(), name, kind: kind.into(), modified, git: path.join(".git").exists() });
+    }
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(out)
+}
+
+/// Deletes a whole project folder for good (mobile “Delete project”; the
+/// desktop moves folders to the system trash instead).
+pub fn delete_project(parent: &Path, root: &Path) -> Result<()> {
+    let parent = parent.canonicalize().map_err(|e| AppError::io("open", parent, e))?;
+    let root_c = root.canonicalize().map_err(|e| AppError::io("open", root, e))?;
+    if root_c.parent() != Some(parent.as_path()) {
+        return Err(AppError::new(ErrorSource::FileSystem, "Only projects in the app's project folder can be deleted here"));
+    }
+    #[cfg(target_os = "android")]
+    {
+        app_trash(&root_c).map_err(|e| {
+            AppError::new(ErrorSource::FileSystem, "Couldn't delete the project")
+                .detail(e)
+                .hint("Try again; if it keeps failing, restart the app.")
+        })
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        trash::delete(&root_c).map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't delete the project").detail(e.to_string()))
+    }
+}
+
 pub fn read_tree(root: &Path) -> Result<Vec<FileNode>> {
     walk(root, root, 0)
 }
@@ -398,11 +473,49 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<()> {
 /// Moves to the system trash (recoverable) instead of deleting.
 pub fn trash(root: &Path, rel: &str) -> Result<()> {
     let abs = resolve(root, rel)?;
-    trash::delete(&abs).map_err(|e| {
+    #[cfg(target_os = "android")]
+    let res = app_trash(&abs);
+    #[cfg(not(target_os = "android"))]
+    let res = trash::delete(&abs);
+    res.map_err(|e| {
         AppError::new(ErrorSource::FileSystem, format!("Couldn't move “{rel}” to the trash"))
             .detail(e.to_string())
             .hint("Close programs that may have the file open, then try again.")
     })
+}
+
+/// Android has no system trash: deleted files move to the app's own trash
+/// folder (`KERNTEX_TRASH_DIR`, set at start-up), `<unix-seconds>-<name>`.
+/// Entries older than 30 days are removed by [`purge_app_trash`].
+#[cfg(target_os = "android")]
+fn app_trash(abs: &Path) -> std::result::Result<(), String> {
+    let dir = std::env::var_os("KERNTEX_TRASH_DIR").map(PathBuf::from).ok_or("no trash folder configured")?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let name = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "item".into());
+    let mut target = dir.join(format!("{secs}-{name}"));
+    let mut n = 1;
+    while target.exists() {
+        target = dir.join(format!("{secs}-{n}-{name}"));
+        n += 1;
+    }
+    fs::rename(abs, &target).map_err(|e| e.to_string())
+}
+
+/// Removes entries older than `max_age` from the app's trash folder.
+pub fn purge_app_trash(dir: &Path, max_age: std::time::Duration) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    for e in entries.flatten() {
+        // The name starts with the time it was trashed (a move keeps the old mtime).
+        let name = e.file_name().to_string_lossy().into_owned();
+        let trashed: Option<u64> = name.split('-').next().and_then(|s| s.parse().ok());
+        let old = trashed.is_some_and(|t| now.saturating_sub(t) > max_age.as_secs());
+        if old {
+            let p = e.path();
+            let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
+        }
+    }
 }
 
 /// Largest file `read_bytes` hands to the UI (previews of images / PDF figures).

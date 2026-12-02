@@ -4,15 +4,26 @@
 pub mod commands;
 pub mod core;
 pub mod mcp;
+#[cfg(target_os = "android")]
+pub mod mobile;
 
 use tauri::Manager;
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(commands::AppState::default())
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            {
+                let p = app.path();
+                let data = p.app_data_dir()?;
+                let dirs = mobile::Dirs { projects: data.join("projects"), cache: p.app_cache_dir()?, data };
+                mobile::init(&dirs);
+                app.manage(dirs);
+            }
             let hub = mcp::Hub::new(commands::TauriFrontend(app.handle().clone()));
             hub.set_compile_control(app.state::<commands::AppState>().compile.clone());
             app.manage(hub.clone());
@@ -69,6 +80,16 @@ pub fn run() {
             commands::mcp_setup,
             commands::mcp_install_link,
             commands::mcp_add_to_claude_code,
+            commands::platform_info,
+            commands::list_projects,
+            commands::delete_project,
+            commands::git_clone,
+            commands::git_logins,
+            commands::git_save_login,
+            commands::git_remove_login,
+            commands::upload_file,
+            commands::upload_zip,
+            commands::export_for_share,
         ])
         .run(tauri::generate_context!())
         .expect("error while running KernTeX");

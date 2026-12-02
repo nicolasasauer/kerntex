@@ -185,17 +185,11 @@ pub async fn new_project(parent: String, name: String, template: Template) -> Re
     blocking(move || templates::new_project(Path::new(&parent), &name, template).map(|p| p.display().to_string())).await
 }
 
-/// Creates (or reuses) the example project in the user's Documents folder.
+/// Creates (or reuses) the example project in the user's Documents folder
+/// (on Android: the app's projects folder).
 #[tauri::command]
 pub async fn welcome_project(app: AppHandle, fresh: bool) -> Result<String> {
-    let paths = app.path();
-    let docs = paths
-        .document_dir()
-        .or_else(|_| {
-            // No XDG user-dirs config (minimal Linux setups): ~/Documents if present, else ~.
-            paths.home_dir().map(|h| if h.join("Documents").is_dir() { h.join("Documents") } else { h })
-        })
-        .map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't find your Documents folder").detail(e.to_string()))?;
+    let docs = documents_dir(&app)?;
     blocking(move || templates::ensure_welcome(&docs, fresh).map(|p| p.display().to_string())).await
 }
 
@@ -206,12 +200,24 @@ pub async fn typst_welcome_project(app: AppHandle, fresh: bool) -> Result<String
     blocking(move || templates::ensure_typst_welcome(&docs, fresh).map(|p| p.display().to_string())).await
 }
 
+/// Where new projects go by default: Documents on the desktop, the app's
+/// private projects folder on Android.
 fn documents_dir(app: &AppHandle) -> Result<PathBuf> {
-    let paths = app.path();
-    paths
-        .document_dir()
-        .or_else(|_| paths.home_dir().map(|h| if h.join("Documents").is_dir() { h.join("Documents") } else { h }))
-        .map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't find your Documents folder").detail(e.to_string()))
+    #[cfg(target_os = "android")]
+    {
+        return Ok(app.state::<crate::mobile::Dirs>().projects.clone());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let paths = app.path();
+        paths
+            .document_dir()
+            .or_else(|_| {
+                // No XDG user-dirs config (minimal Linux setups): ~/Documents if present, else ~.
+                paths.home_dir().map(|h| if h.join("Documents").is_dir() { h.join("Documents") } else { h })
+            })
+            .map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't find your Documents folder").detail(e.to_string()))
+    }
 }
 
 #[tauri::command]
@@ -474,6 +480,188 @@ pub async fn mcp_add_to_claude_code(app: AppHandle) -> Result<String> {
             .command
             .ok_or_else(|| AppError::new(ErrorSource::App, "kerntex-mcp wasn't found").hint(setup.problem.unwrap_or_default()))?;
         mcp::setup::add_to_claude_code(&command).map_err(|e| AppError::new(ErrorSource::App, "Couldn't connect Claude Code").detail(e))
+    })
+    .await
+}
+
+// ---------- Mobile ----------
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformInfo {
+    /// Android (touch UI, projects live in the app).
+    pub mobile: bool,
+    /// Default folder for new projects.
+    pub projects_dir: String,
+    /// Git sign-ins are managed by KernTeX (no system credential manager).
+    pub manages_git_logins: bool,
+}
+
+#[tauri::command]
+pub fn platform_info(app: AppHandle) -> PlatformInfo {
+    PlatformInfo {
+        mobile: cfg!(any(target_os = "android", target_os = "ios")),
+        projects_dir: documents_dir(&app).map(|p| p.display().to_string()).unwrap_or_default(),
+        manages_git_logins: git::credentials_file().is_some(),
+    }
+}
+
+#[tauri::command]
+pub async fn list_projects(app: AppHandle) -> Result<Vec<project::ProjectEntry>> {
+    let dir = documents_dir(&app)?;
+    blocking(move || project::list_projects(&dir)).await
+}
+
+/// Deletes a project from the app's projects folder (Android).
+#[tauri::command]
+pub async fn delete_project(app: AppHandle, root: String) -> Result<()> {
+    let dir = documents_dir(&app)?;
+    blocking(move || project::delete_project(&dir, Path::new(&root))).await
+}
+
+/// Clones a repository into the projects folder; progress arrives as `git://progress`.
+#[tauri::command]
+pub async fn git_clone(app: AppHandle, state: State<'_, AppState>, url: String) -> Result<String> {
+    let dir = documents_dir(&app)?;
+    let cancel = state.git.clone();
+    blocking(move || {
+        git::clone(&dir, &url, &cancel, |p| {
+            let _ = app.emit("git://progress", p);
+        })
+        .map(|p| p.display().to_string())
+    })
+    .await
+}
+
+fn credentials() -> Result<PathBuf> {
+    git::credentials_file().ok_or_else(|| {
+        AppError::new(ErrorSource::Git, "Sign-ins are managed by your system's Git")
+            .hint("On the desktop, Git's credential manager handles sign-ins.")
+    })
+}
+
+#[tauri::command]
+pub fn git_logins() -> Vec<git::GitLogin> {
+    git::credentials_file().map(|f| git::logins(&f)).unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn git_save_login(host: String, username: String, token: String) -> Result<git::GitLogin> {
+    blocking(move || git::save_login(&credentials()?, &host, &username, &token)).await
+}
+
+#[tauri::command]
+pub async fn git_remove_login(host: String) -> Result<()> {
+    blocking(move || git::remove_login(&credentials()?, &host)).await
+}
+
+/// A file picked on the device, sent as raw bytes; `x-name` header = file name.
+fn upload(request: &tauri::ipc::Request<'_>) -> Result<(String, Vec<u8>)> {
+    let header = |k: &str| -> Result<String> {
+        let v = request.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
+        // Headers carry URI-encoded values (file names may be non-ASCII).
+        Ok(percent_decode(v))
+    };
+    let name = header("x-name")?;
+    let name = Path::new(&name).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty() && n != "." && n != "..");
+    let name = name.ok_or_else(|| AppError::new(ErrorSource::App, "The file has no name"))?;
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => Ok((name, b.clone())),
+        _ => Err(AppError::new(ErrorSource::App, "No file data received")),
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Writes uploaded bytes to a fresh temp folder as `name`; the folder is removed on drop.
+struct TempUpload(PathBuf, PathBuf);
+impl TempUpload {
+    fn new(name: &str, bytes: &[u8]) -> Result<Self> {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("kerntex-upload-{stamp}"));
+        std::fs::create_dir_all(&dir).map_err(|e| AppError::io("create", &dir, e))?;
+        let file = dir.join(name);
+        std::fs::write(&file, bytes).map_err(|e| AppError::io("save", &file, e))?;
+        Ok(Self(dir, file))
+    }
+}
+impl Drop for TempUpload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Adds an uploaded file to folder `x-dir` of project `x-root`; returns its project path.
+#[tauri::command]
+pub async fn upload_file(request: tauri::ipc::Request<'_>) -> Result<Vec<String>> {
+    let (name, bytes) = upload(&request)?;
+    let h = |k: &str| percent_decode(request.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or(""));
+    let (root, dir) = (h("x-root"), h("x-dir"));
+    blocking(move || {
+        let tmp = TempUpload::new(&name, &bytes)?;
+        project::import_files(Path::new(&root), &dir, std::slice::from_ref(&tmp.1))
+    })
+    .await
+}
+
+/// Imports an uploaded ZIP (e.g. an Overleaf download) as a new project.
+#[tauri::command]
+pub async fn upload_zip(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String> {
+    let (name, bytes) = upload(&request)?;
+    let dir = documents_dir(&app)?;
+    blocking(move || {
+        let tmp = TempUpload::new(&name, &bytes)?;
+        archive::import_zip(&tmp.1, &dir).map(|p| p.display().to_string())
+    })
+    .await
+}
+
+/// Exports to a file in the app's cache, for sharing or saving through Android.
+/// kind: "pdf" | "zip" | "clean-zip". Returns the file's absolute path.
+#[tauri::command]
+pub async fn export_for_share(app: AppHandle, root: String, main_file: Option<String>, kind: String) -> Result<String> {
+    let base = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't find the app's cache folder").detail(e.to_string()))?
+        .join("share");
+    blocking(move || {
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).map_err(|e| AppError::io("create", &base, e))?;
+        let name = Path::new(&root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
+        match kind.as_str() {
+            "pdf" => {
+                let main = main_file.ok_or_else(|| AppError::new(ErrorSource::App, "No main file").hint("Choose the main file first."))?;
+                let src = pdf_path(&root, &main)?;
+                let stem = Path::new(&main).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| name.clone());
+                let dest = base.join(format!("{stem}.pdf"));
+                std::fs::copy(&src, &dest)
+                    .map_err(|e| AppError::io("export the PDF from", &src, e).hint("Compile the document first, then export the PDF."))?;
+                Ok(dest.display().to_string())
+            }
+            "zip" | "clean-zip" => {
+                let dest = base.join(format!("{name}.zip"));
+                archive::export_zip(Path::new(&root), &dest, kind == "clean-zip")?;
+                Ok(dest.display().to_string())
+            }
+            other => Err(AppError::new(ErrorSource::App, format!("Unknown export “{other}”"))),
+        }
     })
     .await
 }

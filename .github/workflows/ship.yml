@@ -18,6 +18,11 @@ on:
         description: "Publish the release and submit to the Store (off = stop at a draft release)"
         type: boolean
         default: true
+      play_track:
+        description: "Google Play track for the Android app (none = don't upload)"
+        type: choice
+        options: [none, internal, alpha, beta, production]
+        default: internal
 
 permissions:
   contents: write
@@ -84,6 +89,15 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.bump.outputs.tag }}
+    secrets: inherit
+
+  # Android: APK attached to the release, AAB uploaded to Google Play.
+  android:
+    needs: [bump, build]
+    uses: ./.github/workflows/android.yml
+    with:
+      tag: ${{ needs.bump.outputs.tag }}
+      play_track: ${{ inputs.play_track }}
     secrets: inherit
 
   publish:

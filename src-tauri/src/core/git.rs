@@ -170,6 +170,10 @@ fn command(root: &Path) -> Result<Command> {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
         .stdin(Stdio::null());
+    // Android: sign-ins saved in the app, in Git's credential-store format.
+    if let Some(f) = credentials_file() {
+        c.arg("-c").arg(format!("credential.helper=store --file \"{}\"", f.display()));
+    }
     hide_window(&mut c);
     Ok(c)
 }
@@ -221,6 +225,12 @@ fn explain(action: &str, stderr: &str, stdout: &str) -> AppError {
         || low.contains("the requested url returned error: 403")
         || low.contains("the requested url returned error: 401")
     {
+        if credentials_file().is_some() {
+            return e(
+                "Sign-in to the remote failed",
+                "Sign in under Git → “Accounts”: your user name and an access token (GitHub: Settings → Developer settings → Personal access tokens, with access to the repository's contents; Overleaf: the Git token from your account settings). Then try again.",
+            );
+        }
         return e(
             "Sign-in to the remote failed",
             "On Windows, install “Git for Windows” — its Git Credential Manager opens your browser to sign in to GitHub. For Overleaf, use the Git token from your Overleaf account settings. Then try again.",
@@ -783,6 +793,159 @@ pub fn abort_merge(root: &Path) -> Result<()> {
     run(root, "abort the merge", &["merge", "--abort"]).map(|_| ())
 }
 
+// ---------- Clone ----------
+
+/// Folder name Git would pick for a clone of `url`: last path segment without `.git`.
+pub fn clone_dir_name(url: &str) -> Option<String> {
+    let trimmed = url.trim().trim_end_matches('/');
+    let last = trimmed.rsplit(['/', ':']).next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    let ok = !name.is_empty() && name != "." && name != ".." && !name.contains(['\\', '\0']);
+    ok.then(|| name.to_string())
+}
+
+/// Clones `url` into a new folder under `parent`; returns the new project folder.
+pub fn clone(parent: &Path, url: &str, cancel: &GitCancel, progress: impl FnMut(GitProgress)) -> Result<PathBuf> {
+    let url = url.trim();
+    if url.is_empty() || url.contains(char::is_whitespace) || url.starts_with('-') {
+        return Err(AppError::new(ErrorSource::Git, "That doesn't look like a repository URL")
+            .hint("Paste the URL of the repository, e.g. https://github.com/you/thesis.git or https://git.overleaf.com/…"));
+    }
+    let name = clone_dir_name(url).ok_or_else(|| {
+        AppError::new(ErrorSource::Git, "Couldn't tell the repository's name from the URL")
+            .hint("Use the full URL, ending in the repository name.")
+    })?;
+    std::fs::create_dir_all(parent).map_err(|e| AppError::io("create", parent, e))?;
+    let dest = parent.join(&name);
+    if dest.exists() {
+        return Err(AppError::new(ErrorSource::Git, format!("A project named “{name}” already exists"))
+            .hint("Open it from the start screen, or rename it first and clone again."));
+    }
+    let res = run_network(parent, "clone", &["clone", "--progress", "--", url, &name], cancel, progress);
+    if let Err(e) = res {
+        // Don't leave a half-cloned folder behind.
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err(e);
+    }
+    Ok(dest)
+}
+
+// ---------- Saved sign-ins (Android) ----------
+
+/// Git's credential-store file, when the app manages sign-ins itself
+/// (Android, where there is no credential manager).
+pub fn credentials_file() -> Option<PathBuf> {
+    std::env::var_os("KERNTEX_GIT_CREDENTIALS").map(PathBuf::from)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLogin {
+    pub host: String,
+    pub username: String,
+}
+
+fn pct_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn pct_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `https://user:token@host` lines → (host, user, line).
+fn parse_store(text: &str) -> Vec<(String, String, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let rest = l.trim().strip_prefix("https://")?;
+            let (cred, host) = rest.rsplit_once('@')?;
+            let user = cred.split(':').next().unwrap_or("");
+            Some((host.trim_end_matches('/').to_lowercase(), pct_decode(user), l.trim().to_string()))
+        })
+        .collect()
+}
+
+/// Host part of a URL or a bare host name, lower-case, e.g. `github.com`.
+pub fn login_host(input: &str) -> Option<String> {
+    let s = input.trim();
+    let s = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).unwrap_or(s);
+    let s = s.rsplit_once('@').map(|(_, h)| h).unwrap_or(s);
+    let host = s.split('/').next()?.trim().to_lowercase();
+    let ok = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'));
+    ok.then_some(host)
+}
+
+pub fn logins(file: &Path) -> Vec<GitLogin> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    parse_store(&text).into_iter().map(|(host, username, _)| GitLogin { host, username }).collect()
+}
+
+/// Saves (or replaces) the sign-in for `host`. The token is only ever written
+/// to the app's private credential file, never returned to the UI.
+pub fn save_login(file: &Path, host: &str, username: &str, token: &str) -> Result<GitLogin> {
+    let host = login_host(host).ok_or_else(|| {
+        AppError::new(ErrorSource::Git, "That doesn't look like a server name")
+            .hint("Enter e.g. github.com, gitlab.com or git.overleaf.com.")
+    })?;
+    let (username, token) = (username.trim(), token.trim());
+    if username.is_empty() || token.is_empty() {
+        return Err(AppError::new(ErrorSource::Git, "User name and token are needed")
+            .hint("GitHub: your user name and a personal access token. Overleaf: user name “git” and your Git token."));
+    }
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut lines: Vec<String> = parse_store(&text).into_iter().filter(|(h, _, _)| *h != host).map(|(_, _, l)| l).collect();
+    lines.push(format!("https://{}:{}@{host}", pct_encode(username), pct_encode(token)));
+    write_store(file, &lines)?;
+    Ok(GitLogin { host, username: username.to_string() })
+}
+
+pub fn remove_login(file: &Path, host: &str) -> Result<()> {
+    let host = host.trim().to_lowercase();
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let lines: Vec<String> = parse_store(&text).into_iter().filter(|(h, _, _)| *h != host).map(|(_, _, l)| l).collect();
+    write_store(file, &lines)
+}
+
+fn write_store(file: &Path, lines: &[String]) -> Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| AppError::io("create", dir, e))?;
+    }
+    let mut body = lines.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, body).map_err(|e| AppError::io("save", &tmp, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, file).map_err(|e| AppError::io("save", file, e))
+}
+
 /// Runs a pull/push with progress lines and cancellation.
 fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut progress: impl FnMut(GitProgress)) -> Result<()> {
     let mut c = command(root)?;
@@ -824,8 +987,12 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
     let out = t_out.join().unwrap_or_default();
     let status = cancel.child.lock().unwrap().take().map(|mut ch| ch.wait());
     if cancel.canceled.swap(false, Ordering::SeqCst) {
-        return Err(AppError::new(ErrorSource::Git, format!("{} canceled", if op == "pull" { "Pull" } else { "Push" }))
-            .hint("Nothing was lost. Try again whenever you like."));
+        let what = match op {
+            "pull" => "Pull",
+            "clone" => "Cloning",
+            _ => "Push",
+        };
+        return Err(AppError::new(ErrorSource::Git, format!("{what} canceled")).hint("Nothing was lost. Try again whenever you like."));
     }
     match status {
         Some(Ok(s)) if s.success() => Ok(()),

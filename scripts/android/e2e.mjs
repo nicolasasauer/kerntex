@@ -1,0 +1,391 @@
+// End-to-end test of the Android app on an emulator or device.
+//
+//   node scripts/android/e2e.mjs [--out e2e-out] [--package io.github.nicolasasauer.kerntex]
+//
+// Needs: adb on PATH with one device, the app installed from a build with
+// the `e2e` Cargo feature (WebView debugging on), and `playwright-core`
+// (`npm i --no-save playwright-core`).
+//
+// The script starts the app, connects to its WebView through the Chrome
+// DevTools Protocol and drives the real Rust backend through Tauri's IPC:
+// it creates every project from tests/android/projects/, compiles it with the
+// bundled Tectonic (LaTeX) or Typst, checks the result against the project's
+// expect.json, and exercises Git (init, commit, clone over HTTPS), spell
+// checking and exports. PDFs, screenshots, logs and a report land in --out.
+
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, appendFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const args = process.argv.slice(2);
+const opt = (name, def) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : def;
+};
+const OUT = path.resolve(opt("out", "e2e-out"));
+const PKG = opt("package", "io.github.nicolasasauer.kerntex");
+const ONLY = opt("only", "");
+mkdirSync(OUT, { recursive: true });
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright-core");
+
+const adb = (...a) => execFileSync("adb", a, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
+const adbBin = (...a) => execFileSync("adb", a, { maxBuffer: 64 * 1024 * 1024 });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const results = [];
+let failures = 0;
+function record(name, ok, detail = "", ms = 0) {
+  results.push({ name, ok, detail, ms });
+  if (!ok) failures++;
+  console.log(`${ok ? "✔" : "✖"} ${name}${ms ? ` (${(ms / 1000).toFixed(1)} s)` : ""}${detail ? ` — ${detail}` : ""}`);
+}
+
+async function screenshot(name) {
+  try {
+    writeFileSync(path.join(OUT, `${name}.png`), adbBin("exec-out", "screencap", "-p"));
+  } catch (e) {
+    console.log(`(screenshot ${name} failed: ${e.message})`);
+  }
+}
+
+// ---------- Start the app and attach to its WebView ----------
+
+async function connect() {
+  adb("shell", "am", "force-stop", PKG);
+  adb("shell", "am", "start", "-W", "-n", `${PKG}/.MainActivity`);
+  let pid = "";
+  for (let i = 0; i < 60 && !pid; i++) {
+    await sleep(1000);
+    try {
+      pid = adb("shell", "pidof", PKG);
+    } catch {}
+  }
+  if (!pid) throw new Error("the app did not start");
+  let socket = "";
+  for (let i = 0; i < 60 && !socket; i++) {
+    await sleep(1000);
+    const unix = adb("shell", "cat", "/proc/net/unix");
+    socket = unix.split("\n").map((l) => l.trim().split(/\s+/).pop()).find((s) => s?.startsWith(`@webview_devtools_remote_${pid}`))?.slice(1) ?? "";
+  }
+  if (!socket) throw new Error("WebView debugging socket not found (was the app built with the e2e feature?)");
+  try {
+    adb("forward", "--remove", "tcp:9333");
+  } catch {}
+  adb("forward", "tcp:9333", `localabstract:${socket}`);
+  const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
+  let page;
+  for (let i = 0; i < 30 && !page; i++) {
+    page = browser.contexts().flatMap((c) => c.pages())[0];
+    if (!page) await sleep(1000);
+  }
+  if (!page) throw new Error("no page in the WebView");
+  await page.waitForFunction(() => "__TAURI_INTERNALS__" in window, null, { timeout: 60_000 });
+  return { browser, page };
+}
+
+const { browser, page } = await connect();
+page.setDefaultTimeout(20 * 60_000);
+await sleep(2000);
+await screenshot("01-start");
+
+/** Calls a Tauri command; rejects with the AppError's title and hint. */
+async function invoke(cmd, payload = {}, options) {
+  return page.evaluate(
+    async ([cmd, payload, options, raw]) => {
+      try {
+        const body = raw ? new Uint8Array(raw) : payload;
+        const r = await window.__TAURI_INTERNALS__.invoke(cmd, body, options);
+        if (r instanceof ArrayBuffer) return { ok: true, bytes: r.byteLength, head: Array.from(new Uint8Array(r.slice(0, 5))), b64: null };
+        return { ok: true, value: r };
+      } catch (e) {
+        return { ok: false, error: e };
+      }
+    },
+    [cmd, payload, options ?? null, options?.raw ?? null],
+  ).then((r) => {
+    if (!r.ok) {
+      const e = r.error;
+      const msg = typeof e === "object" && e ? [e.title, e.detail, e.hint].filter(Boolean).join(" | ") : String(e);
+      throw new Error(`${cmd}: ${msg}`);
+    }
+    return r.bytes !== undefined ? r : r.value;
+  });
+}
+
+/** Fetches a binary command result (ArrayBuffer) as a Node Buffer. */
+async function invokeBytes(cmd, payload) {
+  const b64 = await page.evaluate(
+    async ([cmd, payload]) => {
+      const r = await window.__TAURI_INTERNALS__.invoke(cmd, payload);
+      const u = new Uint8Array(r);
+      let s = "";
+      for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+      return btoa(s);
+    },
+    [cmd, payload],
+  );
+  return Buffer.from(b64, "base64");
+}
+
+async function step(name, fn) {
+  const t = Date.now();
+  try {
+    const detail = await fn();
+    record(name, true, typeof detail === "string" ? detail : "", Date.now() - t);
+    return true;
+  } catch (e) {
+    record(name, false, e.message.slice(0, 600), Date.now() - t);
+    return false;
+  }
+}
+
+// ---------- Environment ----------
+
+let info;
+await step("platform info", async () => {
+  info = await invoke("platform_info");
+  if (!info.mobile) throw new Error("platform_info.mobile is false");
+  return info.projectsDir;
+});
+
+await step("bundled engines", async () => {
+  const e = await invoke("detect_engines");
+  if (!e.tectonic) throw new Error("Tectonic not found — libtectonic.so missing from the APK?");
+  return `${e.tectonicVersion} · Typst ${e.typstVersion}`;
+});
+
+const P = info?.projectsDir ?? "";
+
+// ---------- Projects from tests/android/projects ----------
+
+function png(w, h, rgb = [200, 40, 40]) {
+  // Minimal valid PNG (no external dependency).
+  const zlib = require("node:zlib");
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const rows = [];
+  for (let y = 0; y < h; y++) rows.push(Buffer.from([0, ...Array.from({ length: w }, () => rgb).flat()]));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+}
+
+function walk(dir, base = dir) {
+  return readdirSync(dir).flatMap((n) => {
+    const p = path.join(dir, n);
+    return statSync(p).isDirectory() ? walk(p, base) : [path.relative(base, p).split(path.sep).join("/")];
+  });
+}
+
+const corpus = path.join(root, "tests/android/projects");
+const projects = readdirSync(corpus).filter((n) => !ONLY || n.includes(ONLY)).sort();
+const pdfDir = path.join(OUT, "pdf");
+mkdirSync(pdfDir, { recursive: true });
+
+// LaTeX first: the very first Tectonic run downloads the package index and format.
+for (const name of [...projects.filter((p) => p.startsWith("latex")), ...projects.filter((p) => !p.startsWith("latex"))]) {
+  const dir = path.join(corpus, name);
+  const expect = JSON.parse(readFileSync(path.join(dir, "expect.json"), "utf8"));
+  const rootDir = `${P}/e2e-${name}`;
+  const ok = await step(`${name}: create`, async () => {
+    for (const f of walk(dir).filter((f) => f !== "expect.json")) {
+      await invoke("write_file", { root: P, path: `e2e-${name}/${f}`, content: readFileSync(path.join(dir, f), "utf8"), expected: null });
+    }
+    for (const [rel] of Object.entries(expect.binary ?? {})) {
+      const sub = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+      if (sub) await invoke("create_dir", { root: rootDir, path: sub }).catch(() => {});
+      await invoke("upload_file", {}, { raw: [...png(16, 16)], headers: { "x-root": encodeURIComponent(rootDir), "x-dir": encodeURIComponent(sub), "x-name": encodeURIComponent(rel.split("/").pop()) } });
+    }
+  });
+  if (!ok) continue;
+  let proj;
+  await step(`${name}: open`, async () => {
+    proj = await invoke("open_project", { root: rootDir });
+    if (proj.mainFile !== expect.main) throw new Error(`main file detected as ${proj.mainFile}, expected ${expect.main}`);
+    return proj.mainFile;
+  });
+  for (const run of [1, 2]) {
+    if (run === 2 && !expect.ok) break;
+    await step(`${name}: compile${run === 2 ? " (again, cached)" : ""}`, async () => {
+      const r = await invoke("compile", { request: { root: rootDir, mainFile: expect.main, engine: "tectonic", flavor: "xelatex" } });
+      const errors = r.diagnostics.filter((d) => d.severity === "error");
+      writeFileSync(path.join(OUT, `${name}.log`), r.log ?? "");
+      if (expect.ok) {
+        if (!r.ok) throw new Error(`failed: ${errors.map((d) => `${d.file ?? ""}:${d.line ?? ""} ${d.message}`).join("; ").slice(0, 400)}`);
+        const pdf = await invokeBytes("read_pdf", { root: rootDir, mainFile: expect.main });
+        if (pdf.subarray(0, 4).toString() !== "%PDF") throw new Error("output is not a PDF");
+        writeFileSync(path.join(pdfDir, `${name}.pdf`), pdf);
+        return `${r.engineLabel}, ${(pdf.length / 1024).toFixed(0)} KB PDF, ${r.diagnostics.length} messages`;
+      }
+      if (r.ok) throw new Error("compiled, but an error was expected");
+      if (expect.errorLine && !errors.some((d) => d.line === expect.errorLine)) {
+        throw new Error(`no error on line ${expect.errorLine}: ${JSON.stringify(errors.map((d) => [d.line, d.message]))}`);
+      }
+      return `error reported: ${errors[0]?.message ?? "?"} (line ${errors[0]?.line ?? "?"})`;
+    });
+  }
+}
+
+// ---------- Built-in templates ----------
+
+for (const template of ["article", "report", "beamer", "letter", "blank", "typstArticle", "typstReport", "typstSlides", "typstLetter", "typstBlank"]) {
+  if (ONLY) break;
+  await step(`template ${template}: create & compile`, async () => {
+    const rootDir = await invoke("new_project", { parent: P, name: `e2e-template-${template}`, template });
+    const proj = await invoke("open_project", { root: rootDir });
+    const r = await invoke("compile", { request: { root: rootDir, mainFile: proj.mainFile, engine: "tectonic", flavor: "xelatex" } });
+    if (!r.ok) throw new Error(r.diagnostics.filter((d) => d.severity === "error").map((d) => d.message).join("; ").slice(0, 400));
+    return proj.mainFile;
+  });
+}
+
+await step("welcome projects", async () => {
+  const a = await invoke("welcome_project", { fresh: true });
+  const b = await invoke("typst_welcome_project", { fresh: true });
+  for (const rootDir of [a, b]) {
+    const proj = await invoke("open_project", { root: rootDir });
+    const r = await invoke("compile", { request: { root: rootDir, mainFile: proj.mainFile, engine: "tectonic", flavor: "xelatex" } });
+    if (!r.ok) throw new Error(`${proj.name}: ${r.diagnostics.map((d) => d.message).join("; ").slice(0, 300)}`);
+  }
+});
+
+// ---------- Editor services ----------
+
+await step("spell check (German)", async () => {
+  const rootDir = `${P}/e2e-latex-german-babel`;
+  const r = await invoke("spell_check", { root: rootDir, path: "main.tex", text: "\\section{Einführung}\nDas ist ein Tesst mit Fehlern.", mainFile: "main.tex", fallback: null });
+  const words = (r.issues ?? r.words ?? r.misspelled ?? []).map((w) => w.word ?? w);
+  return `language ${r.language ?? "?"}, flagged: ${JSON.stringify(words).slice(0, 100)}`;
+});
+
+await step("export PDF and ZIP for sharing", async () => {
+  const rootDir = `${P}/e2e-latex-article-math`;
+  const pdf = await invoke("export_for_share", { root: rootDir, mainFile: "main.tex", kind: "pdf" });
+  const zip = await invoke("export_for_share", { root: rootDir, mainFile: "main.tex", kind: "clean-zip" });
+  return `${pdf.split("/").pop()}, ${zip.split("/").pop()}`;
+});
+
+// ---------- Git ----------
+
+await step("git: bundled git runs", async () => {
+  const st = await invoke("git_status", { root: `${P}/e2e-typst-basic` });
+  if (!st.gitVersion) throw new Error("git --version failed — libgit.so missing or not executable");
+  return st.gitVersion;
+});
+
+await step("git: init, identity, commit", async () => {
+  const rootDir = `${P}/e2e-typst-basic`;
+  await invoke("git_init", { root: rootDir });
+  await invoke("git_set_identity", { root: rootDir, name: "KernTeX Test", email: "test@example.com" });
+  const msg = await invoke("git_suggest_message", { root: rootDir });
+  const c = await invoke("git_commit", { root: rootDir, message: msg || "Initial commit" });
+  const st = await invoke("git_status", { root: rootDir });
+  if (!st.hasCommits || st.changes.length) throw new Error(`status after commit: ${JSON.stringify(st).slice(0, 300)}`);
+  await invoke("write_file", { root: rootDir, path: "main.typ", content: "= Changed\n", expected: null });
+  const diff = await invoke("git_diff", { root: rootDir, path: "main.typ", oldPath: null });
+  if (!diff.includes("+= Changed")) throw new Error("diff misses the change");
+  return `${c.hash} “${c.subject}”`;
+});
+
+await step("git: sign-in store", async () => {
+  await invoke("git_save_login", { host: "https://example.com/x.git", username: "user@example", token: "t0k:en/+" });
+  const list = await invoke("git_logins");
+  if (!list.some((l) => l.host === "example.com" && l.username === "user@example")) throw new Error(JSON.stringify(list));
+  await invoke("git_remove_login", { host: "example.com" });
+  return "saved and removed";
+});
+
+await step("git: clone over HTTPS", async () => {
+  const dest = await invoke("git_clone", { url: "https://github.com/octocat/Hello-World.git" });
+  const st = await invoke("git_status", { root: dest });
+  if (!st.repo || !st.hasCommits) throw new Error(JSON.stringify(st).slice(0, 300));
+  return `${st.branch} @ ${st.lastCommit?.hash}`;
+});
+
+await step("projects list and delete", async () => {
+  const list = await invoke("list_projects");
+  const clone = list.find((p) => p.name === "Hello-World");
+  if (!clone?.git) throw new Error("clone missing from the list");
+  await invoke("delete_project", { root: clone.root });
+  const after = await invoke("list_projects");
+  if (after.some((p) => p.name === "Hello-World")) throw new Error("still listed after delete");
+  return `${list.length} projects`;
+});
+
+// ---------- UI ----------
+
+await step("UI: start screen", async () => {
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".app"), null, { timeout: 30_000 });
+  await sleep(1500);
+  await screenshot("02-start-screen");
+});
+
+await step("UI: open a project and compile", async () => {
+  const card = page.getByText("e2e-latex-tikz-pgfplots").first();
+  await card.click({ timeout: 15_000 });
+  await sleep(3000);
+  await screenshot("03-project");
+  const compile = page.getByRole("button", { name: /compile/i }).first();
+  if (await compile.count()) await compile.click();
+  await sleep(8000);
+  await screenshot("04-compiled");
+});
+
+for (const [orientation, rot] of [["landscape", "1"], ["portrait", "0"]]) {
+  await step(`UI: ${orientation}`, async () => {
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0");
+    adb("shell", "settings", "put", "system", "user_rotation", rot);
+    await sleep(2500);
+    await screenshot(`05-${orientation}`);
+  });
+}
+
+await step("UI: dark mode", async () => {
+  adb("shell", "cmd", "uimode", "night", "yes");
+  await sleep(2500);
+  await screenshot("06-dark");
+  adb("shell", "cmd", "uimode", "night", "no");
+});
+
+// ---------- Report ----------
+
+await browser.close().catch(() => {});
+const lines = [
+  `## KernTeX Android end-to-end test`,
+  ``,
+  `${results.length - failures} of ${results.length} checks passed.`,
+  ``,
+  `| | Check | Time | Detail |`,
+  `|---|---|---|---|`,
+  ...results.map((r) => `| ${r.ok ? "✅" : "❌"} | ${r.name} | ${r.ms ? (r.ms / 1000).toFixed(1) + " s" : ""} | ${r.detail.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`),
+];
+writeFileSync(path.join(OUT, "report.md"), lines.join("\n") + "\n");
+writeFileSync(path.join(OUT, "report.json"), JSON.stringify(results, null, 2));
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+console.log(`\n${results.length - failures}/${results.length} passed`);
+process.exit(failures ? 1 : 0);

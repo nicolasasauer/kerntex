@@ -15,6 +15,11 @@ rust-version = "1.92"
 name = "kerntex_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Android end-to-end tests (scripts/android/e2e.mjs) drive the WebView over
+# the DevTools protocol; only test builds enable this.
+e2e = ["tauri/devtools"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -27,7 +32,6 @@ serde_json = "1"
 # Reading `.synctex.gz` (core/synctex.rs); already in the tree through `zip`.
 flate2 = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-trash = "5"
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 spellbook = "0.4"
 typst = "0.15.1"
@@ -42,6 +46,15 @@ kerntex-mcp = { path = "mcp-proxy" }
 interprocess = { version = "2.4", features = ["tokio"] }
 schemars = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# Android has no system trash; core::project keeps its own (see trash_dir).
+trash = "5"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Typst's package downloader uses native-tls, which is OpenSSL on Android;
+# Android has no system OpenSSL to link, so build it in.
+openssl = { version = "0.10", features = ["vendored"] }
 
 [target.'cfg(windows)'.dependencies]
 # The TeX engine's AppContainer sandbox (core/sandbox.rs).
