@@ -10,7 +10,7 @@
   import { api, copyText, toAppError } from "../lib/api";
   import { settings } from "../lib/settings.svelte";
   import { toast, toastError } from "../lib/toasts.svelte";
-  import { mcp, loadSetup, disconnectAgents, describeActivity, agentName } from "../lib/mcp.svelte";
+  import { mcp, loadSetup, disconnectAgents, describeActivity, agentName, agentSessions } from "../lib/mcp.svelte";
 
   onMount(() => {
     loadSetup();
@@ -143,6 +143,11 @@
           </span>
           <button class="btn danger" onclick={disconnectAgents}><Unplug size={14} /> Disconnect</button>
         </div>
+        {#if agentSessions()}
+          <p class="muted breakdown">
+            {agentSessions()}. Every open chat or session of an assistant app connects on its own, even while it's idle. Disconnect ends all of them.
+          </p>
+        {/if}
       {:else}
         <p class="muted">
           No assistant connected. After connecting, open your assistant and ask, for example: “Compile my document in KernTeX and fix the errors.”
@@ -265,6 +270,11 @@
     align-items: center;
     font-weight: 600;
     color: var(--success);
+  }
+  .breakdown {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
   }
   .connected.blocked {
     color: var(--text-muted);

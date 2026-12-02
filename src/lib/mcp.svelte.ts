@@ -38,11 +38,34 @@ export function describeActivity(a: McpActivity): string {
   return a.tool === "compile" || a.tool === "cancel_compile" ? `${label} (${a.detail})` : `${label} ${a.detail}`;
 }
 
-/** Name of the first connected agent, e.g. "Claude Code". */
-export function agentName(): string {
+/** The backend's name for a connection whose program hasn't introduced itself yet. */
+const UNNAMED = "AI assistant";
+
+/** The connected programs, e.g. ["Claude Code", "Cursor"]. Every chat or session of a program connects on its own, so one program often has several connections. */
+function agentNames(): string[] {
   const names = [...new Set(mcp.clients.map((c) => c.name))];
-  if (names.length === 0) return "";
-  return names.length === 1 ? names[0] : `${names.length} AI assistants`;
+  const known = names.filter((n) => n !== UNNAMED);
+  return known.length > 0 ? known : names;
+}
+
+/** Short label for the toolbar: "Claude Code", "Claude Code and Cursor", or "3 AI assistants". */
+export function agentName(): string {
+  const names = agentNames();
+  if (names.length <= 2) return names.join(" and ");
+  return `${names.length} AI assistants`;
+}
+
+/** How many sessions are behind the label, when that's more than one: "11 sessions (claude-code ×9, Claude ×2)". */
+export function agentSessions(): string {
+  const n = mcp.clients.length;
+  if (n < 2) return "";
+  const counts = new Map<string, number>();
+  for (const c of mcp.clients) {
+    const name = c.name === UNNAMED ? "not identified yet" : c.name;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const parts = [...counts].map(([name, k]) => (k > 1 ? `${name} ×${k}` : name));
+  return `${n} sessions (${parts.join(", ")})`;
 }
 
 let started = false;
