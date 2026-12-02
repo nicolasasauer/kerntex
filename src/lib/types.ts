@@ -8,7 +8,7 @@ export interface AppError {
   detail: string | null;
   hint: string | null;
   /** Set for errors the UI handles specially. */
-  code?: "changedOnDisk" | "deletedOnDisk" | "synctexMissing" | "synctexUnavailable";
+  code?: "changedOnDisk" | "deletedOnDisk" | "synctexMissing";
 }
 
 /** A rectangle on a PDF page in big points (1/72 in) from its top-left corner. */

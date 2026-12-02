@@ -131,6 +131,7 @@ Typst is also a small programming language:
 / Ctrl+K: Command palette — every action, searchable.
 / AI assistants: Let Claude, Cursor or VS Code read, edit and compile this document: Ctrl+K → "AI assistants". Off until you connect one.
 / Problems panel: Click an error to jump to it; Typst marks the exact spot.
+/ PDF and source: Double-click in the PDF to jump to the source line; Ctrl+click in the editor shows that line in the PDF.
 / Packages: `#import "@preview/name:version"` — downloaded once, then cached.
 
 #bibliography("references.bib")

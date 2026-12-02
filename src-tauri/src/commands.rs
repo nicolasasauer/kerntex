@@ -11,6 +11,7 @@ use crate::core::settings::{self, ProjectSettings};
 use crate::core::spell::{self, Lang, SpellResult};
 use crate::core::synctex::{self, PdfSpot, SourceSpot};
 use crate::core::templates::{self, Template};
+use crate::core::typst_sync;
 use crate::core::watch::{self, ProjectWatcher};
 use crate::mcp::{self, Hub};
 use std::path::{Path, PathBuf};
@@ -23,7 +24,8 @@ pub struct AppState {
     pub git: GitCancel,
     /// Watches the open project for changes made outside KernTeX.
     pub watcher: Mutex<Option<ProjectWatcher>>,
-    /// Parsed SyncTeX file of the last PDF ↔ source jump.
+    /// Parsed SyncTeX file of the last PDF ↔ source jump (LaTeX; Typst keeps
+    /// the document of its last build in `core::typst_sync`).
     pub synctex: Arc<synctex::Cache>,
 }
 
@@ -83,6 +85,8 @@ pub fn watch_project(app: AppHandle, state: State<'_, AppState>, root: String) -
         return Ok(());
     }
     *slot = None;
+    // Another project: forget the kept Typst document of the previous one.
+    typst_sync::release(Some(Path::new(&root)));
     let event_root = root.clone();
     let w = watch::watch(Path::new(&root), move |changes| {
         let _ = app.emit("fs://changed", serde_json::json!({ "root": event_root, "changes": changes }));
@@ -94,6 +98,8 @@ pub fn watch_project(app: AppHandle, state: State<'_, AppState>, root: String) -
 #[tauri::command]
 pub fn unwatch_project(state: State<'_, AppState>) {
     *state.watcher.lock().unwrap() = None;
+    // The project was closed.
+    typst_sync::release(None);
 }
 
 #[tauri::command]
@@ -284,7 +290,7 @@ pub async fn synctex_forward(
     line: u32,
 ) -> Result<Option<PdfSpot>> {
     let cache = state.synctex.clone();
-    blocking(move || Ok(cache.get(Path::new(&root), &main_file)?.forward(&file, line))).await
+    blocking(move || cache.forward(Path::new(&root), &main_file, &file, line)).await
 }
 
 /// PDF → source: the line behind the point (`x`, `y` in big points from the
@@ -299,7 +305,7 @@ pub async fn synctex_backward(
     y: f64,
 ) -> Result<Option<SourceSpot>> {
     let cache = state.synctex.clone();
-    blocking(move || Ok(cache.get(Path::new(&root), &main_file)?.backward(page, x, y))).await
+    blocking(move || cache.backward(Path::new(&root), &main_file, page, x, y)).await
 }
 
 #[tauri::command]

@@ -158,7 +158,7 @@
       c.style.width = `${Math.floor(sizes[i].w * s)}px`;
       c.style.height = `${Math.floor(sizes[i].h * s)}px`;
       c.dataset.index = String(i);
-      if (!ws.isTypst) c.title = "Double-click to show the source line";
+      c.title = "Double-click to show the source line";
       c.appendChild(document.createElement("canvas"));
       next.appendChild(c);
       boxes.push(c);
@@ -260,7 +260,7 @@
   function onDblClick(e: MouseEvent) {
     const target = e.target as HTMLElement;
     const page = target.closest<HTMLDivElement>(".page");
-    if (!page || target.closest(".pdflink") || ws.isTypst) return;
+    if (!page || target.closest(".pdflink")) return;
     const i = Number(page.dataset.index);
     const r = page.getBoundingClientRect();
     const raw = unrotated[i];
