@@ -32,7 +32,9 @@
       "nsis",
       "msi",
       "appimage",
-      "deb"
+      "deb",
+      "app",
+      "dmg"
     ],
     "category": "Productivity",
     "shortDescription": "A fast, modern, local LaTeX editor",
@@ -42,6 +44,7 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.ico",
+      "icons/icon.icns",
       "icons/icon.png"
     ],
     "windows": {
@@ -53,6 +56,10 @@
       "deb": {
         "depends": []
       }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
     }
   }
 }

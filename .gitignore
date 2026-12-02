@@ -4,4 +4,6 @@ src-tauri/target/
 src-tauri/gen/
 src-tauri/binaries/
 *.log
+# TeX logs that tests read
+!src-tauri/src/core/testdata/**/*.log
 .DS_Store

@@ -34,7 +34,7 @@
   --pressed: rgba(30, 40, 60, 0.11);
   --selection: #d4defc;
   --selection-match: #e8edfd;
-  --active-line: #f6f8fc;
+  --active-line: rgba(30, 80, 180, 0.04); /* translucent: CodeMirror draws the selection behind the line */
   --bracket-match: #dfe6fb;
   --search-match: #ffe8a3;
   --search-match-selected: #ffd25e;
@@ -89,7 +89,7 @@
   --pressed: rgba(255, 255, 255, 0.11);
   --selection: #2f3c66;
   --selection-match: #29314a;
-  --active-line: #1c212a;
+  --active-line: rgba(148, 177, 234, 0.04); /* translucent: CodeMirror draws the selection behind the line */
   --bracket-match: #2e3756;
   --search-match: #5a4a16;
   --search-match-selected: #806614;

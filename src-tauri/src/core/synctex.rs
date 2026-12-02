@@ -29,7 +29,8 @@ use std::time::SystemTime;
 /// Scaled points (TeX's unit) per PDF big point: 65536 · 72.27 / 72.
 const SP_PER_BP: f64 = 65_781.76;
 
-/// A rectangle on a PDF page, in big points from the page's top-left corner.
+/// A rectangle on a PDF page, in big points from the page's top-left corner,
+/// before the viewer applies the page's `/Rotate` (if any).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PdfRect {
@@ -91,6 +92,8 @@ struct Node {
     depth: f64,
     /// Index of the enclosing box on the same page.
     parent: Option<usize>,
+    /// Index into `Page::turned` if this node sits in a turned box.
+    turn: Option<usize>,
 }
 
 impl Node {
@@ -126,6 +129,101 @@ impl Node {
 struct Page {
     number: u32,
     nodes: Vec<Node>,
+    /// Boxes TeX turned by 90° (the `landscape` environment of lscape and
+    /// pdflscape). SyncTeX records their contents as if they weren't turned,
+    /// so those coordinates lie beside the page; `Turn` maps them back.
+    turned: Vec<Turn>,
+}
+
+/// A box turned 90° counterclockwise around its reference point (left
+/// edge, baseline), the way `\rotatebox{90}` turns it.
+#[derive(Debug, Clone, Copy)]
+struct Turn {
+    /// The turned box.
+    root: usize,
+    x: f64,
+    y: f64,
+}
+
+impl Turn {
+    /// From SyncTeX's unturned coordinates to the page.
+    fn rect(&self, r: PdfRect) -> PdfRect {
+        PdfRect { x: self.x + r.y - self.y, y: self.y + self.x - r.x - r.width, width: r.height, height: r.width }
+    }
+
+    /// From the page to SyncTeX's unturned coordinates.
+    fn point(&self, x: f64, y: f64) -> (f64, f64) {
+        (self.x + self.y - y, x - self.x + self.y)
+    }
+}
+
+impl Page {
+    /// Where node `n` is on the page.
+    fn rect(&self, n: &Node) -> PdfRect {
+        match n.turn {
+            Some(t) => self.turned[t].rect(n.rect()),
+            None => n.rect(),
+        }
+    }
+
+    /// Finds the boxes lscape turned and marks every node inside them.
+    ///
+    /// `landscape` typesets its contents in a box as wide as the text is
+    /// high and as high as the text is wide, and turns it at the right edge
+    /// of the text block. SyncTeX doesn't record the turn, so that box
+    /// starts exactly where its enclosing text block ends and has the
+    /// block's size with width and height swapped. Nothing else is laid
+    /// out like that (margin notes start beyond the edge and keep their
+    /// own size).
+    fn find_turned(&mut self) {
+        const EPS: f64 = 0.5;
+        for i in 0..self.nodes.len() {
+            let n = &self.nodes[i];
+            if n.kind.is_leaf() || n.width <= 0.0 || self.nodes[i].turn.is_some() {
+                continue;
+            }
+            if let Some(t) = n.parent.and_then(|p| self.nodes[p].turn) {
+                self.nodes[i].turn = Some(t);
+                continue;
+            }
+            // The text block: the nearest enclosing box with a size.
+            let mut cur = n.parent;
+            let block = loop {
+                let Some(p) = cur else { break None };
+                let b = &self.nodes[p];
+                if b.width > 0.0 && b.height + b.depth > 0.0 {
+                    break Some(b);
+                }
+                cur = b.parent;
+            };
+            let Some(b) = block else { continue };
+            let turned = (n.x - (b.x + b.width)).abs() < EPS
+                && (n.width - (b.height + b.depth)).abs() < EPS
+                && (n.height + n.depth - b.width).abs() < EPS;
+            if turned {
+                self.turned.push(Turn { root: i, x: n.x, y: n.y });
+                self.nodes[i].turn = Some(self.turned.len() - 1);
+            }
+        }
+        // Leaves (and boxes skipped above) inherit their box's turn; parents
+        // come before their children.
+        for i in 0..self.nodes.len() {
+            if self.nodes[i].turn.is_none() {
+                self.nodes[i].turn = self.nodes[i].parent.and_then(|p| self.nodes[p].turn);
+            }
+        }
+    }
+
+    /// A point on the page in SyncTeX's coordinates.
+    fn unturn(&self, x: f64, y: f64) -> (f64, f64) {
+        for t in &self.turned {
+            let r = t.rect(self.nodes[t.root].rect());
+            if x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height {
+                return t.point(x, y);
+            }
+        }
+        (x, y)
+    }
 }
 
 /// A parsed SyncTeX file.
@@ -283,11 +381,12 @@ impl SyncTex {
             let rest = &line[first.len_utf8()..];
             match first {
                 '{' => {
-                    page = Some(Page { number: rest.trim().parse().unwrap_or(out.pages.len() as u32 + 1), nodes: Vec::new() });
+                    page = Some(Page { number: rest.trim().parse().unwrap_or(out.pages.len() as u32 + 1), ..Page::default() });
                     stack.clear();
                 }
                 '}' => {
-                    if let Some(p) = page.take() {
+                    if let Some(mut p) = page.take() {
+                        p.find_turned();
                         out.pages.push(p);
                     }
                     stack.clear();
@@ -317,6 +416,7 @@ impl SyncTex {
                         height: scale.len(h),
                         depth: scale.len(d),
                         parent: stack.last().copied(),
+                        turn: None,
                     });
                     if matches!(first, '[' | '(') {
                         stack.push(p.nodes.len() - 1);
@@ -325,7 +425,8 @@ impl SyncTex {
                 _ => {} // `!` byte offsets, forms (`<`, `>`, `f`) and future records
             }
         }
-        if let Some(p) = page.take() {
+        if let Some(mut p) = page.take() {
+            p.find_turned();
             out.pages.push(p);
         }
         out
@@ -381,10 +482,10 @@ impl SyncTex {
                 let (rect, text) = match line_box(page, n) {
                     Some(b) => {
                         let r = b.rect();
-                        (r, n.kind.is_leaf() && n.x < r.x + r.width - 0.5)
+                        (page.rect(b), n.kind.is_leaf() && n.x < r.x + r.width - 0.5)
                     }
                     None if n.kind == Kind::VBox => continue,
-                    None => (n.rect(), true),
+                    None => (page.rect(n), true),
                 };
                 match boxes.iter_mut().find(|(b, _)| close(b, &rect)) {
                     Some((_, t)) => *t |= text,
@@ -397,7 +498,7 @@ impl SyncTex {
             let mut boxes: Vec<PdfRect> = boxes.into_iter().map(|(b, _)| b).collect();
             if boxes.is_empty() {
                 // Only vertical boxes (e.g. a float): use them after all.
-                boxes = hits.iter().map(|n| n.rect()).collect();
+                boxes = hits.iter().map(|n| page.rect(n)).collect();
             }
             // Empty placeholder boxes (header, footer) only if there is nothing else.
             if boxes.iter().any(|b| b.width > 0.0 && b.height > 0.0) {
@@ -412,6 +513,7 @@ impl SyncTex {
     /// The source line behind the point (x, y) on `page` (1-based).
     pub fn backward(&self, page: u32, x: f64, y: f64) -> Option<SourceSpot> {
         let page = self.pages.iter().find(|p| p.number == page)?;
+        let (x, y) = page.unturn(x, y);
         let known = |n: &Node| n.line > 0 && self.files.contains_key(&n.tag);
 
         // The text line under the pointer: the smallest horizontal box
@@ -785,6 +887,71 @@ mod tests {
         let p = |file: &str, line| s.forward(file, line).unwrap().page;
         assert_eq!(p("main.tex", 3), p("chapters/intro.tex", 1));
         assert!(p("chapters/appendix.tex", 1) > p("chapters/intro.tex", 1));
+    }
+
+    /// Sources in `testdata/synctex/landscape-project/`: a `pdflscape`
+    /// landscape page between two portrait pages, and a margin note.
+    /// Made like the fixtures above, with latexmk 4.83 + pdfLaTeX (TeX Live 2023).
+    const LANDSCAPE_LATEXMK: &[u8] = include_bytes!("testdata/synctex/landscape-latexmk.synctex.gz");
+
+    fn landscape_latexmk() -> SyncTex {
+        SyncTex::parse(&gunzip(LANDSCAPE_LATEXMK), Path::new("/tmp/synctex/landscape"))
+    }
+
+    fn contains(b: &PdfRect, x: f64, y: f64) -> bool {
+        x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height
+    }
+
+    #[test]
+    fn turn_maps_rectangles_and_points_back_and_forth() {
+        let t = Turn { root: 0, x: 400.0, y: 600.0 };
+        // A line 200 bp long, 10 high, starting at the turn's reference point.
+        let r = t.rect(PdfRect { x: 400.0, y: 590.0, width: 200.0, height: 10.0 });
+        assert_eq!(r, PdfRect { x: 390.0, y: 400.0, width: 10.0, height: 200.0 });
+        for (x, y) in [(395.0, 450.0), (390.0, 400.0), (400.0, 600.0)] {
+            let (ux, uy) = t.point(x, y);
+            let back = t.rect(PdfRect { x: ux, y: uy, width: 0.0, height: 0.0 });
+            assert!((back.x - x).abs() < 1e-9 && (back.y - y).abs() < 1e-9, "({x}, {y}) → ({ux}, {uy}) → {back:?}");
+        }
+    }
+
+    /// Positions are where pdf.js finds the text in the PDF latexmk wrote,
+    /// in big points from the top-left corner of the unrotated page (the
+    /// landscape page carries `/Rotate 90`; the viewer turns it).
+    #[test]
+    fn landscape_pages_map_to_where_the_text_is() {
+        let s = landscape_latexmk();
+        assert!(s.pages[0].turned.is_empty(), "a margin note is not a turned box");
+        assert_eq!(s.pages[1].turned.len(), 1);
+        assert!(s.pages[2].turned.is_empty());
+
+        // (line, page, where its first glyph starts on the baseline)
+        let cases = [(5, 1, (133.8, 156.6)), (9, 2, (165.6, 672.7)), (11, 2, (177.5, 657.8)), (15, 3, (133.8, 156.6))];
+        for (line, page, (gx, gy)) in cases {
+            let spot = s.forward("main.tex", line).unwrap();
+            assert_eq!((spot.page, spot.line), (page, line));
+            let b = spot.boxes[0];
+            assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= 612.0 && b.y + b.height <= 792.0, "line {line} off the page: {b:?}");
+            if page == 2 {
+                // Turned text runs upwards: a tall, narrow box; the glyph's
+                // baseline crosses it, and the line starts below the glyph
+                // (paragraph indent) or at it.
+                assert!(b.height > 5.0 * b.width, "line {line}: {b:?}");
+                assert!(gx > b.x && gx < b.x + b.width, "line {line}: {b:?}");
+                assert!(gy <= b.y + b.height + 0.5 && gy > b.y + b.height - 20.0, "line {line}: {b:?}");
+            } else {
+                assert!(contains(&b, gx + 5.0, gy - 2.0), "line {line}: {b:?}");
+            }
+            let back = s.backward(page, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap();
+            assert_eq!(back, SourceSpot { file: "main.tex".into(), line }, "round trip of line {line}");
+        }
+
+        // A click on the glyph that pdf.js found goes to its line.
+        assert_eq!(s.backward(2, 165.6 - 3.0, 672.7 - 40.0).unwrap().line, 9);
+        assert_eq!(s.backward(2, 177.5 - 3.0, 657.8 - 40.0).unwrap().line, 11);
+        // The heading on the landscape page.
+        let h = s.forward("main.tex", 8).unwrap();
+        assert!(contains(&h.boxes[0], 143.7 - 3.0, 648.5 - 10.0), "{:?}", h.boxes);
     }
 
     #[test]

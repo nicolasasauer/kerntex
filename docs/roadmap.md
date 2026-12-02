@@ -23,7 +23,8 @@ All tracked as [GitHub issues](https://github.com/nicolasasauer/kerntex/issues),
 - **Microsoft Store** — MSIX package is built by the release workflow; see [docs/microsoft-store.md](microsoft-store.md)
 - **Android / tablet** — same app on Android tablets and phones (Tauri 2 supports Android). Goal: **compile on the device**, so no server is required. A self-hosted server (the v0.4 relay) is an optional extra for syncing and for devices that can't compile locally — never a requirement, and never a server you don't control.
 - **Typst** — stage 1 done (built-in compiler, templates, Typst tour, highlighting, exact error positions, `@`/`#` completion, jumping between PDF and source (#49)). Stage 2: completion and tooltips from Typst's own IDE support, live preview while typing (#16)
-- **Later** — macOS, code signing, auto-update
+- **macOS** — `.dmg` for Apple Silicon and Intel from the release workflow (#15); not notarized until code signing is decided (#17)
+- **Later** — code signing, auto-update
 
 ## Done since v0.1 planning
 
