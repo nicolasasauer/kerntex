@@ -3,6 +3,7 @@
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import { ws } from "../lib/workspace.svelte";
   import { revealInFolder, openUrl } from "../lib/api";
+  import { platform } from "../lib/platform.svelte";
   import { loadedPackages, PACKAGE_INFO } from "../lib/latex/packages";
   import type { PackageRef } from "../lib/types";
 
@@ -74,9 +75,9 @@
       <div class="fact">
         <span class="k">Files</span>
         <span class="v links">
-          {#if d.outDir}{@const out = d.outDir}<button class="link" onclick={() => revealInFolder(out)}><FolderSearch size={13} /> Output folder</button>{/if}
-          {#if d.logPath}{@const lp = d.logPath}<button class="link" onclick={() => revealInFolder(lp)}><FolderSearch size={13} /> Full .log file</button>{/if}
-          {#if ws.engine === "tectonic" && ws.engines?.tectonicCacheDir}{@const cd = ws.engines.tectonicCacheDir}<button class="link" onclick={() => revealInFolder(cd)} title={cd}><FolderSearch size={13} /> Tectonic package cache</button>{/if}
+          {#if platform.mobile}{:else if d.outDir}{@const out = d.outDir}<button class="link" onclick={() => revealInFolder(out)}><FolderSearch size={13} /> Output folder</button>{/if}
+          {#if platform.mobile}{:else if d.logPath}{@const lp = d.logPath}<button class="link" onclick={() => revealInFolder(lp)}><FolderSearch size={13} /> Full .log file</button>{/if}
+          {#if !platform.mobile && ws.engine === "tectonic" && ws.engines?.tectonicCacheDir}{@const cd = ws.engines.tectonicCacheDir}<button class="link" onclick={() => revealInFolder(cd)} title={cd}><FolderSearch size={13} /> Tectonic package cache</button>{/if}
         </span>
       </div>
       {#if d.enginePath}<div class="fact"><span class="k">Engine binary</span><span class="v mono small">{d.enginePath}</span></div>{/if}

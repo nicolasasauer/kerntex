@@ -83,6 +83,11 @@ const media = typeof window !== "undefined" ? window.matchMedia("(prefers-color-
 let systemDark = $state(media?.matches ?? false);
 media?.addEventListener("change", (e) => (systemDark = e.matches));
 
+/** Android reports its dark mode itself (the WebView may not follow it). */
+export function setSystemDark(dark: boolean) {
+  systemDark = dark;
+}
+
 export function effectiveTheme(): "light" | "dark" {
   return settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
 }

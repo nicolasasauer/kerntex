@@ -1,0 +1,23 @@
+\documentclass[paper=a5,parskip=half]{scrreprt}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{xcolor}
+\usepackage[colorlinks=true]{hyperref}
+\begin{document}
+\tableofcontents
+\listoftables
+\chapter{Measurements}
+\begin{table}[h]
+  \centering
+  \caption{Results}
+  \begin{tabular}{lS[table-format=2.2]}
+    \toprule
+    Sample & {Value (\si{\milli\metre})} \\
+    \midrule
+    A & 12.34 \\
+    B & 3.5 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\textcolor{blue}{\qty{9.81}{\metre\per\second\squared}}, see \url{https://kerntex.nicolas-iot.eu}.
+\end{document}

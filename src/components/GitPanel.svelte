@@ -12,6 +12,9 @@
   import FilePen from "@lucide/svelte/icons/file-pen";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import SideTabs from "./SideTabs.svelte";
+  import KeyRound from "@lucide/svelte/icons/key-round";
+  import { platform, isCompact } from "../lib/platform.svelte";
+  import { ui } from "../lib/commands.svelte";
   import GitDiff from "./GitDiff.svelte";
   import { git, remoteLabel, timeAgo } from "../lib/git.svelte";
   import { ws } from "../lib/workspace.svelte";
@@ -89,8 +92,11 @@
 
 <div class="git">
   <div class="head">
-    <SideTabs />
+    {#if isCompact()}<span class="ptitle">Git</span>{:else}<SideTabs />{/if}
     <div class="tools">
+      {#if platform.managesGitLogins}
+        <button class="icon-btn" title="Git sign-ins (access tokens)" aria-label="Git sign-ins" onclick={() => (ui.gitAccounts = true)}><KeyRound size={15} /></button>
+      {/if}
       {#if st?.repo}
         <button class="icon-btn" title={st.upstream ? `Pull: get changes from ${st.upstream}` : "Pull (available after the first push)"} aria-label="Pull" disabled={!st.upstream || !!git.op} onclick={() => git.pull()}><ArrowDownToLine size={15} /></button>
         <button class="icon-btn" title={st.remote ? `Push to ${st.remote}` : "Push (add a remote first)"} aria-label="Push" disabled={!st.remote || !st.hasCommits || !!git.op} onclick={() => git.push()}><ArrowUpFromLine size={15} /></button>
@@ -264,6 +270,14 @@
 {/if}
 
 <style>
+  .ptitle {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 0 10px;
+    color: var(--text-muted);
+  }
   .git {
     height: 100%;
     display: flex;

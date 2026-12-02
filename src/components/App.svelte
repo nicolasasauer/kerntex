@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { git } from "../lib/git.svelte";
   import { ws } from "../lib/workspace.svelte";
-  import { settings, effectiveTheme } from "../lib/settings.svelte";
+  import { settings, effectiveTheme, setSystemDark } from "../lib/settings.svelte";
   import { ui, handleGlobalKey } from "../lib/commands.svelte";
   import { isTauri } from "../lib/api";
   import { initMenu } from "../lib/menu.svelte";
@@ -23,13 +23,87 @@
   import { mcp, initMcp } from "../lib/mcp.svelte";
   import Toasts from "./Toasts.svelte";
   import Splitter from "./Splitter.svelte";
+  import MobileStart from "./MobileStart.svelte";
+  import CloneDialog from "./CloneDialog.svelte";
+  import GitAccountsDialog from "./GitAccountsDialog.svelte";
+  import KeyBar from "./KeyBar.svelte";
+  import FolderTree from "@lucide/svelte/icons/folder-tree";
+  import Code from "@lucide/svelte/icons/code";
+  import FileText from "@lucide/svelte/icons/file-text";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import GitBranch from "@lucide/svelte/icons/git-branch";
+  import { platform, viewport, isCompact, initPlatform } from "../lib/platform.svelte";
+  import { setSystemBarTheme, onIncoming, onSystemDark } from "../lib/device";
+  import type { MobileView } from "../lib/commands.svelte";
 
   let dragging = $state(false);
   let main: HTMLDivElement | undefined = $state();
 
   $effect(() => {
     document.documentElement.dataset.theme = effectiveTheme();
+    // Android: status and navigation bar colours follow the app's theme.
+    if (platform.mobile) setSystemBarTheme(settings.theme);
   });
+
+  const compact = $derived(isCompact());
+  /** Tablet in portrait: the sidebar floats over the editor instead of taking a column. */
+  const overlayTree = $derived(platform.mobile && !compact && viewport.width < 1000);
+  const errorCount = $derived(ws.diagnostics.filter((d) => d.severity === "error").length);
+  /** Editor focused on a phone: show the extra keys, hide the tab bar while typing. */
+  let editorFocused = $state(false);
+
+  // Phone: opening a file (tree, problem, PDF jump) shows the editor.
+  let lastActive: string | null = null;
+  $effect(() => {
+    const a = ws.active;
+    if (a && a !== lastActive && compact) untrack(() => (ui.mobileView = "editor"));
+    if (a && a !== lastActive && overlayTree && L.side === "files") untrack(() => (L.treeOpen = false));
+    lastActive = a;
+  });
+  // Tablet in portrait: start with the editor and PDF, the sidebar a tap away.
+  $effect(() => {
+    if (ws.project?.root && overlayTree) untrack(() => (L.treeOpen = false));
+  });
+  // A finished, successful build on a phone: point at the PDF.
+  let pdfFresh = $state(false);
+  $effect(() => {
+    const st = ws.status;
+    if (st.state === "done" && st.result.ok && !st.result.canceled) untrack(() => (pdfFresh = ui.mobileView !== "pdf"));
+  });
+  $effect(() => {
+    if (ui.mobileView === "pdf") pdfFresh = false;
+  });
+
+  const TABS: { id: MobileView; label: string; icon: typeof Code }[] = [
+    { id: "files", label: "Files", icon: FolderTree },
+    { id: "editor", label: "Edit", icon: Code },
+    { id: "pdf", label: "PDF", icon: FileText },
+    { id: "problems", label: "Problems", icon: CircleAlert },
+    { id: "git", label: "Git", icon: GitBranch },
+  ];
+
+  /** Android back button: close what's on top, step back, then leave the app. */
+  async function back(): Promise<void> {
+    const anyOpen = document.querySelector(".ctx-menu, .context-menu, [role=menu]");
+    if (anyOpen) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      return;
+    }
+    if (ui.palette) return void (ui.palette = false);
+    if (ui.settings) return void (ui.settings = false);
+    if (ui.newProject) return void (ui.newProject = false);
+    if (ui.about) return void (ui.about = false);
+    if (ui.clone) return void (ui.clone = false);
+    if (ui.gitAccounts) return void (ui.gitAccounts = false);
+    if (ws.project) {
+      if (compact && ui.mobileView !== "editor") return void (ui.mobileView = "editor");
+      await ws.closeProject();
+      return;
+    }
+    if (!isTauri) return;
+    const { exit } = await import("@tauri-apps/api/app");
+    await exit(0);
+  }
 
   async function handleDrop(paths: string[]) {
     const p = paths[0];
@@ -58,6 +132,16 @@
   });
 
   onMount(() => {
+    initPlatform().then(async () => {
+      if (!platform.mobile || !isTauri) return;
+      onIncoming((zip) => void ws.importZipFromPath(zip));
+      onSystemDark(setSystemDark);
+      const { onBackButtonPress } = await import("@tauri-apps/api/app");
+      await onBackButtonPress(() => void back());
+    });
+    const focusIn = (e: FocusEvent) => (editorFocused = !!(e.target as HTMLElement | null)?.closest?.(".cm-editor"));
+    window.addEventListener("focusin", focusIn);
+    window.addEventListener("focusout", () => setTimeout(() => (editorFocused = !!document.activeElement?.closest(".cm-editor")), 0));
     ws.init();
     initMcp();
     git.init();
@@ -92,7 +176,7 @@
       });
     }
     // First start: open the example project, compiled.
-    if (!settings.welcomed && settings.recent.length === 0) ws.openWelcome();
+    if (!settings.welcomed && settings.recent.length === 0 && !new URLSearchParams(location.search).has("mobile")) ws.openWelcome();
     const params = new URLSearchParams(location.search);
     if (!isTauri && params.has("demo")) ws.openWelcome();
 
@@ -100,11 +184,17 @@
       if (ws.dirtyCount > 0) ws.saveAll();
     };
     window.addEventListener("beforeunload", beforeUnload);
+    // Android may end an app in the background without warning: save when it leaves the screen.
+    const hidden = () => {
+      if (document.visibilityState === "hidden" && ws.dirtyCount > 0) ws.saveAll();
+    };
+    document.addEventListener("visibilitychange", hidden);
     return () => {
       unlisten?.();
       disposeMenu();
       ws.dispose();
       window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("focus", onFocus);
     };
   });
@@ -115,11 +205,43 @@
 <svelte:window onkeydown={handleGlobalKey} />
 
 <div class="app">
-  <Toolbar />
+  {#if ws.project || !platform.mobile}<Toolbar />{/if}
 
-  {#if ws.project}
-    <div class="workspace" bind:this={main}>
-      {#if L.treeOpen}
+  {#if ws.project && compact}
+    <!-- Phone: one panel at a time, all kept alive (editor state, PDF position). -->
+    <div class="phone">
+      <div class="pane" class:shown={ui.mobileView === "files"}><FileTree /></div>
+      <div class="pane" class:shown={ui.mobileView === "git"}><GitPanel /></div>
+      <div class="pane editor" class:shown={ui.mobileView === "editor"}>
+        <EditorPane />
+        {#if editorFocused && ui.mobileView === "editor"}<KeyBar />{/if}
+      </div>
+      <div class="pane" class:shown={ui.mobileView === "pdf"}><PdfView /></div>
+      <div class="pane" class:shown={ui.mobileView === "problems"}><ProblemsPanel fill /></div>
+    </div>
+    {#if !(viewport.keyboard && editorFocused)}
+      <nav class="tabbar" aria-label="Views">
+        {#each TABS as t (t.id)}
+          <button class="tab" class:on={ui.mobileView === t.id} aria-current={ui.mobileView === t.id ? "page" : undefined} onclick={() => (ui.mobileView = t.id)}>
+            <span class="ti">
+              <t.icon size={21} />
+              {#if t.id === "problems" && errorCount > 0}<span class="badge">{errorCount}</span>{/if}
+              {#if t.id === "pdf" && pdfFresh}<span class="dot"></span>{/if}
+            </span>
+            <span class="tl">{t.label}</span>
+          </button>
+        {/each}
+      </nav>
+    {/if}
+  {:else if ws.project}
+    <div class="workspace" class:overlay-tree={overlayTree} bind:this={main}>
+      {#if L.treeOpen && overlayTree}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="scrim" onclick={() => (L.treeOpen = false)}></div>
+        <aside class="tree floating" style:width="{Math.max(L.tree, 300)}px">
+          {#if L.side === "git"}<GitPanel />{:else}<FileTree />{/if}
+        </aside>
+      {:else if L.treeOpen}
         <aside class="tree" style:width="{L.tree}px">
           {#if L.side === "git"}<GitPanel />{:else}<FileTree />{/if}
         </aside>
@@ -134,6 +256,7 @@
         <div class="editor-pdf">
           <div class="editor" style:flex-basis={L.pdfOpen ? `${(1 - L.pdf) * 100}%` : "100%"}>
             <EditorPane />
+            {#if platform.mobile && editorFocused}<KeyBar />{/if}
           </div>
           {#if L.pdfOpen}
             <Splitter
@@ -155,6 +278,8 @@
         <ProblemsPanel />
       </section>
     </div>
+  {:else if platform.mobile}
+    <MobileStart />
   {:else}
     <StartScreen />
   {/if}
@@ -173,7 +298,9 @@
   {#if ui.settings}<SettingsDialog />{/if}
   {#if ui.newProject}<NewProjectDialog />{/if}
   {#if ui.about}<AboutDialog />{/if}
-  {#if mcp.dialog}<McpDialog />{/if}
+  {#if mcp.dialog && !platform.mobile}<McpDialog />{/if}
+  {#if ui.clone}<CloneDialog />{/if}
+  {#if ui.gitAccounts}<GitAccountsDialog />{/if}
   {#if git.prompt}{#key git.prompt.id}<GitSignInDialog prompt={git.prompt} />{/key}{/if}
   <Toasts />
 </div>
@@ -196,6 +323,24 @@
     min-width: 0;
     animation: slide-in var(--dur) var(--ease);
   }
+  .workspace.overlay-tree {
+    position: relative;
+  }
+  .tree.floating {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    box-shadow: var(--shadow-lg);
+  }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 19;
+    background: var(--backdrop);
+    animation: fade-in var(--dur) var(--ease);
+  }
   .center {
     flex: 1;
     display: flex;
@@ -217,6 +362,94 @@
   }
   .pdf {
     animation: fade-in var(--dur) var(--ease);
+  }
+  .phone {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+  }
+  .pane {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .pane.shown {
+    visibility: visible;
+    pointer-events: auto;
+    animation: fade-in 150ms var(--ease);
+  }
+  .pane > :global(*) {
+    min-height: 0;
+  }
+  .pane.editor > :global(:first-child) {
+    flex: 1;
+  }
+  .tabbar {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+  .tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 7px 0 8px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .tab.on {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .tab:active {
+    background: var(--pressed);
+  }
+  .ti {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 28px;
+    border-radius: 14px;
+  }
+  .tab.on .ti {
+    background: var(--accent-soft);
+  }
+  .badge {
+    position: absolute;
+    top: -3px;
+    right: 6px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+  }
+  .dot {
+    position: absolute;
+    top: 1px;
+    right: 12px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--success);
   }
   .dropzone {
     position: fixed;

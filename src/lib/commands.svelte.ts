@@ -9,6 +9,7 @@ import { toast } from "./toasts.svelte";
 import { LINKS, reportProblemUrl } from "./about";
 import { openSearchPanel } from "@codemirror/search";
 import { mcp, disconnectAgents } from "./mcp.svelte";
+import { platform, isCompact } from "./platform.svelte";
 
 export const ui = $state({
   palette: false,
@@ -21,7 +22,14 @@ export const ui = $state({
   dropDir: null as string | null,
   /** Set by the file tree to start an inline "new file" input. */
   treeCreate: null as null | { dir: string; kind: "file" | "folder" },
+  /** Phone layout: the one panel on screen. */
+  mobileView: "editor" as MobileView,
+  /** Android: clone dialog and Git sign-ins. */
+  clone: false,
+  gitAccounts: false,
 });
+
+export type MobileView = "files" | "editor" | "pdf" | "problems" | "git";
 
 export interface Command {
   id: string;
@@ -43,9 +51,24 @@ const hasProject = () => ws.project != null;
 const hasRepo = () => ws.project != null && git.status?.repo === true;
 
 function showGit() {
+  if (isCompact()) {
+    ui.mobileView = "git";
+    return;
+  }
   settings.layout.treeOpen = true;
   settings.layout.side = "git";
 }
+
+function showFiles() {
+  if (isCompact()) ui.mobileView = "files";
+  else {
+    settings.layout.treeOpen = true;
+    settings.layout.side = "files";
+  }
+}
+
+const desktop = () => !platform.mobile;
+const mobile = () => platform.mobile;
 
 export const commands: Command[] = [
   { id: "compile", title: "Compile", group: "Build", shortcut: "Mod+Enter", when: hasProject, run: () => ws.compile() },
@@ -53,14 +76,18 @@ export const commands: Command[] = [
   { id: "cancel", title: "Stop compiling", group: "Build", shortcut: "Escape", when: () => ws.status.state === "running", run: () => ws.cancelCompile() },
   { id: "palette", title: "Command palette", group: "View", shortcut: "Mod+K", run: () => (ui.palette = true) },
   { id: "newProject", title: "New project…", group: "Project", shortcut: "Mod+Shift+N", run: () => (ui.newProject = true) },
-  { id: "openFolder", title: "Open folder…", group: "Project", shortcut: "Mod+O", run: () => ws.openFolderDialog() },
+  { id: "openFolder", title: "Open folder…", group: "Project", shortcut: "Mod+O", when: desktop, run: () => ws.openFolderDialog() },
+  { id: "clone", title: "Clone a Git repository…", group: "Git", when: mobile, run: () => (ui.clone = true) },
+  { id: "gitAccounts", title: "Git: sign-ins (GitHub, GitLab, Overleaf …)", group: "Git", when: () => platform.managesGitLogins, run: () => (ui.gitAccounts = true) },
+  { id: "sharePdf", title: "Share PDF…", group: "Export", when: () => mobile() && hasProject(), run: () => ws.exportToDevice("pdf", "share") },
+  { id: "shareZip", title: "Share project as ZIP…", group: "Export", when: () => mobile() && hasProject(), run: () => ws.exportToDevice("zip", "share") },
   { id: "importZip", title: "Import ZIP (e.g. from Overleaf)…", group: "Project", run: () => ws.importZip() },
   { id: "example", title: "Open example project", group: "Help", run: () => ws.openWelcome() },
   { id: "exampleTypst", title: "Open Typst example project", group: "Help", run: () => ws.openWelcome(false, "typst") },
   { id: "exampleFresh", title: "Open a fresh copy of the example project", group: "Help", run: () => ws.openWelcome(true) },
   { id: "closeProject", title: "Close project", group: "Project", when: hasProject, run: () => ws.closeProject() },
-  { id: "newFile", title: "New file…", group: "File", when: hasProject, run: () => { settings.layout.treeOpen = true; ui.treeCreate = { dir: "", kind: "file" }; } },
-  { id: "newFolder", title: "New folder…", group: "File", when: hasProject, run: () => { settings.layout.treeOpen = true; ui.treeCreate = { dir: "", kind: "folder" }; } },
+  { id: "newFile", title: "New file…", group: "File", when: hasProject, run: () => { showFiles(); ui.treeCreate = { dir: "", kind: "file" }; } },
+  { id: "newFolder", title: "New folder…", group: "File", when: hasProject, run: () => { showFiles(); ui.treeCreate = { dir: "", kind: "folder" }; } },
   { id: "git", title: "Show Git panel", group: "Git", shortcut: "Mod+Shift+G", when: hasProject, run: showGit },
   { id: "gitCommitPush", title: "Git: Commit & push", group: "Git", when: hasRepo, run: () => { showGit(); git.commit(true); } },
   { id: "gitCommit", title: "Git: Commit only (don't push)", group: "Git", when: hasRepo, run: () => { showGit(); git.commit(false); } },
@@ -69,19 +96,19 @@ export const commands: Command[] = [
   { id: "exportPdf", title: "Export PDF…", group: "Export", when: hasProject, run: () => ws.exportPdf() },
   { id: "exportZip", title: "Export project as ZIP…", group: "Export", when: hasProject, run: () => ws.exportZip(false) },
   { id: "exportCleanZip", title: "Export clean ZIP (for arXiv / journals)…", group: "Export", when: hasProject, run: () => ws.exportZip(true) },
-  { id: "toggleTree", title: "Toggle sidebar (files / Git)", group: "View", shortcut: "Mod+B", when: hasProject, run: () => (settings.layout.treeOpen = !settings.layout.treeOpen) },
-  { id: "togglePdf", title: "Toggle PDF preview", group: "View", shortcut: "Mod+Shift+P", when: hasProject, run: () => (settings.layout.pdfOpen = !settings.layout.pdfOpen) },
-  { id: "toggleProblems", title: "Toggle problems panel", group: "View", shortcut: "Mod+J", when: hasProject, run: () => (settings.layout.problemsOpen = !settings.layout.problemsOpen) },
-  { id: "rawLog", title: "Show raw log", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; ui.bottomTab = "log"; } },
-  { id: "buildDetails", title: "Show build details (engine, packages, versions)", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; settings.layout.problems = Math.max(settings.layout.problems, 320); ui.bottomTab = "details"; } },
+  { id: "toggleTree", title: "Toggle sidebar (files / Git)", group: "View", shortcut: "Mod+B", when: () => hasProject() && !isCompact(), run: () => (settings.layout.treeOpen = !settings.layout.treeOpen) },
+  { id: "togglePdf", title: "Toggle PDF preview", group: "View", shortcut: "Mod+Shift+P", when: () => hasProject() && !isCompact(), run: () => (settings.layout.pdfOpen = !settings.layout.pdfOpen) },
+  { id: "toggleProblems", title: "Toggle problems panel", group: "View", shortcut: "Mod+J", when: hasProject, run: () => { if (isCompact()) ui.mobileView = "problems"; else settings.layout.problemsOpen = !settings.layout.problemsOpen; } },
+  { id: "rawLog", title: "Show raw log", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; ui.bottomTab = "log"; if (isCompact()) ui.mobileView = "problems"; } },
+  { id: "buildDetails", title: "Show build details (engine, packages, versions)", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; settings.layout.problems = Math.max(settings.layout.problems, 320); ui.bottomTab = "details"; if (isCompact()) ui.mobileView = "problems"; } },
   { id: "addFiles", title: "Add files to project…", group: "File", when: hasProject, run: () => ws.addFiles("") },
   { id: "showInPdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
   { id: "find", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
   { id: "spellFix", title: "Spelling: suggestions for the word at the cursor", group: "Edit", shortcut: "Mod+.", when: () => ws.active != null && settings.spellcheck, run: () => { if (!ws.editor?.spellMenuAtCursor()) toast({ kind: "info", source: "KernTeX", title: "No misspelled word at the cursor" }); } },
   { id: "toggleSpellcheck", title: "Toggle spell checking", group: "Preferences", run: () => (settings.spellcheck = !settings.spellcheck) },
-  { id: "aiAssistants", title: "AI assistants: connect Claude, Cursor, VS Code (MCP)…", group: "AI", run: () => (mcp.dialog = true) },
-  { id: "aiToggle", title: "AI assistants: allow / stop sharing the project", group: "AI", run: () => (settings.mcpEnabled = !settings.mcpEnabled) },
-  { id: "aiDisconnect", title: "AI assistants: disconnect", group: "AI", when: () => mcp.clients.length > 0, run: () => disconnectAgents() },
+  { id: "aiAssistants", when: desktop, title: "AI assistants: connect Claude, Cursor, VS Code (MCP)…", group: "AI", run: () => (mcp.dialog = true) },
+  { id: "aiToggle", when: desktop, title: "AI assistants: allow / stop sharing the project", group: "AI", run: () => (settings.mcpEnabled = !settings.mcpEnabled) },
+  { id: "aiDisconnect", title: "AI assistants: disconnect", group: "AI", when: () => desktop() && mcp.clients.length > 0, run: () => disconnectAgents() },
   { id: "settings", title: "Settings", group: "Preferences", shortcut: "Mod+,", run: () => (ui.settings = true) },
   { id: "themeLight", title: "Theme: Light", group: "Preferences", run: () => (settings.theme = "light") },
   { id: "themeDark", title: "Theme: Dark", group: "Preferences", run: () => (settings.theme = "dark") },

@@ -213,7 +213,7 @@ export interface PullResult {
 }
 
 export interface GitProgress {
-  op: "pull" | "push";
+  op: "pull" | "push" | "clone";
   line: string;
 }
 
@@ -265,4 +265,29 @@ export interface McpActivity {
   error: string | null;
   /** Added by the UI. */
   at?: number;
+}
+
+// --- Mobile ---
+
+export interface PlatformInfo {
+  /** Android: touch UI, projects live inside the app. */
+  mobile: boolean;
+  /** Default folder for new projects. */
+  projectsDir: string;
+  /** Git sign-ins are kept by KernTeX (no system credential manager). */
+  managesGitLogins: boolean;
+}
+
+export interface ProjectEntry {
+  root: string;
+  name: string;
+  kind: "latex" | "typst" | "other";
+  /** Unix seconds. */
+  modified: number;
+  git: boolean;
+}
+
+export interface GitLogin {
+  host: string;
+  username: string;
 }

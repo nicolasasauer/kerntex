@@ -1,6 +1,8 @@
 // The open project: files, tabs, compile state, diagnostics. UI components
 // read this state and call its methods; all backend access goes through `api`.
 
+import { platform } from "./platform.svelte";
+import { pickDeviceFiles, fileBase64, saveFileAs, shareFile } from "./device";
 import { api, joinPath, parentDir, pickFiles, pickFolder, pickSavePath, pickZip, confirmDialog, toAppError } from "./api";
 import { settings, addRecent, removeRecent } from "./settings.svelte";
 import { toast, toastError } from "./toasts.svelte";
@@ -141,6 +143,8 @@ class Workspace {
   }
 
   get engine(): Engine {
+    // Android has only the built-in Tectonic (a project may name latexmk from the desktop).
+    if (platform.mobile) return "tectonic";
     return this.project?.settings.engine ?? (this.project?.hints.hasLatexmkrc ? "latexmk" : settings.engine);
   }
 
@@ -234,7 +238,8 @@ class Workspace {
       const root = kind === "typst" ? await api.typstWelcomeProject(fresh) : await api.welcomeProject(fresh);
       settings.welcomed = true;
       await this.openProject(root);
-      toast({ kind: "info", source: "KernTeX", title: "Example project", body: `Saved in ${root}` }, 6000);
+      // On Android the project is in the app's list; its folder means nothing to the user.
+      if (!platform.mobile) toast({ kind: "info", source: "KernTeX", title: "Example project", body: `Saved in ${root}` }, 6000);
     } catch (e) {
       toastError(toAppError(e));
     } finally {
@@ -254,6 +259,7 @@ class Workspace {
   }
 
   async importZip(zipPath?: string) {
+    if (platform.mobile && !zipPath) return this.importZipFromDevice();
     const zip = zipPath ?? (await pickZip());
     if (!zip) return;
     const dest = await pickFolder("Where should the project be extracted?") ;
@@ -270,9 +276,63 @@ class Workspace {
     }
   }
 
+  /** Android: a ZIP another app handed over ("Open with" / "Share") becomes a new project. */
+  async importZipFromPath(zip: string) {
+    try {
+      this.busy = "Importing ZIP…";
+      const root = await api.importZip(zip, platform.projectsDir);
+      toast({ kind: "success", source: "ZIP", title: "Project imported", body: zip.split("/").pop() ?? null });
+      await this.openProject(root);
+    } catch (e) {
+      toastError(toAppError(e));
+    } finally {
+      this.busy = null;
+    }
+  }
+
+  /** Android: pick a ZIP (e.g. an Overleaf download) and import it as a new project. */
+  async importZipFromDevice() {
+    const [file] = await pickDeviceFiles({ accept: ".zip,application/zip" });
+    if (!file) return;
+    try {
+      this.busy = "Importing ZIP…";
+      const root = await api.uploadZip(file.name, await fileBase64(file));
+      toast({ kind: "success", source: "ZIP", title: "Project imported", body: file.name });
+      await this.openProject(root);
+    } catch (e) {
+      toastError(toAppError(e));
+    } finally {
+      this.busy = null;
+    }
+  }
+
+  /**
+   * Android: exports into the app's cache, then either opens the share sheet
+   * or lets the user choose where to save it.
+   */
+  async exportToDevice(kind: "pdf" | "zip" | "clean-zip", how: "save" | "share") {
+    const p = this.project;
+    if (!p) return;
+    await this.saveAll();
+    try {
+      const path = await api.exportForShare(p.root, this.mainFile, kind);
+      const what = kind === "pdf" ? "PDF" : "ZIP";
+      if (how === "share") {
+        if (!shareFile(path, `Share ${what}`)) throw { source: "app", title: `Couldn't share the ${what}`, detail: null, hint: "Try “Save to device” instead." };
+        return;
+      }
+      const r = await saveFileAs(path);
+      if (r.ok) toast({ kind: "success", source: "KernTeX", title: `${what} saved`, body: path.split("/").pop() ?? null });
+      else if (r.error) throw { source: "fileSystem", title: `Couldn't save the ${what}`, detail: r.error, hint: "Choose another folder and try again." };
+    } catch (e) {
+      toastError(toAppError(e));
+    }
+  }
+
   async exportZip(clean: boolean) {
     const p = this.project;
     if (!p) return;
+    if (platform.mobile) return this.exportToDevice(clean ? "clean-zip" : "zip", "save");
     await this.saveAll();
     const dest = await pickSavePath(clean ? "Export clean ZIP" : "Export project as ZIP", joinPath(parentDir(p.root), `${p.name}${clean ? "-clean" : ""}.zip`), "zip", "ZIP archive");
     if (!dest) return;
@@ -288,6 +348,7 @@ class Workspace {
     const p = this.project;
     const main = this.mainFile;
     if (!p || !main) return;
+    if (platform.mobile) return this.exportToDevice("pdf", "save");
     const stem = main.split("/").pop()!.replace(/\.tex$/i, "");
     const dest = await pickSavePath("Export PDF", joinPath(parentDir(p.root), `${stem}.pdf`), "pdf", "PDF document");
     if (!dest) return;
@@ -707,7 +768,8 @@ class Workspace {
   async trash(path: string) {
     const p = this.project;
     if (!p) return;
-    if (!(await confirmDialog(`Move “${path}” to the trash?\n\nYou can restore it from your system's trash.`))) return;
+    const where = platform.mobile ? "KernTeX keeps it in its trash for 30 days." : "You can restore it from your system's trash.";
+    if (!(await confirmDialog(`Move “${path}” to the trash?\n\n${where}`))) return;
     try {
       await api.trashPath(p.root, path);
       for (const t of [...this.tabs]) {
@@ -729,6 +791,7 @@ class Workspace {
   async addFiles(dir: string, sources?: string[]) {
     const p = this.project;
     if (!p) return;
+    if (platform.mobile && !sources) return this.addFilesFromDevice(dir);
     const files = sources ?? (await pickFiles(dir ? `Add files to “${dir}”` : "Add files to the project"));
     if (files.length === 0) return;
     try {
@@ -754,6 +817,40 @@ class Workspace {
       );
     } catch (e) {
       toastError(toAppError(e));
+    }
+  }
+
+  /** Android: pick files (images, .bib, .tex …) on the device and copy them into `dir`. */
+  async addFilesFromDevice(dir: string) {
+    const p = this.project;
+    if (!p) return;
+    const files = await pickDeviceFiles({ multiple: true });
+    if (files.length === 0) return;
+    try {
+      this.busy = files.length === 1 ? `Adding ${files[0].name}…` : `Adding ${files.length} files…`;
+      const added: string[] = [];
+      for (const f of files) added.push(...(await api.uploadFile(p.root, dir, f.name, await fileBase64(f))));
+      await this.refreshTree();
+      const first = added[0];
+      const target = this.lastTextTab && this.tabs.some((t) => t.path === this.lastTextTab) ? this.lastTextTab : null;
+      toast(
+        {
+          kind: "success",
+          source: "File system",
+          title: added.length === 1 ? `Added “${first}”` : `Added ${added.length} files to ${dir || "the project"}`,
+          action:
+            added.length === 1 && isImage(first) && target?.endsWith(".tex")
+              ? { label: `Insert figure into ${target.split("/").pop()}`, run: () => this.insertFigure(first, target) }
+              : added.length === 1 && isPreviewable(first)
+                ? { label: "Preview", run: () => this.openFile(first) }
+                : undefined,
+        },
+        8000,
+      );
+    } catch (e) {
+      toastError(toAppError(e));
+    } finally {
+      this.busy = null;
     }
   }
 

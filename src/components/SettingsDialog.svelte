@@ -7,6 +7,7 @@
   import { APP_VERSION } from "../lib/about";
   import { mcp, agentName } from "../lib/mcp.svelte";
   import { isTauri } from "../lib/api";
+  import { platform } from "../lib/platform.svelte";
 
   const p = $derived(ws.project);
 
@@ -48,7 +49,7 @@
         <label for="spell">Check spelling <small>German and English, in LaTeX files</small></label>
         <input id="spell" type="checkbox" class="switch" bind:checked={settings.spellcheck} />
       </div>
-      {#if isTauri}
+      {#if isTauri && !platform.mobile}
         <div class="row">
           <label for="menubar">Show menu bar <small>File, Edit, View … — every action is also in the command palette (Ctrl+K)</small></label>
           <input id="menubar" type="checkbox" class="switch" bind:checked={settings.menuBar} />
@@ -87,6 +88,9 @@
           </select>
         </div>
       {/if}
+      {#if platform.mobile}
+      <p class="engines muted">LaTeX: {ws.engines?.tectonicVersion ?? "Tectonic"} (built in, downloads the packages a document uses) · Typst {ws.engines?.typstVersion ?? ""}</p>
+      {:else}
       <div class="row">
         <label for="eng">Default engine <small>For projects without their own choice</small></label>
         <select id="eng" class="input" bind:value={settings.engine}>
@@ -107,8 +111,10 @@
       <p class="engines muted">
         Tectonic: {ws.engines?.tectonic ? "found" : "not found"} · latexmk: {ws.engines?.latexmk ? "found" : "not found"}
       </p>
+      {/if}
     </section>
 
+    {#if !platform.mobile}
     <section>
       <h3>AI assistants</h3>
       <div class="row">
@@ -116,6 +122,7 @@
         <button id="mcp-open" class="btn" onclick={() => { ui.settings = false; mcp.dialog = true; }}>Set up…</button>
       </div>
     </section>
+    {/if}
 
     {#if p}
       <section>
@@ -129,7 +136,7 @@
             <span>Engine</span>
             <span>Typst {ws.engines?.typstVersion ?? ""} <small class="muted">built in — Typst documents always use it</small></span>
           </div>
-        {:else}
+        {:else if !platform.mobile}
         <div class="row">
           <label for="peng">Engine</label>
           <select id="peng" class="input" value={p.settings.engine ?? "default"} onchange={(e) => setProjectEngine(e.currentTarget.value)}>
@@ -192,6 +199,13 @@
     justify-content: space-between;
     gap: 16px;
     min-height: 40px;
+  }
+  :global(html.mobile) .row {
+    flex-wrap: wrap;
+    gap: 6px 16px;
+  }
+  :global(html.mobile) .row select {
+    max-width: 100%;
   }
   label {
     display: flex;

@@ -4,6 +4,7 @@
 // runs here. Shortcuts are only shown in the menu, never registered natively;
 // `handleGlobalKey` stays the one place that runs them, so nothing fires twice.
 
+import { platform } from "./platform.svelte";
 import { api, isTauri, toAppError, type MenuSpec } from "./api";
 import { commands, commandById } from "./commands.svelte";
 import { settings } from "./settings.svelte";
@@ -36,7 +37,7 @@ export function initMenu(): () => void {
   let failed = false;
   // One update at a time, always the newest state last.
   async function flush() {
-    if (busy) return;
+    if (busy || platform.mobile) return; // phones and tablets have no menu bar
     busy = true;
     while (wanted !== sent) {
       const json = wanted;

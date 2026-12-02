@@ -43,6 +43,13 @@ fn fonts() -> &'static FontStore {
         let mut store = FontStore::new();
         store.extend(fonts::embedded());
         store.extend(fonts::system());
+        // fontdb knows no font folders on Android; Roboto, Noto … live here.
+        #[cfg(target_os = "android")]
+        for dir in ["/system/fonts", "/product/fonts"] {
+            if std::path::Path::new(dir).is_dir() {
+                store.extend(fonts::scan(std::path::Path::new(dir)));
+            }
+        }
         store
     })
 }

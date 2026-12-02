@@ -6,7 +6,9 @@ use crate::core::askpass::{self, Answer, Prompts};
 use crate::core::compile::{self, CancelHandle, CompileRequest, CompileResult, EngineStatus};
 use crate::core::error::{AppError, ErrorSource, Result};
 use crate::core::git::{self, CommitInfo, GitCancel, GitStatus, PullResult};
-use crate::core::menu::{self, MenuSpec, TopMenu};
+use crate::core::menu::MenuSpec;
+#[cfg(desktop)]
+use crate::core::menu::{self, TopMenu};
 use crate::core::project::{self, FileNode, ProjectInfo, BUILD_DIR};
 use crate::core::refs::{self, ProjectRefs};
 use crate::core::settings::{self, ProjectSettings};
@@ -16,11 +18,15 @@ use crate::core::templates::{self, Template};
 use crate::core::typst_sync;
 use crate::core::watch::{self, ProjectWatcher};
 use crate::mcp::{self, Hub};
+#[cfg(desktop)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager, State, Window, Wry};
+use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(desktop)]
+use tauri::{Window, Wry};
 
 #[derive(Default)]
 pub struct AppState {
@@ -38,11 +44,16 @@ pub struct AppState {
 }
 
 /// The menu bar as built, so state changes only toggle items.
+#[cfg(desktop)]
 pub struct NativeMenu {
     layout: Vec<TopMenu>,
     items: HashMap<String, MenuItem<Wry>>,
     shown: bool,
 }
+
+/// Android and iOS have no menu bar.
+#[cfg(mobile)]
+pub struct NativeMenu;
 
 /// Runs blocking core work off the main thread.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
@@ -200,17 +211,11 @@ pub async fn new_project(parent: String, name: String, template: Template) -> Re
     blocking(move || templates::new_project(Path::new(&parent), &name, template).map(|p| p.display().to_string())).await
 }
 
-/// Creates (or reuses) the example project in the user's Documents folder.
+/// Creates (or reuses) the example project in the user's Documents folder
+/// (on Android: the app's projects folder).
 #[tauri::command]
 pub async fn welcome_project(app: AppHandle, fresh: bool) -> Result<String> {
-    let paths = app.path();
-    let docs = paths
-        .document_dir()
-        .or_else(|_| {
-            // No XDG user-dirs config (minimal Linux setups): ~/Documents if present, else ~.
-            paths.home_dir().map(|h| if h.join("Documents").is_dir() { h.join("Documents") } else { h })
-        })
-        .map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't find your Documents folder").detail(e.to_string()))?;
+    let docs = documents_dir(&app)?;
     blocking(move || templates::ensure_welcome(&docs, fresh).map(|p| p.display().to_string())).await
 }
 
@@ -221,12 +226,24 @@ pub async fn typst_welcome_project(app: AppHandle, fresh: bool) -> Result<String
     blocking(move || templates::ensure_typst_welcome(&docs, fresh).map(|p| p.display().to_string())).await
 }
 
+/// Where new projects go by default: Documents on the desktop, the app's
+/// private projects folder on Android.
 fn documents_dir(app: &AppHandle) -> Result<PathBuf> {
-    let paths = app.path();
-    paths
-        .document_dir()
-        .or_else(|_| paths.home_dir().map(|h| if h.join("Documents").is_dir() { h.join("Documents") } else { h }))
-        .map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't find your Documents folder").detail(e.to_string()))
+    #[cfg(target_os = "android")]
+    {
+        Ok(app.state::<crate::mobile::Dirs>().projects.clone())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let paths = app.path();
+        paths
+            .document_dir()
+            .or_else(|_| {
+                // No XDG user-dirs config (minimal Linux setups): ~/Documents if present, else ~.
+                paths.home_dir().map(|h| if h.join("Documents").is_dir() { h.join("Documents") } else { h })
+            })
+            .map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't find your Documents folder").detail(e.to_string()))
+    }
 }
 
 #[tauri::command]
@@ -531,12 +548,185 @@ pub async fn mcp_add_to_claude_code(app: AppHandle) -> Result<String> {
     .await
 }
 
+// ---------- Mobile ----------
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformInfo {
+    /// Android (touch UI, projects live in the app).
+    pub mobile: bool,
+    /// Default folder for new projects.
+    pub projects_dir: String,
+    /// Git sign-ins are managed by KernTeX (no system credential manager).
+    pub manages_git_logins: bool,
+}
+
+#[tauri::command]
+pub fn platform_info(app: AppHandle) -> PlatformInfo {
+    PlatformInfo {
+        mobile: cfg!(any(target_os = "android", target_os = "ios")),
+        projects_dir: documents_dir(&app).map(|p| p.display().to_string()).unwrap_or_default(),
+        manages_git_logins: git::credentials_file().is_some(),
+    }
+}
+
+#[tauri::command]
+pub async fn list_projects(app: AppHandle) -> Result<Vec<project::ProjectEntry>> {
+    let dir = documents_dir(&app)?;
+    blocking(move || project::list_projects(&dir)).await
+}
+
+/// Deletes a project from the app's projects folder (Android).
+#[tauri::command]
+pub async fn delete_project(app: AppHandle, root: String) -> Result<()> {
+    let dir = documents_dir(&app)?;
+    blocking(move || project::delete_project(&dir, Path::new(&root))).await
+}
+
+/// Clones a repository into the projects folder; progress arrives as `git://progress`.
+#[tauri::command]
+pub async fn git_clone(app: AppHandle, state: State<'_, AppState>, url: String) -> Result<String> {
+    let dir = documents_dir(&app)?;
+    let cancel = state.git.clone();
+    let ask = git_ask(&app, &state.prompts);
+    blocking(move || {
+        git::clone(
+            &dir,
+            &url,
+            &cancel,
+            |p| {
+                let _ = app.emit("git://progress", p);
+            },
+            &ask,
+        )
+        .map(|p| p.display().to_string())
+    })
+    .await
+}
+
+fn credentials() -> Result<PathBuf> {
+    git::credentials_file().ok_or_else(|| {
+        AppError::new(ErrorSource::Git, "Sign-ins are managed by your system's Git")
+            .hint("On the desktop, Git's credential manager handles sign-ins.")
+    })
+}
+
+#[tauri::command]
+pub fn git_logins() -> Vec<git::GitLogin> {
+    git::credentials_file().map(|f| git::logins(&f)).unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn git_save_login(host: String, username: String, token: String) -> Result<git::GitLogin> {
+    blocking(move || git::save_login(&credentials()?, &host, &username, &token)).await
+}
+
+#[tauri::command]
+pub async fn git_remove_login(host: String) -> Result<()> {
+    blocking(move || git::remove_login(&credentials()?, &host)).await
+}
+
+/// A file picked on the device: its name (folders stripped) and base64 content.
+fn upload(name: &str, data: &str) -> Result<(String, Vec<u8>)> {
+    use base64::Engine;
+    let name = Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty() && n != "." && n != "..");
+    let name = name.ok_or_else(|| AppError::new(ErrorSource::App, "The file has no name"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|e| AppError::new(ErrorSource::App, "The file didn't arrive intact").detail(e.to_string()).hint("Try adding it again."))?;
+    Ok((name, bytes))
+}
+
+/// Writes uploaded bytes to a fresh temp folder as `name`; the folder is removed on drop.
+struct TempUpload(PathBuf, PathBuf);
+impl TempUpload {
+    fn new(name: &str, bytes: &[u8]) -> Result<Self> {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("kerntex-upload-{stamp}"));
+        std::fs::create_dir_all(&dir).map_err(|e| AppError::io("create", &dir, e))?;
+        let file = dir.join(name);
+        std::fs::write(&file, bytes).map_err(|e| AppError::io("save", &file, e))?;
+        Ok(Self(dir, file))
+    }
+}
+impl Drop for TempUpload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Adds a file picked on the device to folder `dir` of the project; returns its project path.
+#[tauri::command]
+pub async fn upload_file(root: String, dir: String, name: String, data: String) -> Result<Vec<String>> {
+    blocking(move || {
+        let (name, bytes) = upload(&name, &data)?;
+        let tmp = TempUpload::new(&name, &bytes)?;
+        project::import_files(Path::new(&root), &dir, std::slice::from_ref(&tmp.1))
+    })
+    .await
+}
+
+/// Imports an uploaded ZIP (e.g. an Overleaf download) as a new project.
+#[tauri::command]
+pub async fn upload_zip(app: AppHandle, name: String, data: String) -> Result<String> {
+    let dir = documents_dir(&app)?;
+    blocking(move || {
+        let (name, bytes) = upload(&name, &data)?;
+        let tmp = TempUpload::new(&name, &bytes)?;
+        archive::import_zip(&tmp.1, &dir).map(|p| p.display().to_string())
+    })
+    .await
+}
+
+/// Exports to a file in the app's cache, for sharing or saving through Android.
+/// kind: "pdf" | "zip" | "clean-zip". Returns the file's absolute path.
+#[tauri::command]
+pub async fn export_for_share(app: AppHandle, root: String, main_file: Option<String>, kind: String) -> Result<String> {
+    let base = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| AppError::new(ErrorSource::FileSystem, "Couldn't find the app's cache folder").detail(e.to_string()))?
+        .join("share");
+    blocking(move || {
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).map_err(|e| AppError::io("create", &base, e))?;
+        let name = Path::new(&root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
+        match kind.as_str() {
+            "pdf" => {
+                let main = main_file.ok_or_else(|| AppError::new(ErrorSource::App, "No main file").hint("Choose the main file first."))?;
+                let src = pdf_path(&root, &main)?;
+                let stem = Path::new(&main).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| name.clone());
+                let dest = base.join(format!("{stem}.pdf"));
+                std::fs::copy(&src, &dest)
+                    .map_err(|e| AppError::io("export the PDF from", &src, e).hint("Compile the document first, then export the PDF."))?;
+                Ok(dest.display().to_string())
+            }
+            "zip" | "clean-zip" => {
+                let dest = base.join(format!("{name}.zip"));
+                archive::export_zip(Path::new(&root), &dest, kind == "clean-zip")?;
+                Ok(dest.display().to_string())
+            }
+            other => Err(AppError::new(ErrorSource::App, format!("Unknown export “{other}”"))),
+        }
+    })
+    .await
+}
+
 /// Event a menu click emits; the payload is the command id.
 pub const MENU_EVENT: &str = "menu://command";
 
 /// Builds, updates, shows or hides the native menu bar from the frontend's
 /// command registry (see `core::menu`). Synchronous, so it runs on the main
 /// thread like all menu work.
+#[cfg(mobile)]
+#[tauri::command]
+pub fn set_menu(spec: MenuSpec) -> Result<()> {
+    // Phones and tablets have no menu bar; every action is in the command palette.
+    let _ = spec;
+    Ok(())
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 pub fn set_menu(window: Window, state: State<'_, AppState>, spec: MenuSpec) -> Result<()> {
     let failed = |e: tauri::Error| {
@@ -582,8 +772,10 @@ pub fn set_menu(window: Window, state: State<'_, AppState>, spec: MenuSpec) -> R
     Ok(())
 }
 
+#[cfg(desktop)]
 type BuiltMenu = (Menu<Wry>, HashMap<String, MenuItem<Wry>>);
 
+#[cfg(desktop)]
 fn build_menu(window: &Window, layout: &[TopMenu]) -> tauri::Result<BuiltMenu> {
     let menu = Menu::new(window)?;
     let mut items = HashMap::new();

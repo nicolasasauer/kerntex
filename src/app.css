@@ -308,3 +308,54 @@ kbd {
 .switch:checked::after {
   transform: translateX(16px);
 }
+
+/* ---------- Android (html.mobile): touch-sized controls ---------- */
+html.mobile {
+  -webkit-tap-highlight-color: transparent;
+}
+html.mobile body {
+  overscroll-behavior: none;
+}
+html.mobile .btn {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+html.mobile .icon-btn {
+  width: 38px;
+  height: 38px;
+}
+/* 16px inputs: the WebView doesn't zoom in when they get focus. */
+html.mobile .input,
+html.mobile input,
+html.mobile select,
+html.mobile textarea {
+  font-size: 16px;
+}
+html.mobile .input {
+  min-height: 42px;
+}
+html.mobile kbd {
+  display: none;
+}
+/* No hover on touch screens: controls that only appear on hover stay visible. */
+html.mobile .remove,
+html.mobile .row-actions {
+  opacity: 1 !important;
+}
+/* Long-press opens the context menu; don't select text instead. */
+html.mobile .filetree,
+html.mobile .tabbar,
+html.mobile .toolbar {
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (max-width: 760px) {
+  html.mobile [role="dialog"] {
+    max-width: calc(100vw - 12px) !important;
+    max-height: calc(100% - 16px) !important;
+  }
+}
+html.mobile {
+  --row-h: 40px;
+}

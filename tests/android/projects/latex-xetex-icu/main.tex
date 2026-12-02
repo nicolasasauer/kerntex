@@ -1,0 +1,18 @@
+\documentclass{article}
+% Exercises what XeTeX takes from ICU: line breaking with a dictionary
+% (Thai), input encodings (converters) and right-to-left text (bidi).
+\usepackage{fontspec}
+\newfontfamily\thaifont{Noto Sans Thai}
+\begin{document}
+\XeTeXinputencoding "cp1252"
+\XeTeXinputencoding "iso-8859-1"
+\XeTeXinputencoding "utf8"
+Latin text with encodings switched by ICU converters.
+
+{\thaifont\XeTeXlinebreaklocale "th"
+ภาษาไทยเป็นภาษาที่ไม่มีการเว้นวรรคระหว่างคำ ดังนั้นการตัดบรรทัดจึงต้องใช้พจนานุกรม
+ภาษาไทยเป็นภาษาที่ไม่มีการเว้นวรรคระหว่างคำ ดังนั้นการตัดบรรทัดจึงต้องใช้พจนานุกรม\par}
+
+\XeTeXlinebreaklocale "zh"
+Line breaking for another locale.
+\end{document}

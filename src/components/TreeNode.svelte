@@ -105,7 +105,7 @@
     align-items: center;
     gap: 5px;
     width: 100%;
-    height: 26px;
+    height: var(--row-h, 26px);
     padding-right: 8px;
     border: none;
     border-radius: 6px;

@@ -21,6 +21,7 @@
   import { settings } from "../lib/settings.svelte";
   import { ui } from "../lib/commands.svelte";
   import { joinPath, revealInFolder } from "../lib/api";
+  import { platform, isCompact } from "../lib/platform.svelte";
   import type { FileNode } from "../lib/types";
 
   const expanded = new SvelteSet<string>();
@@ -62,10 +63,10 @@
         items.push({ label: "Set as main file", icon: Star, disabled: ws.mainFile === node.path, run: () => ws.setMainFile(node.path) });
       }
       items.push({ label: "Rename", icon: Pencil, shortcut: "F2", run: () => (renaming = node.path) });
-      items.push({ label: "Show in file manager", icon: FolderSearch, run: () => revealInFolder(joinPath(ws.project!.root, node.path)) });
+      if (!platform.mobile) items.push({ label: "Show in file manager", icon: FolderSearch, run: () => revealInFolder(joinPath(ws.project!.root, node.path)) });
       items.push("separator");
       items.push({ label: "Move to trash", icon: Trash2, danger: true, run: () => ws.trash(node.path) });
-    } else {
+    } else if (!platform.mobile) {
       items.push({ label: "Show in file manager", icon: FolderSearch, run: () => revealInFolder(ws.project!.root) });
     }
     menu = { x: e.clientX, y: e.clientY, items };
@@ -88,7 +89,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="filetree" class:drop-root={ui.dropDir === ""} oncontextmenu={(e) => openMenu(e, null)} onkeydown={key}>
   <div class="head">
-    <SideTabs />
+    {#if isCompact()}<span class="ptitle">Files</span>{:else}<SideTabs />{/if}
     <div class="tools">
       <button class="icon-btn" title="New file" aria-label="New file" onclick={() => (ui.treeCreate = { dir: "", kind: "file" })}><FilePlus size={15} /></button>
       <button class="icon-btn" title="New folder" aria-label="New folder" onclick={() => (ui.treeCreate = { dir: "", kind: "folder" })}><FolderPlus size={15} /></button>
@@ -122,7 +123,11 @@
     {#each nodes as node (node.path)}
       <TreeNode {node} depth={0} {expanded} {renaming} onMenu={openMenu} onToggle={toggle} onRenameDone={() => (renaming = null)} />
     {/each}
-    <p class="drop-hint">Drag images or other files here to add them</p>
+    {#if platform.mobile}
+      <button class="drop-hint add" onclick={() => ws.addFiles("")}><FileUp size={15} /> Add images, .bib or other files from your device</button>
+    {:else}
+      <p class="drop-hint">Drag images or other files here to add them</p>
+    {/if}
   </div>
 </div>
 
@@ -131,6 +136,25 @@
 {/if}
 
 <style>
+  .ptitle {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 0 10px;
+    color: var(--text-muted);
+  }
+  .drop-hint.add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: calc(100% - 20px);
+    font: inherit;
+    color: var(--accent);
+    background: transparent;
+    cursor: pointer;
+  }
   .filetree {
     height: 100%;
     display: flex;
@@ -149,7 +173,7 @@
   }
   .tools .icon-btn {
     width: 26px;
-    height: 26px;
+    height: var(--row-h, 26px);
   }
   .filetree.drop-root .list {
     background: var(--accent-soft);
@@ -178,7 +202,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    height: 26px;
+    height: var(--row-h, 26px);
     padding-left: 27px;
     color: var(--text-muted);
   }

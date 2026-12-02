@@ -13,6 +13,10 @@
   import Download from "@lucide/svelte/icons/download";
   import Bot from "@lucide/svelte/icons/bot";
   import FileMenu from "./FileMenu.svelte";
+  import Share2 from "@lucide/svelte/icons/share-2";
+  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+  import { platform, isCompact } from "../lib/platform.svelte";
   import { mcp, agentName } from "../lib/mcp.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { settings, effectiveTheme } from "../lib/settings.svelte";
@@ -50,7 +54,7 @@
   }
 </script>
 
-<header class="toolbar">
+<header class="toolbar" class:compact={isCompact()} class:mobile={platform.mobile}>
   <div class="left">
     <button
       class="brand"
@@ -59,16 +63,22 @@
       disabled={!ws.project}
       onclick={() => ws.closeProject()}
     >
+      {#if platform.mobile && ws.project}
+      <ArrowLeft size={20} />
+      {:else}
       <svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true">
         <rect width="512" height="512" rx="112" fill="#1f2a5c"/>
   <g transform="translate(0 6)"><g fill="#fbf7ef"><path transform="translate(64.85 312) scale(0.30000 -0.30000)" d="M852 0V47H823C770 47 767 51 755 67L485 421L725 621C747 639 789 639 819 639H836V686C796 683 739 683 734 683C696 683 624 683 588 686V639C601 639 621 639 646 634C662 630 650 631 659 628L289 319V639H397V686C359 683 261 683 218 683C175 683 77 683 39 686V639H147V47H39V0C77 3 175 3 218 3C261 3 359 3 397 0V47H289V257L389 340L595 69C600 63 600 61 603 55C585 47 565 47 530 47V0C571 3 661 3 706 3C746 3 815 3 852 0Z"/></g><g fill="#ffc94d"><path transform="translate(215.00 394) scale(0.30000 -0.30000)" d="M757 434 736 675H63L42 434H89C98 547 108 628 252 628H329V47H176V0C230 3 341 3 400 3C459 3 570 3 624 0V47H471V628H547C690 628 700 548 710 434Z"/></g></g>
       </svg>
+      {/if}
     </button>
-    <FileMenu />
-    {#if ws.project}
+    {#if !isCompact()}<FileMenu />{/if}
+    {#if ws.project && !isCompact()}
       <button class="icon-btn" class:on={settings.layout.treeOpen} title="Toggle file tree ({fmt('Mod+B')})" aria-label="Toggle file tree" onclick={() => (settings.layout.treeOpen = !settings.layout.treeOpen)}>
         <PanelLeft size={17} />
       </button>
+    {/if}
+    {#if ws.project}
       <div class="project" title={ws.project.root}>
         <span class="name">{ws.project.name}</span>
         {#if ws.mainFile}<span class="main muted">· {ws.mainFile}</span>{/if}
@@ -82,8 +92,8 @@
     <div class="center">
       {#if ws.status.state === "running"}
         {@const stalled = ws.status.firstRun && now - ws.status.lastChangeAt > STALL_MS && !ws.status.stage.startsWith("Typesetting")}
-        <button class="btn danger compile" onclick={() => ws.cancelCompile()} title="Stop compiling (Esc)">
-          <Square size={14} fill="currentColor" /> Stop
+        <button class="btn danger compile" onclick={() => ws.cancelCompile()} title="Stop compiling (Esc)" aria-label="Stop compiling">
+          <Square size={14} fill="currentColor" /> <span class="lbl">Stop</span>
         </button>
         <div class="status running" role="status" aria-live="polite">
           <span class="spinner"></span>
@@ -104,12 +114,12 @@
           <span class="time muted">{secs(Math.max(0, now - ws.status.startedAt))}</span>
         </div>
       {:else}
-        <button class="btn primary compile" onclick={() => ws.compile()} title="Compile ({fmt('Mod+Enter')}, or save with {modKey}+S)">
-          <Play size={14} fill="currentColor" /> Compile
+        <button class="btn primary compile" onclick={() => ws.compile()} title="Compile ({fmt('Mod+Enter')}, or save with {modKey}+S)" aria-label="Compile">
+          <Play size={14} fill="currentColor" /> <span class="lbl">Compile</span>
         </button>
         {#if ws.status.state === "done"}
           {@const r = ws.status.result}
-          <button class="status" onclick={() => (settings.layout.problemsOpen = true)} title="Show problems ({fmt('Mod+J')})">
+          <button class="status" onclick={() => (isCompact() ? (ui.mobileView = "problems") : (settings.layout.problemsOpen = true))} title="Show problems ({fmt('Mod+J')})">
             {#if r.canceled}
               <span class="muted">Stopped</span>
             {:else if counts.errors > 0}
@@ -122,7 +132,7 @@
               <CircleCheck size={15} color="var(--success)" />
               <span>Compiled</span>
             {/if}
-            {#if !r.canceled}<span class="muted">{r.engineLabel} · {secs(r.durationMs)}</span>{/if}
+            {#if !r.canceled}<span class="muted eng">{r.engineLabel} · {secs(r.durationMs)}</span>{/if}
           </button>
         {/if}
       {/if}
@@ -132,25 +142,33 @@
   {/if}
 
   <div class="right">
-    {#if mcp.clients.length > 0}
+    {#if mcp.clients.length > 0 && !platform.mobile}
       <button class="agent" onclick={() => (mcp.dialog = true)} title="An AI assistant is connected to KernTeX — click to see what it did or to disconnect it">
         <Bot size={15} /> <span>{agentName()}</span>
       </button>
     {/if}
-    {#if ws.project}
+    {#if ws.project && platform.mobile}
+      <button class="icon-btn" title="Share PDF" aria-label="Share PDF" onclick={() => ws.exportToDevice("pdf", "share")}><Share2 size={18} /></button>
+    {:else if ws.project}
       <button class="icon-btn" title="Export PDF" aria-label="Export PDF" onclick={() => ws.exportPdf()}><Download size={17} /></button>
     {/if}
+    {#if isCompact()}
+      <button class="icon-btn" title="All commands" aria-label="All commands" onclick={() => (ui.palette = true)}><EllipsisVertical size={20} /></button>
+    {:else}
     <button class="palette-btn" onclick={() => (ui.palette = true)} title="Command palette">
-      <Search size={14} /> <span>Commands</span> <kbd>{fmt("Mod+K")}</kbd>
+      <Search size={14} /> <span>Commands</span> {#if !platform.mobile}<kbd>{fmt("Mod+K")}</kbd>{/if}
     </button>
+    {/if}
+    {#if !isCompact()}
     <button class="icon-btn" title="Switch to {effectiveTheme() === 'dark' ? 'light' : 'dark'} mode" aria-label="Toggle theme" onclick={toggleTheme}>
       {#if effectiveTheme() === "dark"}<Sun size={17} />{:else}<Moon size={17} />{/if}
     </button>
-    {#if mcp.clients.length === 0}
+    {#if mcp.clients.length === 0 && !platform.mobile}
       <button class="icon-btn" title="AI assistants — let Claude, Cursor or VS Code work on your document" aria-label="AI assistants" onclick={() => (mcp.dialog = true)}><Bot size={17} /></button>
     {/if}
     <button class="icon-btn" title="Settings ({fmt('Mod+,')})" aria-label="Settings" onclick={() => (ui.settings = true)}><Settings size={17} /></button>
-    {#if ws.project}
+    {/if}
+    {#if ws.project && !isCompact()}
       <button class="icon-btn" class:on={settings.layout.pdfOpen} title="Toggle PDF preview ({fmt('Mod+Shift+P')})" aria-label="Toggle PDF preview" onclick={() => (settings.layout.pdfOpen = !settings.layout.pdfOpen)}>
         <PanelRight size={17} />
       </button>
@@ -309,6 +327,50 @@
   }
   .palette-btn:active {
     transform: scale(0.97);
+  }
+  /* Phone: name on the left, compile in the middle, few icons on the right. */
+  .toolbar.compact {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
+    height: 52px;
+    padding: 0 6px;
+  }
+  .toolbar.compact .compile {
+    min-width: 0;
+    width: 44px;
+    height: 38px;
+    padding: 0;
+  }
+  .toolbar.compact .lbl,
+  .toolbar.compact .eng,
+  .toolbar.compact .detail,
+  .toolbar.compact .time,
+  .toolbar.compact .project .main {
+    display: none;
+  }
+  .toolbar.compact .status {
+    padding: 0 4px;
+    gap: 4px;
+  }
+  .toolbar.compact .status > span:not(.spinner):not(.stage) {
+    display: none;
+  }
+  .toolbar.compact .status.running {
+    min-width: 0;
+    max-width: 34vw;
+  }
+  .toolbar.compact .stage {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+  }
+  .toolbar.compact .brand {
+    width: 40px;
+    height: 40px;
+  }
+  .toolbar.mobile .icon-btn {
+    width: 40px;
+    height: 40px;
   }
   @media (max-width: 980px) {
     .palette-btn span,

@@ -4,22 +4,40 @@
 pub mod commands;
 pub mod core;
 pub mod mcp;
+#[cfg(target_os = "android")]
+pub mod mobile;
 
-use tauri::{Emitter, Manager};
+#[cfg(desktop)]
+use tauri::Emitter;
+use tauri::Manager;
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(commands::AppState::default())
-        // Menu items carry command ids; the frontend runs them (src/lib/menu.svelte.ts).
-        .on_menu_event(|app, event| {
-            let _ = app.emit(commands::MENU_EVENT, event.id().as_ref());
-        })
+        .manage(commands::AppState::default());
+    // Menu items carry command ids; the frontend runs them (src/lib/menu.svelte.ts).
+    // Phones and tablets have no menu bar.
+    #[cfg(desktop)]
+    let builder = builder.on_menu_event(|app, event| {
+        let _ = app.emit(commands::MENU_EVENT, event.id().as_ref());
+    });
+    builder
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            {
+                let p = app.path();
+                let data = p.app_data_dir()?;
+                let dirs = mobile::Dirs { projects: data.join("projects"), cache: p.app_cache_dir()?, data };
+                mobile::init(&dirs);
+                app.manage(dirs);
+            }
             let hub = mcp::Hub::new(commands::TauriFrontend(app.handle().clone()));
             hub.set_compile_control(app.state::<commands::AppState>().compile.clone());
             app.manage(hub.clone());
+            // AI assistants connect from other programs on the same computer; not on Android.
+            #[cfg(not(target_os = "android"))]
             tauri::async_runtime::spawn(hub.listen());
             Ok(())
         })
@@ -74,6 +92,16 @@ pub fn run() {
             commands::mcp_setup,
             commands::mcp_install_link,
             commands::mcp_add_to_claude_code,
+            commands::platform_info,
+            commands::list_projects,
+            commands::delete_project,
+            commands::git_clone,
+            commands::git_logins,
+            commands::git_save_login,
+            commands::git_remove_login,
+            commands::upload_file,
+            commands::upload_zip,
+            commands::export_for_share,
             commands::set_menu,
         ])
         .run(tauri::generate_context!())

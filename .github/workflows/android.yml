@@ -1,0 +1,366 @@
+name: Android
+
+# Builds the Android app (APK + AAB for Google Play), signs it with the
+# keystore from the repository secrets, tests it on emulators (phone and
+# tablet) and, for releases, attaches the APK to the GitHub release and
+# uploads the AAB to Google Play. Setup: docs/android.md.
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   ANDROID_KEYSTORE_BASE64    upload keystore (.jks), base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD  its password
+#   ANDROID_KEY_ALIAS          key alias inside it
+#   ANDROID_KEY_PASSWORD       key password (optional; defaults to the keystore password)
+#   PLAY_SERVICE_ACCOUNT_JSON  Google Play service account (optional; enables the upload)
+# Without the keystore, builds are signed with a throwaway key: fine for
+# testing, but not installable over a Play Store version.
+
+on:
+  # Branches are built through their pull request (one run, not two).
+  push:
+    branches: [main, "android/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      play_track:
+        description: "Upload the AAB to this Google Play track"
+        type: choice
+        options: [none, internal, alpha, beta, production]
+        default: none
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      play_track:
+        type: string
+        default: none
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ inputs.tag || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+  NDK_VERSION: 27.2.12479018
+  ANDROID_API: 24
+
+jobs:
+  native:
+    name: Tectonic & Git (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-linux-android, x86_64-linux-android]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Tools and NDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gperf ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # The C libraries, Tectonic and Git only change with these scripts.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/kerntex-android
+          key: android-native-${{ matrix.target }}-${{ hashFiles('scripts/android/build-tectonic.sh', 'scripts/android/build-git.sh') }}
+
+      - name: Build Tectonic
+        run: scripts/android/build-tectonic.sh ${{ matrix.target }} "$PWD/jniLibs"
+
+      - name: Build Git
+        run: scripts/android/build-git.sh ${{ matrix.target }} "$PWD/jniLibs"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jniLibs-${{ matrix.target }}
+          path: jniLibs
+          retention-days: 7
+
+  build:
+    name: Build app
+    needs: native
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          # Fewer downloads from Maven Central, which rate-limits shared runners.
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: android
+
+      - name: NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-36" > /dev/null
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          {
+            echo "NDK_HOME=$ndk"
+            echo "ANDROID_NDK_HOME=$ndk"
+            # OpenSSL (built from source for Typst's downloads) looks for these.
+            for t in aarch64_linux_android x86_64_linux_android; do
+              echo "AR_$t=$bin/llvm-ar"
+              echo "RANLIB_$t=$bin/llvm-ranlib"
+            done
+          } >> "$GITHUB_ENV"
+
+      - name: Tag matches the project version
+        if: env.TAG != ''
+        run: node scripts/version.mjs --check "$TAG"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: jniLibs-*
+          merge-multiple: true
+          path: src-tauri/gen/android/app/src/main/jniLibs
+
+      - run: npm ci
+
+      - name: Version
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          # Every build gets a higher version code than the last one (Google Play requires it):
+          # major·10⁷ + minor·10⁵ + patch·10³ + run number (mod 1000).
+          code=$(node -e '
+            const [a, b, c] = process.argv[1].split("-")[0].split(".").map(Number);
+            console.log(a * 1e7 + b * 1e5 + c * 1e3 + (Number(process.argv[2]) % 1000));
+          ' "$version" "$GITHUB_RUN_NUMBER")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "KERNTEX_VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "Version $version, version code $code" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ks="$RUNNER_TEMP/upload.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            # Tolerates line breaks and Windows line endings from pasting.
+            printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$ks" || { echo "::error::ANDROID_KEYSTORE_BASE64 isn't valid base64 (create it with: base64 -w0 upload.jks)"; exit 1; }
+            [ -n "$KEYSTORE_PASSWORD" ] || { echo "::error::The ANDROID_KEYSTORE_PASSWORD secret is missing"; exit 1; }
+            [ -n "$KEY_ALIAS" ] || { echo "::error::The ANDROID_KEY_ALIAS secret is missing"; exit 1; }
+            # Check keystore, password and alias now, with a clear message, instead of deep inside Gradle.
+            if ! keytool -list -keystore "$ks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+              echo "::error::The keystore can't be opened with ANDROID_KEYSTORE_PASSWORD, or it has no key named ANDROID_KEY_ALIAS. Aliases in it:"
+              keytool -list -keystore "$ks" -storepass "$KEYSTORE_PASSWORD" 2>&1 | grep -i "entry" || true
+              exit 1
+            fi
+            {
+              echo "### Upload key"
+              echo '```'
+              keytool -list -v -keystore "$ks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E "Owner:|SHA256:|Valid from"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "KERNTEX_KEYSTORE_PATH=$ks"
+              echo "KERNTEX_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "KERNTEX_KEY_ALIAS=$KEY_ALIAS"
+              echo "KERNTEX_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "Signed with the upload key from the repository secrets." >> "$GITHUB_STEP_SUMMARY"
+          else
+            if [ -n "$TAG" ]; then
+              echo "::error::Releases must be signed with the upload key: add the ANDROID_KEYSTORE_BASE64 secret (docs/android.md)."
+              exit 1
+            fi
+            pw=$(openssl rand -hex 16)
+            keytool -genkeypair -v -keystore "$ks" -storepass "$pw" -keypass "$pw" -alias test \
+              -keyalg RSA -keysize 2048 -validity 30 -dname "CN=KernTeX test build" > /dev/null 2>&1
+            echo "::add-mask::$pw"
+            {
+              echo "KERNTEX_KEYSTORE_PATH=$ks"
+              echo "KERNTEX_KEYSTORE_PASSWORD=$pw"
+              echo "KERNTEX_KEY_ALIAS=test"
+              echo "KERNTEX_KEY_PASSWORD=$pw"
+            } >> "$GITHUB_ENV"
+            echo "⚠️ No ANDROID_KEYSTORE_BASE64 secret: signed with a throwaway test key (not for the Play Store)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build APK and App Bundle
+        # One APK per architecture (phones need arm64); one AAB with both for Google Play
+        # (--split-per-abi would split the AAB too). The second build reuses the compiled Rust.
+        run: |
+          # Maven Central sometimes answers "429 Too Many Requests": try again after a pause.
+          retry() { for i in 1 2 3; do "$@" && return 0; echo "::warning::attempt $i failed; retrying in $((i * 60)) s"; sleep $((i * 60)); done; return 1; }
+          retry npx tauri android build --aab --target aarch64 --target x86_64 --ci
+          retry npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci
+
+      - name: Collect
+        id: out
+        run: |
+          mkdir -p dist-android
+          v=${{ steps.version.outputs.version }}
+          out=src-tauri/gen/android/app/build/outputs
+          arm=$(find $out/apk -name '*arm64*release*.apk' | head -n1)
+          x86=$(find $out/apk -name '*x86_64*release*.apk' | head -n1)
+          aab=$(find $out/bundle -name '*.aab' | head -n1)
+          [ "$(find $out/bundle -name '*.aab' | wc -l)" = 1 ] || { echo "::error::expected one AAB"; find $out/bundle -name '*.aab'; exit 1; }
+          cp "$arm" "dist-android/KernTeX_${v}_android_arm64.apk"
+          cp "$x86" "dist-android/KernTeX_${v}_android_x86_64.apk"
+          cp "$aab" "dist-android/KernTeX_${v}_android.aab"
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/apksigner" verify --print-certs "dist-android/KernTeX_${v}_android_arm64.apk" | head -n 3
+          ls -lh dist-android | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KernTeX-android
+          path: dist-android
+
+      # Test build: x86_64 for the emulator, with WebView debugging so the
+      # end-to-end test can drive the app.
+      - name: Build the test APK (x86_64, e2e)
+        run: |
+          rm -rf src-tauri/gen/android/app/build/outputs/apk
+          for i in 1 2 3; do npx tauri android build --apk --target x86_64 --features e2e --ci && break; [ $i = 3 ] && exit 1; sleep $((i * 60)); done
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release*.apk' | head -n1)
+          mkdir -p dist-e2e && cp "$apk" dist-e2e/KernTeX-e2e.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KernTeX-android-e2e
+          path: dist-e2e
+          retention-days: 7
+
+  emulator:
+    name: Emulator test (${{ matrix.device }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: phone
+            profile: pixel_6
+          - device: tablet
+            profile: pixel_tablet
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm i --no-save --no-package-lock playwright-core@1.49.1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: KernTeX-android-e2e
+          path: dist-e2e
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: ${{ matrix.profile }}
+          disk-size: 6G
+          ram-size: 4096M
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: scripts/android/run-e2e.sh e2e-out-${{ matrix.device }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-${{ matrix.device }}
+          path: e2e-out-${{ matrix.device }}
+
+  release:
+    name: Attach to the GitHub release
+    needs: build
+    if: inputs.tag != '' || github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: KernTeX-android
+          path: dist-android
+      - name: Upload the APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The desktop workflow creates the (draft) release; wait for it if needed.
+          for i in $(seq 1 90); do
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 && break
+            sleep 60
+          done
+          gh release upload "$TAG" dist-android/*.apk --clobber --repo "$GITHUB_REPOSITORY"
+
+  play:
+    name: Upload to Google Play
+    needs: [build, emulator]
+    runs-on: ubuntu-latest
+    env:
+      TRACK: ${{ inputs.play_track || (github.ref_type == 'tag' && 'internal') || 'none' }}
+      HAS_PLAY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    if: (inputs.play_track != '' && inputs.play_track != 'none') || github.ref_type == 'tag'
+    steps:
+      - uses: actions/download-artifact@v4
+        if: env.HAS_PLAY == 'true' && env.TRACK != 'none'
+        with:
+          name: KernTeX-android
+          path: dist-android
+      - name: Upload
+        if: env.HAS_PLAY == 'true' && env.TRACK != 'none'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: io.github.nicolasasauer.kerntex
+          releaseFiles: dist-android/*.aab
+          track: ${{ env.TRACK }}
+          status: completed
+      - name: Skipped
+        if: env.HAS_PLAY != 'true'
+        run: echo "No PLAY_SERVICE_ACCOUNT_JSON secret — the AAB was not uploaded to Google Play." | tee -a "$GITHUB_STEP_SUMMARY"

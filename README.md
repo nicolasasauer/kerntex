@@ -23,6 +23,8 @@ A fast, modern, local LaTeX and Typst editor — file tree, editor and live PDF 
 2. **Open KernTeX.** The first start opens a compiled example project that tours LaTeX.
 3. **Click “New project”** — or drag a project folder or an Overleaf ZIP onto the window.
 
+**Android:** KernTeX also runs on phones and tablets — with LaTeX (Tectonic) and Git built in, so documents compile on the device. See [docs/android.md](docs/android.md).
+
 No TeX installation needed: KernTeX ships with [Tectonic](https://tectonic-typesetting.github.io), which downloads the LaTeX packages your document uses automatically (the very first compile needs an internet connection).
 
 > **Windows SmartScreen:** the installer isn't code-signed yet, so Windows may show “Windows protected your PC”. Click **More info → Run anyway**.
