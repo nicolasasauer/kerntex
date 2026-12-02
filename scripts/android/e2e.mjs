@@ -69,16 +69,37 @@ async function connect() {
   return { browser: { close: () => device.close() }, page };
 }
 
-const { browser, page } = await connect();
+let { browser, page } = await connect();
 const consoleLines = [];
-page.on("console", (m) => consoleLines.push(`[${m.type()}] ${m.text()}`));
-page.on("pageerror", (e) => consoleLines.push(`[pageerror] ${e.message}`));
-page.setDefaultTimeout(20 * 60_000);
+function watch(p) {
+  p.on("console", (m) => consoleLines.push(`[${m.type()}] ${m.text()}`));
+  p.on("pageerror", (e) => consoleLines.push(`[pageerror] ${e.message}`));
+  p.setDefaultTimeout(20 * 60_000);
+}
+watch(page);
+let restarts = 0;
+
+/** The app or its WebView went away (crash, killed for memory): note it and start it again. */
+async function recover(err) {
+  if (!/has been closed|Target closed|disconnected/i.test(String(err?.message ?? err))) throw err;
+  restarts++;
+  consoleLines.push(`[e2e] app/WebView went away (${restarts}): ${err.message}`);
+  let pid = "";
+  try {
+    pid = adb("shell", "pidof", PKG);
+  } catch {}
+  record(`app still running after the disconnect`, false, pid ? `process ${pid} is alive (WebView renderer gone?)` : "the app process died");
+  await browser.close().catch(() => {});
+  ({ browser, page } = await connect());
+  watch(page);
+  throw err;
+}
 await sleep(2000);
 await screenshot("01-start");
 
 /** Calls a Tauri command; rejects with the AppError's title and hint. */
 async function invoke(cmd, payload = {}, options) {
+  if (restarts > 3) throw new Error("the app keeps going away; giving up");
   return page.evaluate(
     async ([cmd, payload, options, raw]) => {
       try {
@@ -98,7 +119,7 @@ async function invoke(cmd, payload = {}, options) {
       throw new Error(`${cmd}: ${msg}`);
     }
     return r.bytes !== undefined ? r : r.value;
-  });
+  }, recover);
 }
 
 /** Fetches a binary command result (ArrayBuffer) as a Node Buffer. */
@@ -112,7 +133,7 @@ async function invokeBytes(cmd, payload) {
       return btoa(s);
     },
     [cmd, payload],
-  );
+  ).catch(recover);
   return Buffer.from(b64, "base64");
 }
 

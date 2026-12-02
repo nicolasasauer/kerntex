@@ -14,4 +14,11 @@ adb shell getprop ro.build.version.release >> "$OUT/device.txt"
 node scripts/android/e2e.mjs --out "$OUT"
 status=$?
 kill "$LOGCAT" 2>/dev/null
+# Crashes and kills land in the job log, so they can be read without the artifacts.
+echo "::group::Crashes and process deaths (logcat)"
+grep -E "FATAL EXCEPTION|Fatal signal|backtrace:|#0[0-9] pc|lowmemorykiller|has died|am_crash|Renderer process|render process|crashed|Killing [0-9]+:io.github" "$OUT/logcat.txt" | head -80 || true
+echo "::endgroup::"
+echo "::group::Free memory"
+adb shell cat /proc/meminfo | head -5 || true
+echo "::endgroup::"
 exit $status
