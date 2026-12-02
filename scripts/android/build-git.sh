@@ -107,6 +107,7 @@ if ! stamp curl; then
   done_ curl
 fi
 
+if ! stamp git-2.47.1 || [ ! -x "$WORK/git-2.47.1/git-remote-http" ]; then
 unpack git-2.47.1.tar.xz git-2.47.1
 (
   cd "$WORK/git-2.47.1"
@@ -138,6 +139,8 @@ H
     CURL_LDFLAGS="-lcurl -lssl -lcrypto -lz" \
     git git-remote-http >/dev/null
 )
+done_ git-2.47.1
+fi
 
 cp "$WORK/git-2.47.1/git" "$OUT/$ABI/libgit.so"
 cp "$WORK/git-2.47.1/git-remote-http" "$OUT/$ABI/libgit-remote-http.so"

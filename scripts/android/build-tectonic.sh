@@ -215,8 +215,11 @@ export ANDROID_NDK_HOME="$NDK"
 export "CARGO_TARGET_${TRIPLE_ENV}_RUSTFLAGS=-C link-arg=-lc++abi -C link-arg=-Wl,-z,max-page-size=16384"
 
 INSTALL_ROOT="$WORK/tectonic-install"
-cargo install tectonic --version "$TECTONIC_VERSION" --locked --target "$TARGET" \
-  --features native-tls-vendored --root "$INSTALL_ROOT" --force
+if ! stamp "tectonic-$TECTONIC_VERSION" || [ ! -x "$INSTALL_ROOT/bin/tectonic" ]; then
+  cargo install tectonic --version "$TECTONIC_VERSION" --locked --target "$TARGET" \
+    --features native-tls-vendored --root "$INSTALL_ROOT" --force
+  done_ "tectonic-$TECTONIC_VERSION"
+fi
 
 cp "$INSTALL_ROOT/bin/tectonic" "$OUT/$ABI/libtectonic.so"
 "$STRIP" "$OUT/$ABI/libtectonic.so"
