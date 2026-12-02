@@ -31,7 +31,7 @@ const ONLY = opt("only", "");
 mkdirSync(OUT, { recursive: true });
 
 const require = createRequire(import.meta.url);
-const { chromium } = require("playwright-core");
+const { _android } = require("playwright-core");
 
 const adb = (...a) => execFileSync("adb", a, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
 const adbBin = (...a) => execFileSync("adb", a, { maxBuffer: 64 * 1024 * 1024 });
@@ -56,36 +56,17 @@ async function screenshot(name) {
 // ---------- Start the app and attach to its WebView ----------
 
 async function connect() {
-  adb("shell", "am", "force-stop", PKG);
-  adb("shell", "am", "start", "-W", "-n", `${PKG}/.MainActivity`);
-  let pid = "";
-  for (let i = 0; i < 60 && !pid; i++) {
-    await sleep(1000);
-    try {
-      pid = adb("shell", "pidof", PKG);
-    } catch {}
-  }
-  if (!pid) throw new Error("the app did not start");
-  let socket = "";
-  for (let i = 0; i < 60 && !socket; i++) {
-    await sleep(1000);
-    const unix = adb("shell", "cat", "/proc/net/unix");
-    socket = unix.split("\n").map((l) => l.trim().split(/\s+/).pop()).find((s) => s?.startsWith(`@webview_devtools_remote_${pid}`))?.slice(1) ?? "";
-  }
-  if (!socket) throw new Error("WebView debugging socket not found (was the app built with the e2e feature?)");
-  try {
-    adb("forward", "--remove", "tcp:9333");
-  } catch {}
-  adb("forward", "tcp:9333", `localabstract:${socket}`);
-  const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
-  let page;
-  for (let i = 0; i < 30 && !page; i++) {
-    page = browser.contexts().flatMap((c) => c.pages())[0];
-    if (!page) await sleep(1000);
-  }
-  if (!page) throw new Error("no page in the WebView");
+  // Playwright's Android support attaches to an app's WebView through adb.
+  const [device] = await _android.devices();
+  if (!device) throw new Error("no Android device or emulator found by adb");
+  await device.shell(`am force-stop ${PKG}`);
+  await device.shell(`am start -W -n ${PKG}/.MainActivity`);
+  const webview = await device.webView({ pkg: PKG }, { timeout: 120_000 }).catch((e) => {
+    throw new Error(`the app's WebView did not appear (built with the e2e feature?): ${e.message}`);
+  });
+  const page = await webview.page();
   await page.waitForFunction(() => "__TAURI_INTERNALS__" in window, null, { timeout: 60_000 });
-  return { browser, page };
+  return { browser: { close: () => device.close() }, page };
 }
 
 const { browser, page } = await connect();
