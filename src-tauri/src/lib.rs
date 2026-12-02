@@ -27,6 +27,8 @@ pub fn run() {
             let hub = mcp::Hub::new(commands::TauriFrontend(app.handle().clone()));
             hub.set_compile_control(app.state::<commands::AppState>().compile.clone());
             app.manage(hub.clone());
+            // AI assistants connect from other programs on the same computer; not on Android.
+            #[cfg(not(target_os = "android"))]
             tauri::async_runtime::spawn(hub.listen());
             Ok(())
         })

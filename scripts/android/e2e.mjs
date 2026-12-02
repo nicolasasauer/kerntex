@@ -220,6 +220,10 @@ for (const name of [...projects.filter((p) => p.startsWith("latex")), ...project
         const pdf = await invokeBytes("read_pdf", { root: rootDir, mainFile: expect.main });
         if (pdf.subarray(0, 4).toString() !== "%PDF") throw new Error("output is not a PDF");
         writeFileSync(path.join(pdfDir, `${name}.pdf`), pdf);
+        for (const bad of expect.noWarnings ?? []) {
+          const hit = r.diagnostics.find((d) => d.message.toLowerCase().includes(bad));
+          if (hit) throw new Error(`unexpected message: ${hit.message}`);
+        }
         if (expect.logExcludes) {
           const stem = expect.main.replace(/\.[^.]+$/, "");
           const texLog = await invoke("read_file", { root: rootDir, path: `.kerntex/out/${stem}.log` }).catch(() => "");
