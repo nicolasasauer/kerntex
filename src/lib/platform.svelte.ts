@@ -8,6 +8,8 @@ export const platform = $state({
   mobile: false,
   projectsDir: "",
   managesGitLogins: false,
+  /** “Sign in with GitHub” is offered in the Git sign-ins. */
+  githubSignIn: false,
   ready: false,
 });
 
@@ -53,6 +55,7 @@ export async function initPlatform() {
     platform.mobile = info.mobile || forceMobile;
     platform.projectsDir = info.projectsDir;
     platform.managesGitLogins = info.managesGitLogins || forceMobile;
+    platform.githubSignIn = info.githubSignIn || forceMobile;
   } catch {
     platform.mobile = forceMobile;
   }

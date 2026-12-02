@@ -276,6 +276,8 @@ export interface PlatformInfo {
   projectsDir: string;
   /** Git sign-ins are kept by KernTeX (no system credential manager). */
   managesGitLogins: boolean;
+  /** “Sign in with GitHub” (a code to confirm in the browser) is offered. */
+  githubSignIn: boolean;
 }
 
 export interface ProjectEntry {
@@ -285,6 +287,12 @@ export interface ProjectEntry {
   /** Unix seconds. */
   modified: number;
   git: boolean;
+}
+
+/** “Sign in with GitHub”: the code to confirm on github.com. */
+export interface GithubUserCode {
+  userCode: string;
+  verificationUri: string;
 }
 
 export interface GitLogin {

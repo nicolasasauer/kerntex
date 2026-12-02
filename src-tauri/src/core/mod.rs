@@ -10,6 +10,7 @@ pub mod diagnostics;
 pub mod edits;
 pub mod error;
 pub mod git;
+pub mod github;
 pub mod menu;
 pub mod project;
 pub mod refs;

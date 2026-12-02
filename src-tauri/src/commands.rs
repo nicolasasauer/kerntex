@@ -6,6 +6,7 @@ use crate::core::askpass::{self, Answer, Prompts};
 use crate::core::compile::{self, CancelHandle, CompileRequest, CompileResult, EngineStatus};
 use crate::core::error::{AppError, ErrorSource, Result};
 use crate::core::git::{self, CommitInfo, GitCancel, GitStatus, PullResult};
+use crate::core::github;
 use crate::core::menu::MenuSpec;
 #[cfg(desktop)]
 use crate::core::menu::{self, TopMenu};
@@ -34,6 +35,8 @@ pub struct AppState {
     pub git: GitCancel,
     /// Sign-in prompts of a running pull/push, waiting for the user.
     pub prompts: Prompts,
+    /// “Sign in with GitHub”, while it waits for the user's confirmation.
+    pub github: Arc<github::SignIn>,
     /// Watches the open project for changes made outside KernTeX.
     pub watcher: Mutex<Option<ProjectWatcher>>,
     /// Parsed SyncTeX file of the last PDF ↔ source jump (LaTeX; Typst keeps
@@ -559,6 +562,8 @@ pub struct PlatformInfo {
     pub projects_dir: String,
     /// Git sign-ins are managed by KernTeX (no system credential manager).
     pub manages_git_logins: bool,
+    /// “Sign in with GitHub” (device flow) is offered for those sign-ins.
+    pub github_sign_in: bool,
 }
 
 #[tauri::command]
@@ -567,6 +572,7 @@ pub fn platform_info(app: AppHandle) -> PlatformInfo {
         mobile: cfg!(any(target_os = "android", target_os = "ios")),
         projects_dir: documents_dir(&app).map(|p| p.display().to_string()).unwrap_or_default(),
         manages_git_logins: git::credentials_file().is_some(),
+        github_sign_in: git::credentials_file().is_some() && github::available(),
     }
 }
 
@@ -624,6 +630,31 @@ pub async fn git_save_login(host: String, username: String, token: String) -> Re
 #[tauri::command]
 pub async fn git_remove_login(host: String) -> Result<()> {
     blocking(move || git::remove_login(&credentials()?, &host)).await
+}
+
+/// Starts “Sign in with GitHub”: returns the code to confirm on github.com.
+#[tauri::command]
+pub async fn github_sign_in_start(state: State<'_, AppState>) -> Result<github::UserCode> {
+    credentials()?;
+    let sign_in = state.github.clone();
+    blocking(move || sign_in.start()).await
+}
+
+/// Waits until the code was confirmed, then saves the sign-in.
+#[tauri::command]
+pub async fn github_sign_in_wait(state: State<'_, AppState>) -> Result<git::GitLogin> {
+    let file = credentials()?;
+    let sign_in = state.github.clone();
+    blocking(move || {
+        let granted = sign_in.wait()?;
+        git::save_login(&file, github::HOST, &granted.username, &granted.token)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn github_sign_in_cancel(state: State<'_, AppState>) {
+    state.github.cancel();
 }
 
 /// A file picked on the device: its name (folders stripped) and base64 content.

@@ -90,7 +90,7 @@ function externalEdit(path: string, text: string | null) {
   else files.set(path, text);
   emit("fs://changed", { root: ROOT, changes: [{ path, exists: text != null }] });
 }
-if (typeof window !== "undefined") (window as any).__mock = { externalEdit, read: (p: string) => files.get(p), requireSignIn: (on = true) => (mockSignIn = on) };
+if (typeof window !== "undefined") (window as any).__mock = { externalEdit, read: (p: string) => files.get(p), requireSignIn: (on = true) => (mockSignIn = on), denyGithub: (on = true) => (mockGithubDenied = on) };
 
 async function compile(req: CompileRequest): Promise<CompileResult> {
   cancelFlag = false;
@@ -288,7 +288,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       return "Added stdio MCP server kerntex";
     // Mobile (Android) commands; `?mobile` in the URL shows the Android UI.
     case "platform_info":
-      return { mobile: false, projectsDir: "/data/user/0/io.github.nicolasasauer.kerntex/projects", managesGitLogins: false };
+      return { mobile: false, projectsDir: "/data/user/0/io.github.nicolasasauer.kerntex/projects", managesGitLogins: false, githubSignIn: false };
     case "list_projects": {
       const now = Math.floor(Date.now() / 1000);
       return mockProjects.map((p, i) => ({ ...p, modified: now - i * 86400 - 3600 }));
@@ -315,6 +315,24 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "git_remove_login":
       mockLogins = mockLogins.filter((l) => l.host !== a.host);
       return null;
+    // Confirmed after a few seconds; `__mock.denyGithub()` declines instead.
+    case "github_sign_in_start":
+      await delay(400);
+      mockGithub++;
+      return { userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device" };
+    case "github_sign_in_wait": {
+      const run = mockGithub;
+      for (let i = 0; i < 16; i++) {
+        await delay(250);
+        if (run !== mockGithub) throw { source: "git", title: "Sign-in canceled", detail: null, hint: null };
+      }
+      if (mockGithubDenied) throw { source: "git", title: "The sign-in was canceled on GitHub", detail: null, hint: "Nothing was changed. Start again if that wasn't intended." };
+      mockLogins = [...mockLogins.filter((l) => l.host !== "github.com"), { host: "github.com", username: "octocat" }];
+      return { host: "github.com", username: "octocat" };
+    }
+    case "github_sign_in_cancel":
+      mockGithub++;
+      return null;
     case "upload_file":
       return ["figure.png"];
     case "upload_zip":
@@ -334,6 +352,9 @@ let mockProjects: { root: string; name: string; kind: string; git: boolean }[] =
   { root: "/data/projects/Seminar slides", name: "Seminar slides", kind: "latex", git: false },
 ];
 let mockLogins: { host: string; username: string }[] = [{ host: "github.com", username: "demo" }];
+/** Counts “Sign in with GitHub” attempts; a wait ends when it moves on. */
+let mockGithub = 0;
+let mockGithubDenied = false;
 
 let mockAgent = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "agent";
 if (mockAgent) {
