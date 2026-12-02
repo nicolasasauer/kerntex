@@ -49,6 +49,27 @@ env:
   ANDROID_API: 24
 
 jobs:
+  # Checks that the Play service account works, without uploading anything.
+  play-access:
+    name: Google Play access
+    runs-on: ubuntu-latest
+    env:
+      HAS_PLAY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || '' }}
+      - name: Check the service account
+        if: env.HAS_PLAY == 'true'
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          pip install --quiet google-auth requests
+          python3 scripts/android/play-check.py io.github.nicolasasauer.kerntex | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Skipped
+        if: env.HAS_PLAY != 'true'
+        run: echo "No PLAY_SERVICE_ACCOUNT_JSON secret (or a pull request from a fork) — Google Play access not checked." | tee -a "$GITHUB_STEP_SUMMARY"
+
   native:
     name: Tectonic & Git (${{ matrix.target }})
     runs-on: ubuntu-24.04
@@ -340,7 +361,7 @@ jobs:
 
   play:
     name: Upload to Google Play
-    needs: [build, emulator]
+    needs: [build, emulator, play-access]
     runs-on: ubuntu-latest
     env:
       TRACK: ${{ inputs.play_track || (github.ref_type == 'tag' && 'internal') || 'none' }}
