@@ -9,10 +9,11 @@
   import { ws } from "../lib/workspace.svelte";
   import { settings } from "../lib/settings.svelte";
   import { api, joinPath, openUrl, revealInFolder, toAppError } from "../lib/api";
-  import type { PDFDocumentProxy } from "pdfjs-dist";
+  import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
   import type { PdfSpot } from "../lib/types";
   import { loadPdfjs } from "../lib/pdfjs";
   import { pageLinks, resolveDest, type PdfLink } from "../lib/pdfLinks";
+  import { trackTextSelection } from "../lib/pdfTextSelection";
   import { fromViewPoint, toViewRect } from "../lib/pdfRotate";
 
   /** A document point (page + fraction of that page) and where it sits in the viewport. */
@@ -71,11 +72,33 @@
     canvas.width = Math.floor(viewport.width);
     canvas.height = Math.floor(viewport.height);
     await page.render({ canvas, canvasContext: canvas.getContext("2d")!, viewport }).promise.catch(() => {});
-    // The observer may ask for a page that is already being drawn: add its links once.
+    // The observer may ask for a page that is already being drawn: add its text and links once.
     if (box.dataset.rendered) return;
     box.dataset.rendered = "1";
+    await addTextLayer(box, page, s).catch(() => {});
+    if (!box.isConnected) return;
+    // Links go after the text so they stay clickable on top of it.
     const links = await pageLinks(page).catch(() => []);
     box.append(...links.map(linkButton));
+  }
+
+  /** Invisible, selectable text over the canvas, so the PDF's text can be marked and copied. */
+  async function addTextLayer(box: HTMLDivElement, page: PDFPageProxy, s: number) {
+    const lib = await loadPdfjs();
+    const div = document.createElement("div");
+    div.className = "textLayer";
+    div.style.setProperty("--total-scale-factor", String(s));
+    box.appendChild(div);
+    const textLayer = new lib.TextLayer({
+      textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }),
+      container: div,
+      viewport: page.getViewport({ scale: s }),
+    });
+    await textLayer.render();
+    // Lets a drag that leaves the text (a margin, between lines) keep selecting; see trackTextSelection.
+    const end = document.createElement("div");
+    end.className = "endOfContent";
+    div.appendChild(end);
   }
 
   function linkButton(link: PdfLink): HTMLButtonElement {
@@ -387,7 +410,9 @@
     scroller!.addEventListener("touchmove", tMove, { passive: false });
     scroller!.addEventListener("touchend", tEnd, { passive: true });
     scroller!.addEventListener("touchcancel", tEnd, { passive: true });
+    const stopSelection = trackTextSelection(scroller!);
     return () => {
+      stopSelection();
       scroller?.removeEventListener("touchstart", tStart);
       scroller?.removeEventListener("touchmove", tMove);
       scroller?.removeEventListener("touchend", tEnd);
@@ -586,6 +611,74 @@
     display: block;
     width: 100%;
     height: 100%;
+  }
+  /* Text layer (after pdf.js's viewer CSS): transparent text placed exactly over the canvas. */
+  .scroller :global(.textLayer) {
+    --scale-round-x: 1px;
+    --scale-round-y: 1px;
+    --min-font-size: 1;
+    --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+    --min-font-size-inv: calc(1 / var(--min-font-size));
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    line-height: 1;
+    text-align: initial;
+    text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+    z-index: 0;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .scroller :global(.textLayer[data-main-rotation="90"]) {
+    transform: rotate(90deg) translateY(-100%);
+  }
+  .scroller :global(.textLayer[data-main-rotation="180"]) {
+    transform: rotate(180deg) translate(-100%, -100%);
+  }
+  .scroller :global(.textLayer[data-main-rotation="270"]) {
+    transform: rotate(270deg) translateX(-100%);
+  }
+  .scroller :global(.textLayer :is(span, br)) {
+    color: transparent;
+    position: absolute;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+  }
+  .scroller :global(.textLayer > :not(.markedContent)),
+  .scroller :global(.textLayer .markedContent span:not(.markedContent)) {
+    z-index: 1;
+    --font-height: 0;
+    font-size: calc(var(--text-scale-factor) * var(--font-height));
+    --scale-x: 1;
+    --rotate: 0deg;
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+  }
+  .scroller :global(.textLayer .markedContent) {
+    display: contents;
+  }
+  .scroller :global(.textLayer span[role="img"]) {
+    user-select: none;
+    cursor: default;
+  }
+  .scroller :global(.textLayer ::selection) {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .scroller :global(.textLayer br::selection) {
+    background: transparent;
+  }
+  .scroller :global(.textLayer .endOfContent) {
+    display: block;
+    position: absolute;
+    inset: 100% 0 0;
+    z-index: 0;
+    cursor: default;
+    user-select: none;
+  }
+  .scroller :global(.textLayer.selecting .endOfContent) {
+    top: 0;
   }
   .scroller :global(.pdflink) {
     position: absolute;

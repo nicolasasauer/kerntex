@@ -5,6 +5,7 @@
   import { settings, effectiveTheme, setSystemDark } from "../lib/settings.svelte";
   import { ui, handleGlobalKey } from "../lib/commands.svelte";
   import { isTauri } from "../lib/api";
+  import { initMenu } from "../lib/menu.svelte";
   import { toast } from "../lib/toasts.svelte";
   import Toolbar from "./Toolbar.svelte";
   import StartScreen from "./StartScreen.svelte";
@@ -18,6 +19,7 @@
   import NewProjectDialog from "./NewProjectDialog.svelte";
   import AboutDialog from "./AboutDialog.svelte";
   import McpDialog from "./McpDialog.svelte";
+  import GitSignInDialog from "./GitSignInDialog.svelte";
   import { mcp, initMcp } from "../lib/mcp.svelte";
   import Toasts from "./Toasts.svelte";
   import Splitter from "./Splitter.svelte";
@@ -143,6 +145,7 @@
     ws.init();
     initMcp();
     git.init();
+    const disposeMenu = initMenu();
     // Changes made outside KernTeX (terminal, other editors): re-check on focus.
     const onFocus = () => git.schedule(100);
     window.addEventListener("focus", onFocus);
@@ -188,6 +191,7 @@
     document.addEventListener("visibilitychange", hidden);
     return () => {
       unlisten?.();
+      disposeMenu();
       ws.dispose();
       window.removeEventListener("beforeunload", beforeUnload);
       document.removeEventListener("visibilitychange", hidden);
@@ -297,6 +301,7 @@
   {#if mcp.dialog && !platform.mobile}<McpDialog />{/if}
   {#if ui.clone}<CloneDialog />{/if}
   {#if ui.gitAccounts}<GitAccountsDialog />{/if}
+  {#if git.prompt}{#key git.prompt.id}<GitSignInDialog prompt={git.prompt} />{/key}{/if}
   <Toasts />
 </div>
 

@@ -4,7 +4,7 @@
 import { ws } from "./workspace.svelte";
 import { git } from "./git.svelte";
 import { settings } from "./settings.svelte";
-import { openUrl } from "./api";
+import { openUrl, isTauri } from "./api";
 import { toast } from "./toasts.svelte";
 import { LINKS, reportProblemUrl } from "./about";
 import { openSearchPanel } from "@codemirror/search";
@@ -115,6 +115,7 @@ export const commands: Command[] = [
   { id: "themeSystem", title: "Theme: Follow system", group: "Preferences", run: () => (settings.theme = "system") },
   { id: "toggleCompileOnSave", title: "Toggle compile on save", group: "Preferences", run: () => (settings.compileOnSave = !settings.compileOnSave) },
   { id: "toggleWrap", title: "Toggle line wrapping", group: "Preferences", run: () => (settings.wrap = !settings.wrap) },
+  { id: "toggleMenuBar", title: "Toggle menu bar", group: "View", when: () => isTauri, run: () => (settings.menuBar = !settings.menuBar) },
   { id: "zoomIn", title: "Editor: larger font", group: "View", shortcut: "Mod+=", run: () => (settings.fontSize = Math.min(28, settings.fontSize + 1)) },
   { id: "zoomOut", title: "Editor: smaller font", group: "View", shortcut: "Mod+-", run: () => (settings.fontSize = Math.max(9, settings.fontSize - 1)) },
   { id: "docs", title: "LaTeX help on CTAN", group: "Help", run: () => openUrl("https://www.ctan.org/") },

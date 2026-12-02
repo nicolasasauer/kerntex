@@ -4,8 +4,14 @@
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
   ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
-  PdfSpot, SourceSpot, PlatformInfo, ProjectEntry, GitLogin,
+  PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin,
 } from "./types";
+
+/** What the native menu bar shows: every command, grouped and enabled like in the palette. */
+export interface MenuSpec {
+  visible: boolean;
+  commands: { id: string; title: string; group: string; shortcut: string | null; enabled: boolean }[];
+}
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 type Listen = (event: string, cb: (payload: unknown) => void) => Promise<() => void>;
@@ -110,6 +116,12 @@ export const api = {
   gitSetIdentity: (root: string, name: string, email: string) => call<void>("git_set_identity", { root, name, email }),
   gitAbortMerge: (root: string) => call<void>("git_abort_merge", { root }),
   onGitProgress: async (cb: (p: GitProgress) => void) => (await load()).listen("git://progress", (p) => cb(p as GitProgress)),
+  /** Git needs a username / password or token that no credential helper had. */
+  onGitAskpass: async (cb: (p: GitPrompt) => void) => (await load()).listen("git://askpass", (p) => cb(p as GitPrompt)),
+  /** A prompt ended without an answer (timed out). */
+  onGitAskpassClosed: async (cb: (id: number) => void) => (await load()).listen("git://askpass-closed", (p) => cb(p as number)),
+  /** `answer` null = canceled. */
+  gitAskpassRespond: (id: number, answer: { value: string; remember: boolean } | null) => call<boolean>("git_askpass_respond", { id, answer }),
 
   // Mobile (Android): projects live in the app; files come and go through the system.
   platformInfo: () => call<PlatformInfo>("platform_info"),
@@ -137,6 +149,9 @@ export const api = {
   mcpAddToClaudeCode: () => call<string>("mcp_add_to_claude_code"),
   onMcpRequest: async (cb: (r: McpRequest) => void) => (await load()).listen("mcp://request", (p) => cb(p as McpRequest)),
   onMcpClients: async (cb: (c: McpClient[]) => void) => (await load()).listen("mcp://clients", (p) => cb(p as McpClient[])),
+  // Native menu bar (src/lib/menu.svelte.ts, src-tauri/src/core/menu.rs).
+  setMenu: (spec: MenuSpec) => call<void>("set_menu", { spec }),
+  onMenuCommand: async (cb: (id: string) => void) => (await load()).listen("menu://command", (p) => cb(String(p))),
   onMcpActivity: async (cb: (a: McpActivity) => void) => (await load()).listen("mcp://activity", (p) => cb(p as McpActivity)),
 };
 

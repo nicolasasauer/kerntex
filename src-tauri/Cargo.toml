@@ -3,7 +3,7 @@ members = ["mcp-proxy"]
 
 [package]
 name = "kerntex"
-version = "0.3.0"
+version = "0.4.0"
 description = "A fast, modern, local LaTeX editor"
 authors = ["Nicolas Sauer"]
 license = "MIT"
@@ -48,6 +48,13 @@ kerntex-mcp = { path = "mcp-proxy" }
 interprocess = { version = "2.4", features = ["tokio"] }
 schemars = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] }
+# One-time token for the Git sign-in prompt (core/askpass.rs); already in the tree through `uuid`.
+getrandom = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already in the tree through Tauri; only used to right-align shortcut text in
+# the native menu bar (commands.rs, `gtk_shortcut_labels`).
+gtk = "0.18"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # Android has no system trash; core::project keeps its own (see trash_dir).

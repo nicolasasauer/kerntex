@@ -685,12 +685,57 @@ pub struct SpellResult {
 pub fn check_file(root: &Path, path: &str, text: &str, main_file: Option<&str>, fallback: Option<&str>) -> Result<SpellResult> {
     let project_settings = settings::load(root);
     let main = settings::tex_root(root, path).or_else(|| main_file.map(str::to_string)).or(project_settings.main_file.clone());
-    let preamble = main.filter(|m| m != path).and_then(|m| project::read_text(root, &m).ok());
+    let preamble = main.and_then(|m| {
+        let main_text = if m == path { text.to_string() } else { project::read_text(root, &m).ok()? };
+        Some(expand_preamble(root, &m, &main_text))
+    });
     let Some(lang) = resolve_lang(text, preamble.as_deref(), project_settings.spell_language.as_deref(), fallback) else {
         return Ok(SpellResult { language: None, misspelled: Vec::new() });
     };
     let ranges = speller().check_text(text, lang, &project_words(root))?;
     Ok(SpellResult { language: Some(lang), misspelled: to_utf16(text, &ranges) })
+}
+
+/// The preamble of `main` (everything before `\begin{document}`) with the
+/// files it pulls in through `\input` / `\include` spliced in, so babel or
+/// polyglossia set up in e.g. `macros.tex` is found. Paths are resolved like
+/// LaTeX does: relative to the main file's folder, `.tex` added when missing.
+fn expand_preamble(root: &Path, main: &str, main_text: &str) -> String {
+    let dir = main.rfind('/').map_or("", |i| &main[..=i]);
+    let mut seen = HashSet::from([main.to_string()]);
+    let mut out = String::new();
+    splice_inputs(root, dir, main_text, 0, &mut seen, &mut out);
+    out
+}
+
+fn splice_inputs(root: &Path, dir: &str, text: &str, depth: usize, seen: &mut HashSet<String>, out: &mut String) {
+    let text = text.find("\\begin{document}").map_or(text, |e| &text[..e]);
+    // An included file goes in just before the line that includes it.
+    for line in text.split_inclusive('\n') {
+        for name in ["\\input", "\\include"] {
+            let Some(at) = line.find(name) else { continue };
+            let rest = &line[at + name.len()..];
+            if in_comment(&line[..at]) || rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                continue;
+            }
+            let Some(arg) = rest.trim_start().strip_prefix('{').and_then(|r| r.find('}').map(|e| r[..e].trim())) else {
+                continue;
+            };
+            let mut rel = format!("{dir}{arg}");
+            if !rel.ends_with(".tex") {
+                rel.push_str(".tex");
+            }
+            if depth >= 4 || !seen.insert(rel.clone()) {
+                continue;
+            }
+            if let Ok(sub) = project::read_text(root, &rel) {
+                out.push('\n');
+                splice_inputs(root, dir, &sub, depth + 1, seen, out);
+                out.push('\n');
+            }
+        }
+        out.push_str(line);
+    }
 }
 
 /// Converts sorted, non-overlapping byte ranges to UTF-16 offsets.
@@ -838,6 +883,16 @@ Siehe \ref{fig:plot} und \cite[S.~3]{knuth84}, \label{sec:intro}
         assert!(file.ends_with("abc\nKernteks\n"), "{file}");
         let r = check_file(&root, "kapitel.tex", chapter, Some("main.tex"), None).unwrap();
         assert_eq!(r.misspelled, [[28, 33]]);
+
+        // babel set up in a file the main file \input's; the main file itself too
+        project::write_text(&root, "macros.tex", "\\usepackage[english]{babel}\n").unwrap();
+        let thesis =
+            "\\documentclass{thesisclass}\n%\\input{nothing}\n\\input{macros}\n\\begin{document}\n\\input{kapitel}\n\\end{document}\n";
+        project::write_text(&root, "thesis.tex", thesis).unwrap();
+        let r = check_file(&root, "kapitel.tex", "Hello world", Some("thesis.tex"), Some("de-DE")).unwrap();
+        assert_eq!(r.language, Some(Lang::En), "babel from \\input{{macros}}");
+        let r = check_file(&root, "thesis.tex", thesis, Some("thesis.tex"), Some("de-DE")).unwrap();
+        assert_eq!(r.language, Some(Lang::En), "the main file itself");
 
         let off = check_file(&root, "x.tex", "% !TEX spellcheck = off\nFehlr", None, None).unwrap();
         assert_eq!(off, SpellResult { language: None, misspelled: vec![] });

@@ -7,14 +7,23 @@ pub mod mcp;
 #[cfg(target_os = "android")]
 pub mod mobile;
 
+#[cfg(desktop)]
+use tauri::Emitter;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(commands::AppState::default())
+        .manage(commands::AppState::default());
+    // Menu items carry command ids; the frontend runs them (src/lib/menu.svelte.ts).
+    // Phones and tablets have no menu bar.
+    #[cfg(desktop)]
+    let builder = builder.on_menu_event(|app, event| {
+        let _ = app.emit(commands::MENU_EVENT, event.id().as_ref());
+    });
+    builder
         .setup(|app| {
             #[cfg(target_os = "android")]
             {
@@ -72,6 +81,7 @@ pub fn run() {
             commands::git_pull,
             commands::git_push,
             commands::git_cancel,
+            commands::git_askpass_respond,
             commands::git_set_remote,
             commands::git_set_identity,
             commands::git_abort_merge,
@@ -92,6 +102,7 @@ pub fn run() {
             commands::upload_file,
             commands::upload_zip,
             commands::export_for_share,
+            commands::set_menu,
         ])
         .run(tauri::generate_context!())
         .expect("error while running KernTeX");
