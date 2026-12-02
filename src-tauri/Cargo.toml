@@ -34,12 +34,16 @@ typst = "0.15.1"
 typst-pdf = "0.15.1"
 typst-kit = { version = "0.15.1", features = ["embedded-fonts", "scan-fonts", "system-files", "system-downloader", "datetime"] }
 typst-layout = "0.15.1"
+# PDF ↔ source jumps for Typst (core/typst_sync.rs); its dependencies are already in the tree through typst.
+typst-ide = "0.15.1"
 rmcp = { version = "3.11", default-features = false, features = ["server", "macros"] }
 tokio-util = "0.7"
 kerntex-mcp = { path = "mcp-proxy" }
 interprocess = { version = "2.4", features = ["tokio"] }
 schemars = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] }
+# One-time token for the Git sign-in prompt (core/askpass.rs); already in the tree through `uuid`.
+getrandom = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already in the tree through Tauri; only used to right-align shortcut text in

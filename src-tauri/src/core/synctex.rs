@@ -243,17 +243,12 @@ pub fn file_for(root: &Path, main_file: &str) -> Option<PathBuf> {
 
 /// Reads and parses the SyncTeX file of the last compile.
 pub fn load(root: &Path, main_file: &str) -> Result<SyncTex> {
-    if super::typst_engine::is_typst(main_file) {
-        return Err(AppError::new(ErrorSource::App, "Jumping between PDF and source isn't available for Typst yet")
-            .code("synctexUnavailable")
-            .hint("It works for LaTeX documents. For Typst, use the outline or search for now."));
-    }
     let path = file_for(root, main_file).ok_or_else(missing)?;
     let text = read(&path)?;
     Ok(SyncTex::parse(&text, root))
 }
 
-fn missing() -> AppError {
+pub(super) fn missing() -> AppError {
     AppError::new(ErrorSource::FileSystem, "No position data for this PDF yet")
         .code("synctexMissing")
         .hint("Compile the document once; KernTeX then knows which source line made which part of the PDF.")
@@ -289,10 +284,24 @@ struct Cached {
 }
 
 impl Cache {
-    pub fn get(&self, root: &Path, main_file: &str) -> Result<Arc<SyncTex>> {
+    /// Source → PDF for the last build of `main_file`: SyncTeX for LaTeX, the
+    /// kept document for Typst (see `typst_sync`).
+    pub fn forward(&self, root: &Path, main_file: &str, file: &str, line: u32) -> Result<Option<PdfSpot>> {
         if super::typst_engine::is_typst(main_file) {
-            return load(root, main_file).map(Arc::new);
+            return super::typst_sync::forward(root, main_file, file, line);
         }
+        Ok(self.get(root, main_file)?.forward(file, line))
+    }
+
+    /// PDF → source for the last build of `main_file`; see [`Cache::forward`].
+    pub fn backward(&self, root: &Path, main_file: &str, page: u32, x: f64, y: f64) -> Result<Option<SourceSpot>> {
+        if super::typst_engine::is_typst(main_file) {
+            return super::typst_sync::backward(root, main_file, page, x, y);
+        }
+        Ok(self.get(root, main_file)?.backward(page, x, y))
+    }
+
+    pub fn get(&self, root: &Path, main_file: &str) -> Result<Arc<SyncTex>> {
         let path = file_for(root, main_file).ok_or_else(missing)?;
         let meta = std::fs::metadata(&path).map_err(|e| AppError::io("read the SyncTeX file", &path, e))?;
         let stamp = (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len());
@@ -622,7 +631,7 @@ fn close(a: &PdfRect, b: &PdfRect) -> bool {
 }
 
 /// `line` if present, else the nearest one (ties go to the line below).
-fn nearest(lines: &BTreeSet<u32>, line: u32) -> Option<u32> {
+pub(super) fn nearest(lines: &BTreeSet<u32>, line: u32) -> Option<u32> {
     let below = lines.range(line..).next().copied();
     let above = lines.range(..line).next_back().copied();
     match (above, below) {
@@ -631,7 +640,7 @@ fn nearest(lines: &BTreeSet<u32>, line: u32) -> Option<u32> {
     }
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(super) fn same_path(a: &str, b: &str) -> bool {
     a == b || (cfg!(windows) && a.eq_ignore_ascii_case(b))
 }
 

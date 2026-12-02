@@ -2,23 +2,27 @@
 //!
 //! Calling the installed Git (instead of embedding a Git library) means the
 //! user's own configuration and sign-in keep working: the Git Credential
-//! Manager on Windows, SSH keys, `includeIf`, hooks. KernTeX never sees a
-//! password or token.
+//! Manager on Windows, SSH keys, `includeIf`, hooks. Only when no credential
+//! helper can answer does Git ask KernTeX for a username and password or
+//! token (see [`super::askpass`]); KernTeX passes the answer to Git and never
+//! stores it itself.
 //!
 //! The project folder may be the repository root or a subfolder of a larger
 //! repository; all paths exchanged with the UI are relative to the *project*
 //! (like everywhere else in KernTeX), and commits only include the project
 //! folder.
 
+use super::askpass::{self, Outcome, Prompt, PromptKind, RememberOption, Target};
 use super::compile::{find_in_path, hide_window, kill_tree};
 use super::error::{AppError, ErrorSource, Result};
 use super::project::{self, BUILD_DIR};
 use serde::Serialize;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Build output never goes into a commit, even if the repository's
 /// `.gitignore` doesn't exclude it.
@@ -26,6 +30,19 @@ const EXCLUDE_BUILD: &str = ":(exclude).kerntex/out";
 
 /// Upper bound for a diff sent to the UI.
 const MAX_DIFF_BYTES: usize = 512 * 1024;
+
+/// Error code: signing in to the remote failed, was canceled or timed out.
+/// The UI offers “Sign in again”.
+pub const SIGN_IN: &str = "gitSignIn";
+
+/// Shows a sign-in prompt to the user and waits for the answer (see
+/// [`askpass::Prompts`]). Called from another thread while Git waits.
+pub type Ask = Arc<dyn Fn(Prompt) -> Outcome + Send + Sync>;
+
+/// An [`Ask`] that never gets an answer (no UI, e.g. tests).
+pub fn no_prompts() -> Ask {
+    Arc::new(|_| Outcome::Canceled)
+}
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -221,10 +238,22 @@ fn explain(action: &str, stderr: &str, stdout: &str) -> AppError {
         || low.contains("the requested url returned error: 403")
         || low.contains("the requested url returned error: 401")
     {
+        let host = url_host(&all).unwrap_or_else(|| "the remote".into());
+        let title = match action {
+            "push" | "pull" => format!("{} was rejected – sign-in failed for {host}", capitalize(action)),
+            _ => format!("Sign-in to {host} failed"),
+        };
+        if low.contains("permission denied (publickey") {
+            return e(
+                &title,
+                "The remote didn't accept your SSH key. Add your public key to your account on the server, or use the https:// URL of the repository instead.",
+            );
+        }
         return e(
-            "Sign-in to the remote failed",
-            "On Windows, install “Git for Windows” — its Git Credential Manager opens your browser to sign in to GitHub. For Overleaf, use the Git token from your Overleaf account settings. Then try again.",
-        );
+            &title,
+            "Check your username and use an access token as the password (GitHub, GitLab and Overleaf don't accept your account password here), then sign in again.",
+        )
+        .code(SIGN_IN);
     }
     if low.contains("repository not found") || low.contains("does not appear to be a git repository") || low.contains("returned error: 404")
     {
@@ -273,6 +302,20 @@ fn explain(action: &str, stderr: &str, stdout: &str) -> AppError {
     AppError::new(ErrorSource::Git, format!("Git couldn't {action}"))
         .detail(detail)
         .hint("See Git's message above. If it doesn't help, the same command in a terminal may tell you more.")
+}
+
+/// Host of the first URL in Git's message, e.g. `github.com` from
+/// "Authentication failed for 'https://github.com/you/thesis.git/'".
+fn url_host(text: &str) -> Option<String> {
+    let (_, rest) = text.split_once("://")?;
+    let authority = rest.split(['/', '\'', '"', ' ', '\n']).next()?;
+    let host = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 fn tail(s: &str, max: usize) -> String {
@@ -705,7 +748,9 @@ pub fn commit(root: &Path, message: &str) -> Result<CommitInfo> {
 }
 
 /// Fetches and merges the upstream branch. Conflicts are reported, not an error.
-pub fn pull(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress)) -> Result<PullResult> {
+///
+/// `ask` shows a sign-in prompt if no credential helper has the password.
+pub fn pull(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress), ask: &Ask) -> Result<PullResult> {
     let st = status(root)?;
     if !st.repo {
         return Err(explain("pull", "not a git repository", ""));
@@ -718,7 +763,7 @@ pub fn pull(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress)) 
         }));
     }
     let before = try_run(root, &["rev-parse", "HEAD"]);
-    let res = run_network(root, "pull", &["pull", "--no-rebase", "--no-edit", "--progress"], cancel, progress);
+    let res = run_network(root, "pull", &["pull", "--no-rebase", "--no-edit", "--progress"], cancel, progress, ask);
     let after = try_run(root, &["rev-parse", "HEAD"]);
     let conflicts: Vec<String> = status(root)?.changes.into_iter().filter(|c| c.kind == ChangeKind::Conflicted).map(|c| c.path).collect();
     match res {
@@ -730,7 +775,9 @@ pub fn pull(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress)) 
 }
 
 /// Pushes the current branch; the first push sets the upstream.
-pub fn push(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress)) -> Result<()> {
+///
+/// `ask` shows a sign-in prompt if no credential helper has the password.
+pub fn push(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress), ask: &Ask) -> Result<()> {
     let st = status(root)?;
     if !st.repo {
         return Err(explain("push", "not a git repository", ""));
@@ -746,9 +793,9 @@ pub fn push(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress)) 
             .hint("The repository is in “detached HEAD” state. Check out a branch in a terminal (`git switch main`), then push."));
     }
     if st.upstream.is_some() {
-        run_network(root, "push", &["push", "--progress"], cancel, progress)
+        run_network(root, "push", &["push", "--progress"], cancel, progress, ask)
     } else {
-        run_network(root, "push", &["push", "--progress", "--set-upstream", &remote, "HEAD"], cancel, progress)
+        run_network(root, "push", &["push", "--progress", "--set-upstream", &remote, "HEAD"], cancel, progress, ask)
     }
 }
 
@@ -783,9 +830,16 @@ pub fn abort_merge(root: &Path) -> Result<()> {
     run(root, "abort the merge", &["merge", "--abort"]).map(|_| ())
 }
 
-/// Runs a pull/push with progress lines and cancellation.
-fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut progress: impl FnMut(GitProgress)) -> Result<()> {
+/// Runs a pull/push with progress lines, cancellation and sign-in prompts.
+fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut progress: impl FnMut(GitProgress), ask: &Ask) -> Result<()> {
+    let session: Arc<Mutex<SignIn>> = Arc::default();
+    // Without the prompt server Git simply can't ask; it then fails with a
+    // sign-in error, which is explained as usual.
+    let askpass = start_askpass(root, &session, ask.clone());
     let mut c = command(root)?;
+    if let Some((server, helper)) = &askpass {
+        c.envs(server.env(helper));
+    }
     c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut stdout, mut stderr) = {
         let mut slot = cancel.child.lock().unwrap();
@@ -823,13 +877,242 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
     }
     let out = t_out.join().unwrap_or_default();
     let status = cancel.child.lock().unwrap().take().map(|mut ch| ch.wait());
+    drop(askpass);
+    let sign_in = std::mem::take(&mut *session.lock().unwrap());
     if cancel.canceled.swap(false, Ordering::SeqCst) {
-        return Err(AppError::new(ErrorSource::Git, format!("{} canceled", if op == "pull" { "Pull" } else { "Push" }))
-            .hint("Nothing was lost. Try again whenever you like."));
+        return Err(
+            AppError::new(ErrorSource::Git, format!("{} canceled", capitalize(op))).hint("Nothing was lost. Try again whenever you like.")
+        );
     }
     match status {
-        Some(Ok(s)) if s.success() => Ok(()),
-        _ => Err(explain(op, &String::from_utf8_lossy(&err_all), &out)),
+        Some(Ok(s)) if s.success() => {
+            settle_credentials(root, &sign_in);
+            Ok(())
+        }
+        _ => Err(sign_in.error(op).unwrap_or_else(|| explain(op, &String::from_utf8_lossy(&err_all), &out))),
+    }
+}
+
+// ---------- Sign-in (GIT_ASKPASS) ----------
+
+/// Program Git runs as `GIT_ASKPASS`: KernTeX's own executable (see
+/// `main.rs`). Tests point it at the built app with [`set_askpass_helper`].
+static ASKPASS_HELPER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Overrides the askpass program (for tests that run the real helper).
+#[doc(hidden)]
+pub fn set_askpass_helper(path: PathBuf) {
+    let _ = ASKPASS_HELPER.set(path);
+}
+
+fn askpass_helper() -> Option<PathBuf> {
+    if let Some(p) = ASKPASS_HELPER.get() {
+        return Some(p.clone());
+    }
+    // A unit-test binary isn't KernTeX: Git must not run it.
+    if cfg!(test) {
+        return None;
+    }
+    std::env::current_exe().ok()
+}
+
+/// What happened in the prompts of one pull/push. The password lives here
+/// only until the operation is over.
+#[derive(Default)]
+struct SignIn {
+    target: Option<Target>,
+    username: Option<String>,
+    password: Option<String>,
+    remember: bool,
+    /// Looked up at the first password prompt.
+    store: Option<Option<CredentialStore>>,
+    canceled: bool,
+    timed_out: bool,
+}
+
+impl SignIn {
+    /// The user canceled or didn't answer: say so instead of Git's message.
+    fn error(&self, op: &str) -> Option<AppError> {
+        let host = self.target.as_ref().map(|t| t.host.as_str()).unwrap_or("the remote");
+        let e = if self.canceled {
+            AppError::new(ErrorSource::Git, format!("{} stopped – sign-in to {host} was canceled", capitalize(op)))
+                .hint("Nothing was changed. Try again when you have your username and password or access token at hand.")
+        } else if self.timed_out {
+            AppError::new(ErrorSource::Git, format!("{} stopped – sign-in to {host} timed out", capitalize(op))).hint(format!(
+                "Git waited {} minutes for the sign-in. Nothing was changed; try again.",
+                askpass::PROMPT_TIMEOUT.as_secs() / 60
+            ))
+        } else {
+            return None;
+        };
+        Some(e.code(SIGN_IN))
+    }
+}
+
+/// A credential helper that can save the sign-in.
+#[derive(Debug, Clone)]
+struct CredentialStore {
+    /// Value for `credential.helper`, e.g. `manager`.
+    helper: String,
+    option: RememberOption,
+}
+
+fn start_askpass(root: &Path, session: &Arc<Mutex<SignIn>>, ask: Ask) -> Option<(askpass::Server, PathBuf)> {
+    let helper = askpass_helper()?;
+    let (root, session) = (root.to_path_buf(), session.clone());
+    let server = askpass::Server::start(move |text| {
+        let (kind, target) = askpass::parse_prompt(text);
+        let mut prompt = Prompt {
+            id: 0,
+            kind,
+            text: text.trim().to_string(),
+            host: target.as_ref().map(|t| t.host.clone()),
+            url: target.as_ref().map(Target::url),
+            username: None,
+            help: target.as_ref().and_then(|t| askpass::token_help(&t.host)),
+            remember: None,
+        };
+        {
+            let mut s = session.lock().unwrap();
+            if let Some(t) = &target {
+                if s.target.as_ref().is_some_and(|old| old.host != t.host || old.protocol != t.protocol) {
+                    // Another host (e.g. a submodule): start over.
+                    *s = SignIn { canceled: s.canceled, timed_out: s.timed_out, ..SignIn::default() };
+                }
+                s.target = Some(t.clone());
+            }
+            if kind == PromptKind::Password {
+                prompt.username = target.as_ref().and_then(|t| t.username.clone()).or_else(|| s.username.clone());
+                if let Some(t) = &target {
+                    let store = s.store.get_or_insert_with(|| credential_store(&root, t));
+                    prompt.remember = store.as_ref().map(|c| c.option.clone());
+                }
+            }
+        }
+        // Wait for the user without holding the lock.
+        let outcome = ask(prompt);
+        let mut s = session.lock().unwrap();
+        match outcome {
+            Outcome::Answered(a) => {
+                match kind {
+                    PromptKind::Username => s.username = Some(a.value.clone()),
+                    PromptKind::Password => {
+                        if s.username.is_none() {
+                            s.username = target.as_ref().and_then(|t| t.username.clone());
+                        }
+                        s.password = Some(a.value.clone());
+                        s.remember = a.remember;
+                    }
+                    PromptKind::Other => {}
+                }
+                Some(a.value)
+            }
+            Outcome::Canceled => {
+                s.canceled = true;
+                None
+            }
+            Outcome::TimedOut => {
+                s.timed_out = true;
+                None
+            }
+        }
+    })
+    .ok()?;
+    Some((server, helper))
+}
+
+/// The credential helper Git uses for `target`, or else a secure one that is
+/// installed but not set up.
+fn credential_store(root: &Path, target: &Target) -> Option<CredentialStore> {
+    let configured = try_run(root, &["config", "--get-urlmatch", "credential.helper", &target.config_url()])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(helper) = configured {
+        let name = helper_name(&helper);
+        return Some(CredentialStore {
+            option: RememberOption { label: helper_label(&name), configured: true, plain_text: name == "store" },
+            helper,
+        });
+    }
+    let name = installed_helper(root)?;
+    Some(CredentialStore {
+        helper: name.into(),
+        option: RememberOption { label: helper_label(name), configured: false, plain_text: false },
+    })
+}
+
+/// `manager` from `manager`, `/usr/lib/git-core/git-credential-libsecret`,
+/// `C:/Program Files/…/git-credential-manager.exe` or `store --file x`.
+fn helper_name(helper: &str) -> String {
+    let name = match helper.rfind("git-credential-") {
+        Some(i) => &helper[i + "git-credential-".len()..],
+        None => helper,
+    };
+    let name = name.split_whitespace().next().unwrap_or("");
+    name.strip_suffix(".exe").unwrap_or(name).to_string()
+}
+
+fn helper_label(name: &str) -> String {
+    match name {
+        "manager" | "manager-core" => "Git Credential Manager".into(),
+        "osxkeychain" => "the macOS Keychain".into(),
+        "libsecret" | "gnome-keyring" => "your system keyring".into(),
+        "wincred" => "Windows Credential Manager".into(),
+        "store" => "a plain-text file (credential.helper=store)".into(),
+        "cache" => "Git's memory for a few minutes".into(),
+        other => format!("the credential helper “{other}”"),
+    }
+}
+
+/// A helper that keeps passwords in the system's secure store, if installed.
+fn installed_helper(root: &Path) -> Option<&'static str> {
+    let exec_path = try_run(root, &["--exec-path"]).map(|p| PathBuf::from(p.trim()));
+    ["manager", "manager-core", "osxkeychain", "libsecret"].into_iter().find(|name| {
+        let file = format!("git-credential-{name}");
+        let in_exec_path = exec_path.as_ref().is_some_and(|d| d.join(&file).is_file() || d.join(format!("{file}.exe")).is_file());
+        in_exec_path || find_in_path(&file).is_some()
+    })
+}
+
+/// After a successful pull/push with a typed-in password: keep or forget it
+/// as the user chose. Git itself saves it in configured helpers; KernTeX
+/// only undoes that ("don't remember") or sets up an installed helper.
+fn settle_credentials(root: &Path, s: &SignIn) {
+    let (Some(target), Some(password), Some(Some(store))) = (&s.target, &s.password, &s.store) else { return };
+    let Some(username) = s.username.as_ref().or(target.username.as_ref()) else { return };
+    let mut input = format!("protocol={}\nhost={}\n", target.protocol, target.host);
+    if let Some(p) = &target.path {
+        input.push_str(&format!("path={p}\n"));
+    }
+    input.push_str(&format!("username={username}\npassword={password}\n\n"));
+    if s.remember && !store.option.configured {
+        if run(root, "set up the credential helper", &["config", "--global", "credential.helper", &store.helper]).is_ok() {
+            credential(root, "approve", &input);
+        }
+    } else if !s.remember && store.option.configured {
+        credential(root, "reject", &input);
+    }
+}
+
+/// `git credential approve|reject` with the credential on stdin (never on
+/// the command line). Gives up after 30 s.
+fn credential(root: &Path, action: &str, input: &str) -> bool {
+    let Ok(mut c) = command(root) else { return false };
+    c.args(["credential", action]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut child) = c.spawn() else { return false };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => return st.success(),
+            Ok(None) if start.elapsed() < Duration::from_secs(30) => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                kill_tree(&mut child);
+                return false;
+            }
+        }
     }
 }
 
@@ -902,11 +1185,56 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
     }
 
     #[test]
+    fn names_credential_helpers() {
+        assert_eq!(helper_name("manager"), "manager");
+        assert_eq!(helper_name("/usr/lib/git-core/git-credential-libsecret"), "libsecret");
+        assert_eq!(helper_name(r"C:\Program Files\Git\mingw64\bin\git-credential-manager.exe"), "manager");
+        assert_eq!(helper_name("store --file ~/.creds"), "store");
+        assert_eq!(helper_label("osxkeychain"), "the macOS Keychain");
+        assert_eq!(url_host("fatal: Authentication failed for 'https://jane@GitHub.com/x/y.git/'").as_deref(), Some("github.com"));
+        assert_eq!(url_host("no url"), None);
+    }
+
+    /// "Don't remember" undoes what Git saved in a configured helper.
+    #[test]
+    fn forgets_the_sign_in_unless_asked_to_remember() {
+        if version().is_none() {
+            return;
+        }
+        let root = tmp();
+        git(&root, &["init", "-q"]);
+        let file = root.join("creds");
+        let helper = format!("store --file \"{}\"", file.to_string_lossy().replace('\\', "/"));
+        git(&root, &["config", "credential.helper", &helper]);
+        let target = askpass::parse_prompt("Password for 'https://jane@example.org': ").1.unwrap();
+        let store = credential_store(&root, &target).unwrap();
+        assert!(store.option.configured && store.option.plain_text);
+        let sign_in = |remember| SignIn {
+            target: Some(target.clone()),
+            username: Some("jane".into()),
+            password: Some("pw".into()),
+            remember,
+            store: Some(Some(store.clone())),
+            ..SignIn::default()
+        };
+
+        fs::write(&file, "https://jane:pw@example.org\n").unwrap();
+        settle_credentials(&root, &sign_in(true));
+        assert!(fs::read_to_string(&file).unwrap().contains("jane:pw@example.org"));
+        settle_credentials(&root, &sign_in(false));
+        assert!(!fs::read_to_string(&file).unwrap().contains("jane:pw@example.org"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn explains_common_errors() {
-        assert_eq!(
-            explain("push", "fatal: Authentication failed for 'https://github.com/x/y.git/'", "").title,
-            "Sign-in to the remote failed"
-        );
+        let e = explain("push", "fatal: Authentication failed for 'https://github.com/x/y.git/'", "");
+        assert_eq!(e.title, "Push was rejected – sign-in failed for github.com");
+        assert_eq!(e.code, Some(SIGN_IN));
+        let e = explain("pull", "fatal: could not read Username for 'https://git.overleaf.com': terminal prompts disabled", "");
+        assert_eq!(e.title, "Pull was rejected – sign-in failed for git.overleaf.com");
+        let e = explain("push", "git@github.com: Permission denied (publickey).", "");
+        assert_eq!(e.code, None, "a new password doesn't help with SSH keys");
         assert_eq!(
             explain("push", " ! [rejected]        main -> main (fetch first)", "").title,
             "The remote has changes you don't have yet"
@@ -960,10 +1288,10 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         // Push to a bare remote.
         let remote = base.join("remote.git");
         git(&base, &["init", "-q", "--bare", "-b", &branch, "remote.git"]);
-        assert!(push(&root, &GitCancel::default(), |_| {}).is_err(), "no remote yet");
+        assert!(push(&root, &GitCancel::default(), |_| {}, &no_prompts()).is_err(), "no remote yet");
         set_remote(&root, remote.to_str().unwrap()).unwrap();
         commit(&root, "Edit intro").unwrap();
-        push(&root, &GitCancel::default(), |_| {}).unwrap();
+        push(&root, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
         let st = status(&root).unwrap();
         assert_eq!(st.upstream.as_deref(), Some(format!("origin/{branch}").as_str()));
         assert_eq!(st.remote.as_deref(), Some("origin"));
@@ -980,7 +1308,7 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         fs::write(root.join("main.tex"), "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nHello KernTeX\n\\end{document}\n")
             .unwrap();
         commit(&root, "My edit").unwrap();
-        let r = pull(&root, &GitCancel::default(), |_| {}).unwrap();
+        let r = pull(&root, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
         assert_eq!(r.conflicts, vec!["main.tex".to_string()]);
         assert!(status(&root).unwrap().merging);
         abort_merge(&root).unwrap();

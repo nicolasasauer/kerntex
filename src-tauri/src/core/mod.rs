@@ -3,6 +3,7 @@
 //! docs/mcp.md).
 
 pub mod archive;
+pub mod askpass;
 pub mod buildinfo;
 pub mod compile;
 pub mod diagnostics;
@@ -19,4 +20,5 @@ pub mod spell;
 pub mod synctex;
 pub mod templates;
 pub mod typst_engine;
+pub mod typst_sync;
 pub mod watch;
