@@ -177,7 +177,22 @@ jobs:
         run: |
           ks="$RUNNER_TEMP/upload.jks"
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$ks"
+            # Tolerates line breaks and Windows line endings from pasting.
+            printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$ks" || { echo "::error::ANDROID_KEYSTORE_BASE64 isn't valid base64 (create it with: base64 -w0 upload.jks)"; exit 1; }
+            [ -n "$KEYSTORE_PASSWORD" ] || { echo "::error::The ANDROID_KEYSTORE_PASSWORD secret is missing"; exit 1; }
+            [ -n "$KEY_ALIAS" ] || { echo "::error::The ANDROID_KEY_ALIAS secret is missing"; exit 1; }
+            # Check keystore, password and alias now, with a clear message, instead of deep inside Gradle.
+            if ! keytool -list -keystore "$ks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+              echo "::error::The keystore can't be opened with ANDROID_KEYSTORE_PASSWORD, or it has no key named ANDROID_KEY_ALIAS. Aliases in it:"
+              keytool -list -keystore "$ks" -storepass "$KEYSTORE_PASSWORD" 2>&1 | grep -i "entry" || true
+              exit 1
+            fi
+            {
+              echo "### Upload key"
+              echo '```'
+              keytool -list -v -keystore "$ks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E "Owner:|SHA256:|Valid from"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             {
               echo "KERNTEX_KEYSTORE_PATH=$ks"
               echo "KERNTEX_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
@@ -186,6 +201,10 @@ jobs:
             } >> "$GITHUB_ENV"
             echo "Signed with the upload key from the repository secrets." >> "$GITHUB_STEP_SUMMARY"
           else
+            if [ -n "$TAG" ]; then
+              echo "::error::Releases must be signed with the upload key: add the ANDROID_KEYSTORE_BASE64 secret (docs/android.md)."
+              exit 1
+            fi
             pw=$(openssl rand -hex 16)
             keytool -genkeypair -v -keystore "$ks" -storepass "$pw" -keypass "$pw" -alias test \
               -keyalg RSA -keysize 2048 -validity 30 -dname "CN=KernTeX test build" > /dev/null 2>&1
