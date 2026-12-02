@@ -111,6 +111,8 @@ const SCENES = [
       await page.getByRole("dialog").waitFor();
     },
   },
+  // The Typst tour (`?demo=typst`); its PDF is src/lib/mock/typst-sample.pdf.
+  { id: "typst", store: 9, storeName: "typst", theme: "light", query: "?demo=typst" },
 ];
 
 /** Waits until a build has finished and no other one starts right after it. */
@@ -129,7 +131,8 @@ async function startVite() {
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Vite didn't start within 30 s")), 30000);
     vite.stdout.on("data", (d) => {
-      if (String(d).includes("Local:")) {
+      // Without the colour codes some terminals keep even when piped.
+      if (String(d).replace(/\x1b\[[0-9;]*m/g, "").includes("Local:")) {
         clearTimeout(timer);
         resolve();
       }

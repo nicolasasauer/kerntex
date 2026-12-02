@@ -47,45 +47,56 @@ Expected result: **3+ / Everyone**.
 
 **Product name:** KernTeX
 
-**Short title** [50]: `KernTeX – LaTeX Editor`
+**Short title** [50]: `KernTeX – LaTeX & Typst Editor`
 
 **Short description** [1000, shown at the top]:
 
-> A fast, modern LaTeX editor that runs on your PC: file tree, editor and live PDF side by side, with clear error messages and a built-in TeX engine. Nothing else to install, no account, no cloud.
+> A fast, modern LaTeX and Typst editor that runs on your PC: file tree, editor and live PDF side by side, with clear error messages and built-in engines. Nothing else to install, no account, no cloud.
 
 **Description** [10,000]:
 
-> KernTeX is a fast, modern LaTeX editor for your desktop. It feels like the online editors you know — file tree, editor and PDF preview side by side — but your documents stay on your computer and it works offline.
+> KernTeX is a fast, modern LaTeX and Typst editor for your desktop. It feels like the online editors you know — file tree, editor and PDF preview side by side — but your documents stay on your computer and it works offline.
 >
 > **Nothing else to install.** KernTeX comes with Tectonic, a modern TeX engine that fetches the LaTeX packages your document needs automatically. Install KernTeX, open it, start writing. The first start opens a short, compiled tour of what LaTeX can do.
 >
+> **LaTeX and Typst.** Write classic LaTeX — or try Typst, a modern alternative with simpler markup that compiles in milliseconds. Both engines are built in, and Typst has its own tour.
+>
 > **Errors you can actually fix.** Every problem tells you where it comes from (LaTeX, a package, the bibliography, the engine), which file and line it's on — one click takes you there — and how to fix it, in plain language. Missing packages are noticed while you type and added with one click.
 >
-> **Made for writing.** Save and the PDF updates. Autocompletion knows your labels and citation keys. Drag images onto the file tree, preview them, insert a ready-made figure. Everything is one shortcut away in the command palette (Ctrl+K). Light and dark mode.
+> **Made for writing.** Save and the PDF updates. Double-click in the PDF to jump to the matching line in your source, and back. Autocompletion knows your labels and citation keys; spell checking in English and German leaves commands and math alone. Drag images onto the file tree, preview them, insert a ready-made figure. Everything is one shortcut away in the command palette (Ctrl+K). Light and dark mode.
 >
-> **Works with what you have.** KernTeX edits ordinary folders: import an Overleaf project as ZIP, export it back, use it with Git. Prefer TeX Live or MiKTeX? Switch to latexmk with pdfLaTeX, XeLaTeX or LuaLaTeX.
+> **Git built in.** See what changed, get a suggested commit message, then commit and push in one click — with GitHub, GitLab or Overleaf.
+>
+> **Help from AI assistants, if you want it.** Let Claude, Cursor or VS Code read your project, edit and compile it — you see every change live and can undo it. Off by default.
+>
+> **Works with what you have.** KernTeX edits ordinary folders: import an Overleaf project as ZIP, export it back. Prefer TeX Live or MiKTeX? Switch to latexmk with pdfLaTeX, XeLaTeX or LuaLaTeX.
 >
 > **Open source.** KernTeX is free and open source (MIT license), written in Rust. No ads, no tracking, no telemetry.
 
-**What's new in this version** [1500]:
+**What's new in this version** [1500] *(trim to what changed since the last Store submission)*:
 
-> First release in the Microsoft Store: live PDF preview, clear error messages with one-click fixes, built-in TeX engine, image previews and figure insertion, build details, Overleaf ZIP import/export, light and dark mode.
+> Typst support with its own tour and templates. Double-click in the PDF to jump to the source, and back. Select and copy text in the PDF. Spell checking in English and German. Git built in: see changes, commit and push in one click, with a sign-in prompt for access tokens. Works with AI assistants (Claude, Cursor, VS Code). A menu bar with every command.
 
 **Product features** [20 × 200]:
 
-1. Built-in TeX engine (Tectonic) — no TeX installation needed
+1. Built-in engines for LaTeX (Tectonic) and Typst — no TeX installation needed
 2. File tree, editor and live PDF preview side by side
-3. Save to compile; progress is shown and builds can be stopped
-4. Clear error messages with source, file:line and a plain-language fix
-5. Detects missing packages while you type and adds them with one click
-6. Autocompletion for commands, environments, labels and citations
-7. Drag & drop images, preview them and insert a figure in one click
-8. Import and export Overleaf projects as ZIP; clean ZIP for arXiv
-9. Use your own TeX Live or MiKTeX via latexmk (pdfLaTeX, XeLaTeX, LuaLaTeX)
-10. Command palette with every action and shortcut (Ctrl+K)
-11. Light and dark mode, follows your system setting
-12. Templates for articles, theses, presentations and letters
-13. Free and open source, written in Rust — no account, no tracking
+3. Double-click in the PDF to jump to the source, and from the source to the PDF
+4. Save to compile; progress is shown and builds can be stopped
+5. Clear error messages with source, file:line and a plain-language fix
+6. Detects missing packages while you type and adds them with one click
+7. Autocompletion for commands, environments, labels and citations
+8. Spell checking in English and German that skips commands and math — works offline
+9. Git built in: see what changed, then commit and push in one click
+10. Works with AI assistants (Claude, Cursor, VS Code) — every edit visible and undoable, off by default
+11. Drag & drop images, preview them and insert a figure in one click
+12. Select and copy text in the PDF preview
+13. Import and export Overleaf projects as ZIP; clean ZIP for arXiv
+14. Use your own TeX Live or MiKTeX via latexmk (pdfLaTeX, XeLaTeX, LuaLaTeX)
+15. Command palette with every action and shortcut (Ctrl+K)
+16. Light and dark mode, follows your system setting
+17. Templates for articles, theses, presentations and letters — in LaTeX and Typst
+18. Free and open source, written in Rust — no account, no tracking
 
 **Screenshots** (files in `docs/store/`, 1920×1080) with captions [200]:
 
@@ -99,12 +110,13 @@ Expected result: **3+ / Everyone**.
 | `6-command-palette.png` | Every action one shortcut away |
 | `7-git.png` | See what changed, then commit and push in one click |
 | `8-ai-assistants.png` | Let Claude, Cursor or VS Code help — edits you see and can undo |
+| `9-typst.png` | Or write in Typst: simpler markup, compiled in milliseconds |
 
 Regenerate them with `npm run screenshots` (see [CONTRIBUTING.md](../CONTRIBUTING.md#screenshots)).
 
 **Store logos** (*Bilder für die Store-Anzeige*): optional, but upload them — otherwise the Store scales up the 50×50 logo from the package. Files in `docs/store/logos/`: `logo-300x300.png` (app tile, shown in the Store on Windows 10/11), `logo-150x150.png`, `logo-71x71.png`. For a larger 1:1 box art use `assets/logo.png` (1024×1024).
 
-**Search terms** [7]: `LaTeX`, `TeX`, `LaTeX editor`, `Overleaf`, `thesis`, `PDF`, `BibTeX`
+**Search terms** [7]: `LaTeX`, `TeX`, `LaTeX editor`, `Typst`, `Overleaf`, `thesis`, `BibTeX`
 
 **Copyright and trademark info** [200]: `© 2026 Nicolas Sauer. Open source under the MIT license.`
 
@@ -116,49 +128,60 @@ Regenerate them with `npm run screenshots` (see [CONTRIBUTING.md](../CONTRIBUTIN
 
 Add the language under *Store listings → Manage additional languages → German*.
 
-**Short title:** `KernTeX – LaTeX-Editor`
+**Short title:** `KernTeX – LaTeX- & Typst-Editor`
 
 **Short description:**
 
-> Ein schneller, moderner LaTeX-Editor für deinen PC: Dateibaum, Editor und Live-PDF nebeneinander, mit verständlichen Fehlermeldungen und eingebauter TeX-Engine. Keine weitere Installation, kein Konto, keine Cloud.
+> Ein schneller, moderner LaTeX- und Typst-Editor für deinen PC: Dateibaum, Editor und Live-PDF nebeneinander, mit verständlichen Fehlermeldungen und eingebauten Engines. Keine weitere Installation, kein Konto, keine Cloud.
 
 **Description:**
 
-> KernTeX ist ein schneller, moderner LaTeX-Editor für den Desktop. Er fühlt sich an wie die bekannten Online-Editoren – Dateibaum, Editor und PDF-Vorschau nebeneinander –, aber deine Dokumente bleiben auf deinem Computer, und er funktioniert offline.
+> KernTeX ist ein schneller, moderner LaTeX- und Typst-Editor für den Desktop. Er fühlt sich an wie die bekannten Online-Editoren – Dateibaum, Editor und PDF-Vorschau nebeneinander –, aber deine Dokumente bleiben auf deinem Computer, und er funktioniert offline.
 >
 > **Nichts weiter zu installieren.** KernTeX bringt Tectonic mit, eine moderne TeX-Engine, die die benötigten LaTeX-Pakete automatisch lädt. Installieren, öffnen, schreiben. Beim ersten Start öffnet sich eine kurze, fertig kompilierte Tour durch LaTeX.
 >
+> **LaTeX und Typst.** Klassisches LaTeX schreiben – oder Typst ausprobieren, die moderne Alternative mit einfacherem Markup, die in Millisekunden kompiliert. Beide Engines sind eingebaut, und auch für Typst gibt es eine Tour.
+>
 > **Fehler, die man versteht.** Jede Meldung sagt, woher sie kommt (LaTeX, ein Paket, das Literaturverzeichnis, die Engine), in welcher Datei und Zeile – ein Klick springt hin – und wie man sie behebt, in Alltagssprache. Fehlende Pakete erkennt KernTeX schon beim Tippen und fügt sie mit einem Klick hinzu.
 >
-> **Zum Schreiben gemacht.** Speichern, und das PDF aktualisiert sich. Die Autovervollständigung kennt deine Labels und Literaturschlüssel. Bilder in den Dateibaum ziehen, ansehen, fertige Abbildung einfügen. Jede Aktion ist per Befehlspalette (Strg+K) erreichbar. Heller und dunkler Modus.
+> **Zum Schreiben gemacht.** Speichern, und das PDF aktualisiert sich. Ein Doppelklick ins PDF springt zur passenden Zeile im Quelltext, und umgekehrt. Die Autovervollständigung kennt deine Labels und Literaturschlüssel, die Rechtschreibprüfung (Deutsch und Englisch) lässt Befehle und Formeln in Ruhe. Bilder in den Dateibaum ziehen, ansehen, fertige Abbildung einfügen. Jede Aktion ist per Befehlspalette (Strg+K) erreichbar. Heller und dunkler Modus.
 >
-> **Passt zu deinem Workflow.** KernTeX bearbeitet normale Ordner: Overleaf-Projekte als ZIP importieren und wieder exportieren, mit Git verwenden. Lieber TeX Live oder MiKTeX? Einfach auf latexmk mit pdfLaTeX, XeLaTeX oder LuaLaTeX umstellen.
+> **Git eingebaut.** Sehen, was sich geändert hat, eine Commit-Nachricht vorgeschlagen bekommen, dann mit einem Klick committen und pushen – mit GitHub, GitLab oder Overleaf.
+>
+> **Hilfe von KI-Assistenten, wenn du willst.** Claude, Cursor oder VS Code können dein Projekt lesen, bearbeiten und kompilieren – jede Änderung siehst du live und kannst sie rückgängig machen. Standardmäßig aus.
+>
+> **Passt zu deinem Workflow.** KernTeX bearbeitet normale Ordner: Overleaf-Projekte als ZIP importieren und wieder exportieren. Lieber TeX Live oder MiKTeX? Einfach auf latexmk mit pdfLaTeX, XeLaTeX oder LuaLaTeX umstellen.
 >
 > **Open Source.** KernTeX ist kostenlos und quelloffen (MIT-Lizenz), geschrieben in Rust. Keine Werbung, kein Tracking, keine Telemetrie.
 
-**Neuigkeiten in dieser Version:**
+**Neuigkeiten in dieser Version** *(auf das kürzen, was seit der letzten Store-Einreichung neu ist)*:
 
-> Erste Version im Microsoft Store: Live-PDF-Vorschau, verständliche Fehlermeldungen mit Ein-Klick-Lösungen, eingebaute TeX-Engine, Bildvorschau und Abbildungen einfügen, Build-Details, Overleaf-ZIP-Import/-Export, heller und dunkler Modus.
+> Typst-Unterstützung mit eigener Tour und Vorlagen. Doppelklick ins PDF springt zum Quelltext, und umgekehrt. Text im PDF auswählen und kopieren. Rechtschreibprüfung auf Deutsch und Englisch. Git eingebaut: Änderungen sehen, mit einem Klick committen und pushen, mit Anmeldedialog für Zugangstokens. Arbeitet mit KI-Assistenten (Claude, Cursor, VS Code). Menüleiste mit allen Befehlen.
 
 **Produktfeatures:**
 
-1. Eingebaute TeX-Engine (Tectonic) – keine TeX-Installation nötig
+1. Eingebaute Engines für LaTeX (Tectonic) und Typst – keine TeX-Installation nötig
 2. Dateibaum, Editor und Live-PDF-Vorschau nebeneinander
-3. Speichern kompiliert; Fortschritt sichtbar, Abbrechen jederzeit möglich
-4. Verständliche Fehlermeldungen mit Quelle, Datei:Zeile und Lösungshinweis
-5. Erkennt fehlende Pakete beim Tippen und fügt sie mit einem Klick hinzu
-6. Autovervollständigung für Befehle, Umgebungen, Labels und Zitate
-7. Bilder per Drag & Drop hinzufügen, ansehen und als Abbildung einfügen
-8. Overleaf-Projekte als ZIP importieren und exportieren; bereinigtes ZIP für arXiv
-9. Eigene TeX-Distribution per latexmk nutzbar (pdfLaTeX, XeLaTeX, LuaLaTeX)
-10. Befehlspalette mit allen Aktionen und Tastenkürzeln (Strg+K)
-11. Heller und dunkler Modus, folgt der Systemeinstellung
-12. Vorlagen für Artikel, Abschlussarbeiten, Präsentationen und Briefe
-13. Kostenlos und Open Source, geschrieben in Rust – kein Konto, kein Tracking
+3. Doppelklick ins PDF springt zum Quelltext, und vom Quelltext zurück ins PDF
+4. Speichern kompiliert; Fortschritt sichtbar, Abbrechen jederzeit möglich
+5. Verständliche Fehlermeldungen mit Quelle, Datei:Zeile und Lösungshinweis
+6. Erkennt fehlende Pakete beim Tippen und fügt sie mit einem Klick hinzu
+7. Autovervollständigung für Befehle, Umgebungen, Labels und Zitate
+8. Rechtschreibprüfung auf Deutsch und Englisch, die Befehle und Formeln auslässt – offline
+9. Git eingebaut: Änderungen sehen, dann mit einem Klick committen und pushen
+10. Arbeitet mit KI-Assistenten (Claude, Cursor, VS Code) – jede Änderung sichtbar und rückgängig zu machen, standardmäßig aus
+11. Bilder per Drag & Drop hinzufügen, ansehen und als Abbildung einfügen
+12. Text in der PDF-Vorschau auswählen und kopieren
+13. Overleaf-Projekte als ZIP importieren und exportieren; bereinigtes ZIP für arXiv
+14. Eigene TeX-Distribution per latexmk nutzbar (pdfLaTeX, XeLaTeX, LuaLaTeX)
+15. Befehlspalette mit allen Aktionen und Tastenkürzeln (Strg+K)
+16. Heller und dunkler Modus, folgt der Systemeinstellung
+17. Vorlagen für Artikel, Abschlussarbeiten, Präsentationen und Briefe – in LaTeX und Typst
+18. Kostenlos und Open Source, geschrieben in Rust – kein Konto, kein Tracking
 
-**Screenshot-Beschriftungen:** 1 „Dateibaum, Editor und Live-PDF nebeneinander“ · 2 „Dunkler Modus, genauso sorgfältig gestaltet“ · 3 „Fehler mit Lösung – fehlende Pakete per Klick ergänzt“ · 4 „Bilder ansehen und mit einem Klick als Abbildung einfügen“ · 5 „Engine und alle verwendeten Pakete auf einen Blick“ · 6 „Jede Aktion nur ein Tastenkürzel entfernt“ · 7 „Änderungen sehen, dann mit einem Klick committen und pushen“ · 8 „Claude, Cursor oder VS Code helfen lassen – Änderungen sichtbar und rückgängig zu machen“
+**Screenshot-Beschriftungen:** 1 „Dateibaum, Editor und Live-PDF nebeneinander“ · 2 „Dunkler Modus, genauso sorgfältig gestaltet“ · 3 „Fehler mit Lösung – fehlende Pakete per Klick ergänzt“ · 4 „Bilder ansehen und mit einem Klick als Abbildung einfügen“ · 5 „Engine und alle verwendeten Pakete auf einen Blick“ · 6 „Jede Aktion nur ein Tastenkürzel entfernt“ · 7 „Änderungen sehen, dann mit einem Klick committen und pushen“ · 8 „Claude, Cursor oder VS Code helfen lassen – Änderungen sichtbar und rückgängig zu machen“ · 9 „Oder in Typst schreiben: einfacheres Markup, in Millisekunden kompiliert“
 
-**Suchbegriffe:** `LaTeX`, `TeX`, `LaTeX Editor`, `Overleaf`, `Abschlussarbeit`, `PDF`, `BibTeX`
+**Suchbegriffe:** `LaTeX`, `TeX`, `LaTeX Editor`, `Typst`, `Overleaf`, `Abschlussarbeit`, `BibTeX`
 
 ## 6. Submission options — Notes for certification
 

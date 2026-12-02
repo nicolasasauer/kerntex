@@ -167,9 +167,12 @@
     height: 36px;
     padding: 0 6px 0 6px;
     border-bottom: 1px solid var(--border);
+    /* SideTabs drops its labels when this gets narrow. */
+    container: sidebar-head / inline-size;
   }
   .tools {
     display: flex;
+    flex: none;
   }
   .tools .icon-btn {
     width: 26px;

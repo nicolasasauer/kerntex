@@ -367,6 +367,19 @@ mod tests {
         fs::remove_dir_all(root).ok();
     }
 
+    /// Not a check: compiles the Typst tour for the browser mock, which shows it
+    /// in `?demo=typst` (screenshots). Rerun after changing the tour:
+    /// `cargo test --lib mock_typst_sample -- --ignored`
+    #[test]
+    #[ignore]
+    fn mock_typst_sample() {
+        let root = super::super::templates::ensure_typst_welcome(&tmp("sample"), true).unwrap();
+        let res = compile(&root, "main.typ", &CancelHandle::default(), |_| {}).unwrap();
+        assert!(res.ok, "{:?}", res.diagnostics);
+        let dest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/mock/typst-sample.pdf");
+        fs::copy(res.pdf_path.as_ref().unwrap(), dest).unwrap();
+    }
+
     #[test]
     fn errors_in_included_files_point_there() {
         let root = tmp("include");
