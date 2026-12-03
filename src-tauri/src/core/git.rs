@@ -1033,6 +1033,13 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
     if let Some((server, helper)) = &askpass {
         c.envs(server.env(helper));
     }
+    // Android: Git's own record of the run (commands started, how each ended,
+    // errors). It explains a failure for which Git printed nothing.
+    let trace = credentials_file().map(|f| f.with_file_name("git-trace.log"));
+    if let Some(t) = &trace {
+        let _ = std::fs::remove_file(t);
+        c.env("GIT_TRACE2", t).env("GIT_TRACE2_BRIEF", "1");
+    }
     c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut stdout, mut stderr) = {
         let mut slot = cancel.child.lock().unwrap();
@@ -1086,9 +1093,16 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
             settle_credentials(root, &sign_in);
             Ok(())
         }
-        _ => Err(sign_in
-            .error(op)
-            .unwrap_or_else(|| explain(op, &format!("{}\n{}", String::from_utf8_lossy(&err_all), ended(&status)), &out))),
+        _ => Err(sign_in.error(op).unwrap_or_else(|| {
+            let stderr = String::from_utf8_lossy(&err_all);
+            let mut e = explain(op, &format!("{stderr}\n{}", ended(&status)), &out);
+            // Git gave no reason: add what its trace says about the end of the run.
+            let silent = !stderr.contains("fatal:") && !stderr.contains("error:");
+            if let Some(t) = trace.as_ref().filter(|_| silent).and_then(|t| std::fs::read_to_string(t).ok()) {
+                e.detail = Some(format!("{}\n\nGit trace:\n{}", e.detail.take().unwrap_or_default(), tail(t.trim(), 2500)));
+            }
+            e
+        })),
     }
 }
 
