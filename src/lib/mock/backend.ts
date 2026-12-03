@@ -297,6 +297,16 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       mockProjects = mockProjects.filter((p) => p.root !== a.root);
       return null;
     case "git_clone": {
+      // URLs with “broken” fail the way Git does when it gives no reason.
+      if (/broken/.test(String(a.url))) {
+        await delay(300);
+        throw {
+          source: "git",
+          title: "Git couldn't clone",
+          hint: "See Git's message above. If it doesn't help, the same command in a terminal may tell you more.",
+          detail: "Cloning into 'broken'...\nremote: Enumerating objects: 13, done.\nReceiving objects: 100% (13/13), done.\n(git was ended by signal 13)\n\nGit trace:\nstart git clone --progress -- https://github.com/you/broken broken\nchild_start[0] git remote-https origin https://github.com/you/broken\nchild_exit[0] pid:4711 code:0\nsignal elapsed:1.203 code:13",
+        };
+      }
       // URLs with “private” need a sign-in for their server.
       const cloneHost = String(a.url).replace(/^https?:\/\//, "").split("/")[0].toLowerCase();
       if (/private/.test(String(a.url)) && !mockLogins.some((l) => l.host === cloneHost)) {

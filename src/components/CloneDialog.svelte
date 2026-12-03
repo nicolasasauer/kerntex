@@ -4,18 +4,20 @@
   import KeyRound from "@lucide/svelte/icons/key-round";
   import Modal from "./Modal.svelte";
   import { onMount } from "svelte";
-  import { api, toAppError } from "../lib/api";
+  import { api, copyText, toAppError } from "../lib/api";
   import { needGitSignIn, ui } from "../lib/commands.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { platform } from "../lib/platform.svelte";
-  import { toastError, toast } from "../lib/toasts.svelte";
-  import type { GitLogin } from "../lib/types";
+  import { toast } from "../lib/toasts.svelte";
+  import type { AppError, GitLogin } from "../lib/types";
 
   let url = $state("");
   let running = $state(false);
+  let copied = $state(false);
   let line = $state("");
   let logins: GitLogin[] = $state([]);
-  let error: string | null = $state(null);
+  /** Why the last try failed; stays until the next one (a toast is gone too soon to read Git's message on a phone). */
+  let error: AppError | null = $state(null);
 
   const host = $derived(
     (() => {
@@ -35,6 +37,7 @@
 
   async function clone() {
     error = null;
+    copied = false;
     running = true;
     line = "Connecting…";
     try {
@@ -47,7 +50,7 @@
       if (/canceled/i.test(a.title)) error = null;
       // A private repository: sign in right here, then clone again.
       else if (a.code === "gitSignIn" && platform.managesGitLogins) needGitSignIn(host, () => void clone());
-      else toastError(a);
+      else error = a;
     } finally {
       running = false;
     }
@@ -99,7 +102,18 @@
     {#if running}
       <div class="progress" role="status"><span class="spinner"></span><span class="line">{line}</span></div>
     {/if}
-    {#if error}<p class="err">{error}</p>{/if}
+    {#if error}
+      {@const e = error}
+      <div class="err" role="alert">
+        <p><b>{e.title}.</b> {e.hint ?? ""}</p>
+        {#if e.detail}
+          <pre>{e.detail}</pre>
+          <button type="button" class="link" onclick={async () => (copied = await copyText(`${e.title}\n${e.detail}`))}>
+            {copied ? "Copied" : "Copy the details"}
+          </button>
+        {/if}
+      </div>
+    {/if}
     <div class="foot">
       <button type="button" class="btn ghost" onclick={close}>{running ? "Stop" : "Cancel"}</button>
       <button type="submit" class="btn primary" disabled={running || !url.trim()}>
@@ -156,8 +170,32 @@
     font-family: var(--font-mono);
   }
   .err {
-    color: var(--danger);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+  .err p {
     margin: 0;
+    color: var(--danger);
+    line-height: 1.45;
+  }
+  .err pre {
+    margin: 0;
+    max-height: 180px;
+    overflow: auto;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .err .link {
+    align-self: flex-start;
   }
   .foot {
     display: flex;
