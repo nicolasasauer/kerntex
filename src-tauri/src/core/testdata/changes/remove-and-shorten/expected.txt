@@ -1,0 +1,4 @@
+main.tex › “Background”: text shortened (4 words added, 50 removed): “have a long history. The first models were” → “range from”; “on rainfall and temperature, fitted for single…” → “to”; “models simulate the whole season day by day.…” → “simulations”
+main.tex › “Appendix notes”: section removed
+---
+Remove section “Appendix notes”, shorten “Background”

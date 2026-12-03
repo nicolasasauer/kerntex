@@ -1,0 +1,6 @@
+fig/setup.png: image added
+main.tex › “Introduction”: citations added: smith2021
+main.tex › “Methods”: figure added “Setup of the measuring stations”
+main.tex › “Results”: section added
+---
+Add section “Results”, add figure “Setup of the measuring stations”

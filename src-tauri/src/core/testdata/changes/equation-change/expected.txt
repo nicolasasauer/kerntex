@@ -1,0 +1,3 @@
+main.tex › “Model”: equations updated (1)
+---
+Update equations in “Model”

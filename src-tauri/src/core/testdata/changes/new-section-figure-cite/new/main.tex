@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage[style=authoryear]{biblatex}
+\addbibresource{refs.bib}
+\begin{document}
+
+\section{Introduction}
+Crop yields depend on rainfall and temperature \parencite{smith2021}.
+
+\section{Methods}
+We use a gradient boosting model on station data.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{fig/setup.png}
+  \caption{Setup of the measuring stations}
+  \label{fig:setup}
+\end{figure}
+
+\section{Results}
+The model explains 82\,\% of the variance in yields.
+Rainfall in June is the strongest single predictor.
+\end{document}
