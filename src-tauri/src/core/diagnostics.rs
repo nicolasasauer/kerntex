@@ -520,7 +520,11 @@ pub fn mark_foreign_files(diags: &mut Vec<Diagnostic>, in_project: impl Fn(&str)
         if d.severity == Severity::Warning {
             d.severity = Severity::Info;
         }
-        d.hint = Some("This comes from a file of a TeX package, not from your project, so you can't change it. Usually harmless.".into());
+        // An error stops the build, so it's never harmless: its cause is in the
+        // document, and the hint it already has stays.
+        if d.severity != Severity::Error {
+            d.hint = Some("This comes from a file of a TeX package, not from your project, so you can't change it. Usually harmless.".into());
+        }
         let key = |x: &Diagnostic| (x.severity, x.source.clone(), without_digits(&x.message));
         match out.iter_mut().find(|(g, files)| !files.is_empty() && key(g) == key(&d)) {
             Some((_, files)) => {
@@ -542,6 +546,27 @@ pub fn mark_foreign_files(diags: &mut Vec<Diagnostic>, in_project: impl Fn(&str)
         })
         .collect();
     diags.sort_by_key(|d| d.severity);
+}
+
+/// Errors inside pdfTeX's driver file of graphics, pgf/TikZ or hyperref, in a
+/// build that doesn't run pdfLaTeX: the document forces that driver, usually
+/// with a `pdftex` option, which works on Overleaf because it compiles with
+/// pdfLaTeX. Call before `mark_foreign_files`, which moves the file into the
+/// message, and not for pdfLaTeX builds, where these files are the right ones.
+pub fn explain_pdftex_driver(diags: &mut [Diagnostic]) {
+    for d in diags.iter_mut().filter(|d| d.severity == Severity::Error) {
+        if let Some(h) = d.file.as_deref().and_then(pdftex_driver_hint) {
+            d.hint = Some(h);
+        }
+    }
+}
+
+fn pdftex_driver_hint(file: &str) -> Option<String> {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    if !["pgfsys-pdftex.def", "pdftex.def", "hpdftex.def"].contains(&name) {
+        return None;
+    }
+    Some(format!("{name} is pdfLaTeX's driver, but this build runs on XeTeX (Tectonic) or LuaTeX. The document asks for pdfLaTeX's driver, usually with the pdftex option, e.g. \\usepackage[pdftex]{{graphicx}} or \\documentclass[pdftex]{{…}}. Remove the option: the right driver is then chosen automatically. Overleaf compiles with pdfLaTeX, which is why the document works there; with TeX Live or MiKTeX installed you can also switch the engine to latexmk with pdfLaTeX in Settings."))
 }
 
 fn push(out: &mut Vec<Diagnostic>, severity: Severity, source: String, file: Option<String>, line: Option<u32>, message: String) {
@@ -1250,6 +1275,28 @@ mod tests {
         mark_unconfirmed_reruns(&mut d);
         mark_follow_ups(&mut d);
         d
+    }
+
+    /// `\usepackage[pdftex]{graphicx}` (this thesis class on Overleaf) under Tectonic.
+    #[test]
+    fn forced_pdftex_driver_is_explained() {
+        let console = "note: Running TeX ...\nerror: pgfsys-pdftex.def:385: Undefined control sequence\nerror: halted on potentially-recoverable error as specified\n";
+        let log = "(thesis.tex (pgfsys-pdftex.def\n! Undefined control sequence.\nl.385 \\pgfutil@setuppdfresources\n\n))";
+        let mut d = parse_tectonic(console);
+        merge_tex_log(&mut d, log, None);
+        explain_pdftex_driver(&mut d);
+        mark_foreign_files(&mut d, |_| false);
+        let e = d.iter().find(|x| x.severity == Severity::Error && x.message.contains("Undefined control sequence")).unwrap();
+        let h = e.hint.as_deref().unwrap();
+        assert!(h.contains("\\usepackage[pdftex]{graphicx}") && h.contains("Overleaf"), "{h}");
+        assert!(e.message.contains("pgfsys-pdftex.def"), "{}", e.message);
+        // Any other error in a package file keeps its own hint: it's never "harmless".
+        let mut d = parse_tectonic("error: tikz.code.tex:10: Undefined control sequence\n");
+        explain_pdftex_driver(&mut d);
+        mark_foreign_files(&mut d, |_| false);
+        assert!(!d[0].hint.as_deref().unwrap().contains("harmless"), "{d:#?}");
+        assert!(pdftex_driver_hint("tex/latex/graphics-def/pdftex.def").is_some());
+        assert!(pdftex_driver_hint("pgfsys-xetex.def").is_none());
     }
 
     #[test]

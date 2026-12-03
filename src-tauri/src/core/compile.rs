@@ -414,6 +414,9 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
         }
     }
 
+    if req.engine == Engine::Tectonic || req.flavor != TexFlavor::Pdflatex {
+        diagnostics::explain_pdftex_driver(&mut diags);
+    }
     // Tectonic names the bundle's package files (`fmtcount.sty:22: …`) like project files.
     // Files LaTeX writes (thesis.bbl …) are in the output folder: those are the document's own.
     diagnostics::mark_foreign_files(&mut diags, |f| root.join(f).is_file() || out_dir.join(f).is_file());
