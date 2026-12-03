@@ -462,6 +462,31 @@ pub async fn git_abort_merge(root: String) -> Result<()> {
     blocking(move || git::abort_merge(Path::new(&root))).await
 }
 
+/// Asks the remote what's new. `quiet`: the background check, which never
+/// asks for a sign-in and can't be canceled; otherwise like pull.
+#[tauri::command]
+pub async fn git_fetch(app: AppHandle, state: State<'_, AppState>, root: String, quiet: bool) -> Result<GitStatus> {
+    let cancel = if quiet { git::GitCancel::default() } else { state.git.clone() };
+    let ask = git_ask(&app, &state.prompts);
+    blocking(move || {
+        git::fetch(
+            Path::new(&root),
+            &cancel,
+            |p| {
+                let _ = app.emit("git://progress", p);
+            },
+            (!quiet).then_some(&ask),
+        )
+    })
+    .await
+}
+
+/// Settles a conflicted file with the chosen text; `content: None` deletes it.
+#[tauri::command]
+pub async fn git_resolve_conflict(root: String, path: String, content: Option<String>) -> Result<()> {
+    blocking(move || git::resolve_conflict(Path::new(&root), &path, content.as_deref())).await
+}
+
 // ---------- MCP server (see crate::mcp) ----------
 
 /// Delivers the MCP hub's requests to the web UI as events.

@@ -193,6 +193,8 @@ export interface GitChange {
   path: string;
   oldPath: string | null;
   kind: ChangeKind;
+  /** A conflict where one side deleted the file and the other changed it. */
+  deletedBy?: "you" | "remote" | "both";
 }
 
 export interface CommitInfo {
