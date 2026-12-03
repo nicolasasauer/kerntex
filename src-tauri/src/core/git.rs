@@ -223,7 +223,7 @@ fn try_run(root: &Path, args: &[&str]) -> Option<String> {
 
 /// Turns Git's message into: what happened, and how to fix it.
 fn explain(action: &str, stderr: &str, stdout: &str) -> AppError {
-    let all = format!("{stderr}\n{stdout}");
+    let all = format!("{}\n{stdout}", without_progress(stderr));
     let low = all.to_lowercase();
     let detail = tail(all.trim(), 1200);
     let e = |title: &str, hint: &str| AppError::new(ErrorSource::Git, title).detail(detail.clone()).hint(hint);
@@ -328,6 +328,33 @@ fn url_host(text: &str) -> Option<String> {
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// Git's messages without the progress updates it writes over each other
+/// (`Receiving objects:  45%\rReceiving objects:  46%\r…`): of each line only
+/// its last state stays. Otherwise a download's progress pushes the actual
+/// error out of the part that is shown.
+fn without_progress(stderr: &str) -> String {
+    let lines = stderr.lines().filter_map(|l| l.rsplit('\r').map(str::trim_end).find(|part| !part.trim().is_empty()));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// How a `git` that failed without a word ended, for the error's detail.
+fn ended(status: &Option<std::io::Result<std::process::ExitStatus>>) -> String {
+    match status {
+        Some(Ok(s)) => {
+            #[cfg(unix)]
+            if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(s) {
+                return format!("(git was ended by signal {signal})");
+            }
+            match s.code() {
+                Some(code) => format!("(git ended with exit code {code})"),
+                None => "(git ended abnormally)".into(),
+            }
+        }
+        Some(Err(e)) => format!("(couldn't wait for git: {e})"),
+        None => "(the git process was gone)".into(),
+    }
 }
 
 fn tail(s: &str, max: usize) -> String {
@@ -1024,10 +1051,14 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
     let mut err_all = Vec::new();
     let mut line = Vec::new();
     let mut buf = [0u8; 4096];
-    while let Ok(n) = stderr.read(&mut buf) {
-        if n == 0 {
-            break;
-        }
+    loop {
+        let n = match stderr.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            // A signal arrived; Git's message isn't complete yet.
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
         for &b in &buf[..n] {
             err_all.push(b);
             if b == b'\r' || b == b'\n' {
@@ -1055,7 +1086,9 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
             settle_credentials(root, &sign_in);
             Ok(())
         }
-        _ => Err(sign_in.error(op).unwrap_or_else(|| explain(op, &String::from_utf8_lossy(&err_all), &out))),
+        _ => Err(sign_in
+            .error(op)
+            .unwrap_or_else(|| explain(op, &format!("{}\n{}", String::from_utf8_lossy(&err_all), ended(&status)), &out))),
     }
 }
 
@@ -1409,6 +1442,26 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         );
         assert_eq!(explain("commit", "", "nothing to commit, working tree clean").title, "Nothing to commit");
         assert_eq!(explain("x", "weird", "").title, "Git couldn't x");
+    }
+
+    #[test]
+    fn progress_does_not_hide_the_error() {
+        let mut stderr = String::from("Cloning into 'thesis'...\nremote: Enumerating objects: 157, done.\n");
+        stderr.push_str("error: RPC failed; curl 56 Recv failure\n");
+        for i in 0..=200 {
+            stderr.push_str(&format!("Resolving deltas: {:3}% ({i}/200)\r", i / 2));
+        }
+        stderr.push_str("Resolving deltas: 100% (200/200), done.\n(git ended with exit code 128)");
+        assert_eq!(
+            without_progress(&stderr),
+            "Cloning into 'thesis'...\nremote: Enumerating objects: 157, done.\nerror: RPC failed; curl 56 Recv failure\nResolving deltas: 100% (200/200), done.\n(git ended with exit code 128)"
+        );
+        let detail = explain("clone", &stderr, "").detail.unwrap();
+        assert!(detail.contains("RPC failed") && detail.ends_with("exit code 128)"), "{detail}");
+        assert_eq!(
+            without_progress("Receiving objects:  45% (9/20)\rReceiving objects:  50% (10/20)\r"),
+            "Receiving objects:  50% (10/20)"
+        );
     }
 
     /// End to end against the real `git`: init → commit → push to a bare
