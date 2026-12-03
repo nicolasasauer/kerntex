@@ -401,6 +401,24 @@ committed.delete("chapters/appendix.tex");
 let lastCommit = { hash: "3f2c1ab", subject: "Add bibliography", time: Math.floor(Date.now() / 1000) - 7200 };
 let gitCancel = false;
 
+// The remote has commits the local branch doesn't: `?remote=2` (a clean pull),
+// `?remote=conflict` (the pull stops on conflicts in main.tex), `?remote=nosignin`
+// (one new commit, but the background check has no sign-in).
+let remoteMode = gitParams.get("remote");
+let remoteCommits = remoteMode === "conflict" || remoteMode === "nosignin" ? 1 : Number(remoteMode) || 0;
+/** `behind` as far as the last fetch knows. */
+let fetched = 0;
+let merging = false;
+const conflicted = new Set<string>();
+let beforeMerge: string | null = null;
+
+/** main.tex as a pull with conflicts leaves it: two spots changed on both sides. */
+function withConflicts(text: string) {
+  const swap = (t: string, line: string, theirs: string) => t.replace(line, `<<<<<<< HEAD\n${line}\n=======\n${theirs}\n>>>>>>> origin/main`);
+  const t = swap(text, "\\title{Welcome to \\textsf{KernTeX}}", "\\title{Welcome to \\textsf{KernTeX} -- the tour}\n\\date{December 2026}");
+  return swap(t, "\\author{A short tour of \\LaTeX}", "\\author{A short tour of \\LaTeX{} and Typst}");
+}
+
 // Sign-in prompt (GIT_ASKPASS, core/askpass.rs): `?demo=signin` or
 // `__mock.requireSignIn()` makes the next pull/push ask for a username and
 // token. The password "wrong" is rejected; "Remember" skips later prompts.
@@ -472,15 +490,34 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "git_status":
       return {
         gitVersion: "git version 2.47.0", repo: gitRepo.repo, branch: gitRepo.repo ? "main" : null,
-        upstream: gitRepo.repo && gitRepo.remoteUrl && gitRepo.pushed ? "origin/main" : null, ahead: gitRepo.ahead, behind: 0,
+        upstream: gitRepo.repo && gitRepo.remoteUrl && gitRepo.pushed ? "origin/main" : null, ahead: gitRepo.ahead, behind: fetched,
         remote: gitRepo.remoteUrl ? "origin" : null, remoteUrl: gitRepo.remoteUrl, hasCommits: true,
-        lastCommit: gitRepo.repo ? lastCommit : null, merging: false,
+        lastCommit: gitRepo.repo ? lastCommit : null, merging,
         identity: gitRepo.identity ? { name: "Demo User", email: "demo@example.com" } : null,
-        changes: gitRepo.repo ? gitChanges() : [],
+        changes: gitRepo.repo
+          ? gitChanges().map((c) => (conflicted.has(c.path) && (files.get(c.path) ?? "").includes("<<<<<<<") ? { ...c, kind: "conflicted" } : c))
+          : [],
       };
+    case "git_fetch": {
+      await delay(700);
+      if (remoteMode === "nosignin") {
+        if (a.quiet) throw { source: "git", title: "Sign-in to github.com failed", detail: "fatal: could not read Username for 'https://github.com': terminal prompts disabled", hint: "Check your username and use an access token as the password, then sign in again.", code: "gitSignIn" };
+        mockSignIn = true;
+        await mockSignInFlow("pull");
+        remoteMode = null;
+      }
+      fetched = remoteCommits;
+      return gitMock("git_status", a);
+    }
+    case "git_resolve_conflict":
+      if (a.content === null) files.delete(a.path);
+      else files.set(a.path, a.content);
+      conflicted.delete(a.path);
+      return null;
     case "git_diff":
       return mockDiff(a.path);
     case "git_suggest_message": {
+      if (merging) return "Merge changes from origin/main";
       const c = gitChanges();
       const mod = c.filter((x) => x.kind === "modified").map((x) => x.path.split("/").pop());
       const add = c.filter((x) => x.kind === "untracked").map((x) => x.path.split("/").pop());
@@ -494,6 +531,8 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
       for (const [p, t] of files) committed.set(p, t);
       for (const p of [...committed.keys()]) if (!files.has(p)) committed.delete(p);
       lastCommit = { hash: Math.random().toString(16).slice(2, 9), subject: String(a.message).split("\n")[0], time: Math.floor(Date.now() / 1000) };
+      merging = false;
+      conflicted.clear();
       gitRepo.ahead++;
       await delay(300);
       return lastCommit;
@@ -510,8 +549,22 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
       if (cmd === "git_push") {
         gitRepo.ahead = 0;
         gitRepo.pushed = true;
+        return null;
       }
-      return cmd === "git_pull" ? { updated: false, conflicts: [] } : null;
+      if (remoteCommits === 0) return { updated: false, conflicts: [] };
+      remoteCommits = 0;
+      fetched = 0;
+      if (gitParams.get("remote") === "conflict") {
+        beforeMerge = files.get("main.tex") ?? "";
+        files.set("main.tex", withConflicts(beforeMerge));
+        conflicted.add("main.tex");
+        merging = true;
+        return { updated: true, conflicts: ["main.tex"] };
+      }
+      const notes = "# Notes from origin\n\nPulled from the remote.\n";
+      files.set("notes.md", notes);
+      committed.set("notes.md", notes);
+      return { updated: true, conflicts: [] };
     }
     case "git_cancel":
       gitCancel = true;
@@ -531,6 +584,10 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
       gitRepo.identity = true;
       return null;
     case "git_abort_merge":
+      if (beforeMerge !== null) files.set("main.tex", beforeMerge);
+      merging = false;
+      conflicted.clear();
+      remoteCommits = fetched = 1;
       return null;
   }
   throw { source: "app", title: `Unknown command ${cmd}`, detail: null, hint: null };

@@ -13,6 +13,8 @@
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import SideTabs from "./SideTabs.svelte";
   import KeyRound from "@lucide/svelte/icons/key-round";
+  import CloudOff from "@lucide/svelte/icons/cloud-off";
+  import { settings } from "../lib/settings.svelte";
   import { platform, isCompact } from "../lib/platform.svelte";
   import { ui } from "../lib/commands.svelte";
   import GitDiff from "./GitDiff.svelte";
@@ -55,10 +57,20 @@
     spinning = true;
     await git.refresh();
     setTimeout(() => (spinning = false), 300);
+    void git.checkRemote({ force: true });
   }
 
+  // "checked 3 min ago" stays current.
+  let tick = $state(Date.now());
+  $effect(() => {
+    const t = setInterval(() => (tick = Date.now()), 30_000);
+    return () => clearInterval(t);
+  });
+  const host = $derived(remoteLabel(st?.remoteUrl ?? null).split("/")[0] || "the remote");
+
   function openChange(c: GitChange) {
-    if (c.kind === "deleted") git.diffFor = c;
+    if (c.kind === "conflicted") git.resolving = c.path;
+    else if (c.kind === "deleted") git.diffFor = c;
     else ws.openFile(c.path);
   }
 
@@ -101,7 +113,7 @@
         <button class="icon-btn" title={st.upstream ? `Pull: get changes from ${st.upstream}` : "Pull (available after the first push)"} aria-label="Pull" disabled={!st.upstream || !!git.op} onclick={() => git.pull()}><ArrowDownToLine size={15} /></button>
         <button class="icon-btn" title={st.remote ? `Push to ${st.remote}` : "Push (add a remote first)"} aria-label="Push" disabled={!st.remote || !st.hasCommits || !!git.op} onclick={() => git.push()}><ArrowUpFromLine size={15} /></button>
       {/if}
-      <button class="icon-btn" class:spin={spinning || git.loading} title="Refresh Git status" aria-label="Refresh Git status" onclick={refresh}><RefreshCw size={15} /></button>
+      <button class="icon-btn" class:spin={spinning || git.loading} title="Refresh the Git status and check the remote for new commits" aria-label="Refresh Git status" onclick={refresh}><RefreshCw size={15} /></button>
     </div>
   </div>
 
@@ -144,6 +156,34 @@
         {/if}
       </div>
 
+      {#if st.upstream && settings.autoFetch}
+        {@const check = git.remoteCheck}
+        <div class="check" role="status">
+          {#if git.checking}
+            <span class="spinner"></span><span>Checking {st.upstream} for new commits…</span>
+          {:else if check?.error?.code === "gitSignIn"}
+            <KeyRound size={13} /><span>Not signed in to {host}, so new commits can't be checked.</span>
+            <button class="link" disabled={!!git.op} onclick={() => git.signInToRemote()}>Sign in</button>
+          {:else if check?.error}
+            <CloudOff size={13} /><span title={[check.error.hint, check.error.detail].filter(Boolean).join(" — ")}>Couldn't check {st.upstream}: {check.error.title.toLowerCase()}.</span>
+            <button class="link" disabled={!!git.op} onclick={() => git.checkRemote({ force: true })}>Try again</button>
+          {:else if check && st.behind === 0}
+            <span>Up to date with {st.upstream} · checked {timeAgo(Math.floor(Math.min(check.at, tick) / 1000))}</span>
+          {/if}
+        </div>
+      {/if}
+
+      {#if st.upstream && st.behind > 0 && !st.merging}
+        <div class="card incoming">
+          <p class="card-title"><ArrowDownToLine size={14} />{st.behind} new commit{st.behind === 1 ? "" : "s"} on {st.upstream}</p>
+          <p class="muted small">
+            {#if st.changes.length}Pull to get {st.behind === 1 ? "it" : "them"}. Your uncommitted changes stay; if Git can't combine them, it stops before changing anything.
+            {:else}Pull to get {st.behind === 1 ? "it" : "them"} into your files.{/if}
+          </p>
+          <div class="row"><button class="btn primary" disabled={!!git.op} onclick={() => git.pull()}><ArrowDownToLine size={15} />Pull</button></div>
+        </div>
+      {/if}
+
       {#if !st.remote || editingRemote}
         <form class="card" onsubmit={saveRemote}>
           <p class="card-title"><Link size={14} />{st.remote ? "Change remote" : "Connect to GitHub, GitLab or Overleaf"}</p>
@@ -173,9 +213,9 @@
         <div class="card warn">
           <p class="card-title"><GitMerge size={14} />{git.conflicts.length ? "Merge conflict" : "Merge ready to commit"}</p>
           {#if git.conflicts.length}
-            <p class="small">You and someone else changed the same lines. In each file below, keep the right text between <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> and <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code>, delete the markers and save. Then commit.</p>
+            <p class="small">You and {st.upstream ?? "the remote"} changed the same lines. For each file, choose which version to keep.</p>
             {#each git.conflicts as c (c.path)}
-              <button class="conflict" onclick={() => ws.openFile(c.path)}><FilePen size={13} />{c.path}</button>
+              <button class="conflict" title="Choose which version to keep" onclick={() => (git.resolving = c.path)}><FilePen size={13} />{c.path}<span class="go">Resolve…</span></button>
             {/each}
           {:else}
             <p class="small">All conflicts are resolved. Commit to finish the merge.</p>
@@ -244,7 +284,7 @@
             {@const b = BADGE[c.kind]}
             {@const f = split(c.path)}
             <li>
-              <button class="change" title="{b.label}: {c.oldPath ? `${c.oldPath} → ` : ''}{c.path} — click to see the changes, double-click to open" onclick={() => (git.diffFor = c)} ondblclick={() => openChange(c)}>
+              <button class="change" title="{b.label}: {c.oldPath ? `${c.oldPath} → ` : ''}{c.path} — {c.kind === 'conflicted' ? 'click to choose which version to keep' : 'click to see the changes, double-click to open'}" onclick={() => (c.kind === "conflicted" ? (git.resolving = c.path) : (git.diffFor = c))} ondblclick={() => openChange(c)}>
                 <span class="file" class:deleted={c.kind === "deleted"}>{f.name}</span>
                 {#if f.dir}<span class="dir">{f.dir}</span>{/if}
                 <span class="kind {b.cls}" aria-label={b.label}>{b.letter}</span>
@@ -410,10 +450,6 @@
     display: flex;
     gap: 6px;
   }
-  code {
-    font-family: var(--font-mono);
-    font-size: 11px;
-  }
   .conflict {
     display: flex;
     align-items: center;
@@ -430,6 +466,48 @@
   }
   .conflict:hover {
     background: var(--hover);
+  }
+  .conflict .go {
+    margin-left: auto;
+    font-family: var(--font-ui);
+    color: var(--accent);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 4px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    min-height: 18px;
+  }
+  .check :global(svg) {
+    flex: none;
+  }
+  .check .spinner {
+    width: 11px;
+    height: 11px;
+  }
+  .link {
+    flex: none;
+    border: none;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-weight: 600;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+  .link:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .card.incoming {
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
   .compose {
     display: flex;

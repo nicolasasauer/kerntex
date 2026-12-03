@@ -85,6 +85,8 @@ pub fn run() {
             commands::git_set_remote,
             commands::git_set_identity,
             commands::git_abort_merge,
+            commands::git_fetch,
+            commands::git_resolve_conflict,
             commands::mcp_configure,
             commands::mcp_respond,
             commands::mcp_clients,
