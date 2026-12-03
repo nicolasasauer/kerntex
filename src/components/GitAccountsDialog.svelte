@@ -169,7 +169,7 @@
         {/if}
       </section>
       {#if !tokenForm}
-        <button type="button" class="link other" onclick={() => (tokenForm = true)}>GitLab, Overleaf or another server? Use an access token</button>
+        <button type="button" class="link other" onclick={() => (tokenForm = true)}>Use an access token instead (also for GitLab, Overleaf and other servers)</button>
       {/if}
     {/if}
 
