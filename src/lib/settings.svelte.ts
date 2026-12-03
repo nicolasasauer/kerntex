@@ -23,6 +23,8 @@ const defaults = {
   autosaveDelayMs: 1500,
   fontSize: 14,
   wrap: true,
+  /** Key that takes the highlighted autocomplete suggestion. */
+  completionAccept: "tab" as "tab" | "enter" | "both",
   /** Underline misspelled words in LaTeX files. */
   spellcheck: true,
   showGenerated: false,
