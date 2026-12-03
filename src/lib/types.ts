@@ -1,6 +1,6 @@
 // Mirrors the serde types in src-tauri/src/core (camelCase).
 
-export type ErrorSource = "fileSystem" | "engine" | "archive" | "git" | "app";
+export type ErrorSource = "fileSystem" | "engine" | "archive" | "git" | "zotero" | "app";
 
 export interface AppError {
   source: ErrorSource;
@@ -163,6 +163,17 @@ export interface CiteRef {
   authors: string[];
   year: string | null;
   file: string;
+}
+
+/** A reference picked in Zotero's citation picker (src-tauri/src/core/zotero.rs). */
+export interface ZoteroPick {
+  citationKey: string;
+  /** Page, chapter … (`label` says which, e.g. "page"). */
+  locator: string | null;
+  label: string | null;
+  prefix: string | null;
+  suffix: string | null;
+  suppressAuthor: boolean;
 }
 
 export interface ProjectRefs {

@@ -3,9 +3,11 @@
 
 import { platform } from "./platform.svelte";
 import { pickDeviceFiles, fileBase64, saveFileAs, shareFile } from "./device";
-import { api, joinPath, parentDir, pickFiles, pickFolder, pickSavePath, pickZip, confirmDialog, toAppError } from "./api";
+import { api, isTauri, openUrl, joinPath, parentDir, pickFiles, pickFolder, pickSavePath, pickZip, confirmDialog, toAppError } from "./api";
 import { settings, addRecent, removeRecent } from "./settings.svelte";
-import { toast, toastError } from "./toasts.svelte";
+import { toast, toastError, dismiss } from "./toasts.svelte";
+import { formatCitation, missingKeys } from "./latex/zoteroCite";
+import { LINKS } from "./about";
 import { usepackageInsertPos } from "./latex/packages";
 import type { EditorController } from "./latex/editor";
 import type {
@@ -121,6 +123,8 @@ class Workspace {
   editor: EditorController | null = null;
   /** Most recent text tab: where "Insert figure" goes. */
   lastTextTab: string | null = null;
+  /** Zotero's citation picker is open (waiting for the user there). */
+  zoteroPicking = $state(false);
   /** Tab whose conflict is shown side by side (compare dialog). */
   comparing: string | null = $state(null);
 
@@ -880,6 +884,54 @@ class Workspace {
     this.activate(target);
     await Promise.resolve();
     this.editor?.insertAtCursor(this.figureSnippet(file));
+  }
+
+  /**
+   * Opens Zotero's citation picker (Better BibTeX) and inserts the picked
+   * references at the cursor: `\cite{…}` in LaTeX, `@key` in Typst.
+   */
+  async citeFromZotero() {
+    const path = this.active;
+    if (!path || !this.editor || this.zoteroPicking || this.tabs.find((t) => t.path === path)?.kind !== "text") return;
+    this.zoteroPicking = true;
+    const waiting = toast(
+      { kind: "info", source: "Zotero", title: "Pick references in Zotero …", body: "Zotero's citation picker is open: search, press Enter to insert, Esc to cancel." },
+      0,
+    );
+    try {
+      const picks = await api.zoteroPick();
+      dismiss(waiting);
+      if (picks.length === 0 || !this.tabs.some((t) => t.path === path)) return;
+      if (this.active !== path) {
+        this.activate(path);
+        await Promise.resolve();
+      }
+      const editor = this.editor;
+      if (!editor) return;
+      editor.insertInline(formatCitation(picks, { typst: /\.typ$/i.test(path), ...editor.cursorContext() }));
+      if (isTauri) import("@tauri-apps/api/window").then((w) => w.getCurrentWindow().setFocus()).catch(() => {});
+      // Zotero may have just added the entry to an auto-exported .bib: look again before warning.
+      await this.loadRefs();
+      const missing = missingKeys(picks, this.refs.citations.map((c) => c.key));
+      if (missing.length > 0) {
+        toast(
+          {
+            kind: "warning",
+            source: "Zotero",
+            title: missing.length === 1 ? `“${missing[0]}” isn't in a .bib file of this project` : `${missing.length} references aren't in a .bib file of this project`,
+            body: `${missing.length > 1 ? missing.join(", ") + "\n\n" : ""}The citation won't resolve until it is. In Zotero, export your library with Better BibTeX into this project and tick “Keep updated”.`,
+            action: { label: "How to", run: () => openUrl(LINKS.zotero) },
+          },
+          12000,
+        );
+      }
+    } catch (e) {
+      dismiss(waiting);
+      const err = toAppError(e);
+      toastError(err, err.source === "zotero" && /Better BibTeX/.test(err.title) ? { label: "How to", run: () => openUrl(LINKS.zotero) } : undefined);
+    } finally {
+      this.zoteroPicking = false;
+    }
   }
 
   /** Opens `path` as a tab without switching to it (for edits the user didn't make by typing). */

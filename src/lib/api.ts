@@ -4,7 +4,7 @@
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
   ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
-  PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode, GithubProgress,
+  PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode, GithubProgress, ZoteroPick,
 } from "./types";
 
 /** What the native menu bar shows: every command, grouped and enabled like in the palette. */
@@ -87,6 +87,8 @@ export const api = {
   importFiles: (root: string, dir: string, sources: string[]) => call<string[]>("import_files", { root, dir, sources }),
   readBinary: (root: string, path: string) => call<unknown>("read_binary", { root, path }).then(asArrayBuffer),
   scanRefs: (root: string) => call<ProjectRefs>("scan_refs", { root }),
+  /** Opens Zotero's citation picker (Better BibTeX) and waits; [] = closed without a pick. */
+  zoteroPick: () => call<ZoteroPick[]>("zotero_pick"),
   saveProjectSettings: (root: string, settings: ProjectSettings) => call<void>("save_project_settings", { root, settings }),
   texRoot: (root: string, path: string) => call<string | null>("tex_root", { root, path }),
   newProject: (parent: string, name: string, template: Template) => call<string>("new_project", { parent, name, template }),

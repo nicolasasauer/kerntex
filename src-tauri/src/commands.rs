@@ -18,6 +18,7 @@ use crate::core::synctex::{self, PdfSpot, SourceSpot};
 use crate::core::templates::{self, Template};
 use crate::core::typst_sync;
 use crate::core::watch::{self, ProjectWatcher};
+use crate::core::zotero;
 use crate::mcp::{self, Hub};
 #[cfg(desktop)]
 use std::collections::HashMap;
@@ -175,6 +176,12 @@ pub async fn scan_refs(root: String) -> Result<ProjectRefs> {
         Ok(refs::scan(&root, &tree))
     })
     .await
+}
+
+/// Opens Zotero's citation picker (Better BibTeX) and waits for the picks.
+#[tauri::command]
+pub async fn zotero_pick() -> Result<Vec<zotero::Pick>> {
+    blocking(zotero::pick).await
 }
 
 #[tauri::command]
