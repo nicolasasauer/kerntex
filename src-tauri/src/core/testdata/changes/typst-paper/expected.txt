@@ -1,0 +1,5 @@
+main.typ: settings changed (page): “#set page(paper: "a4")” → “#set page(paper: "a4", margin: 2cm)”
+main.typ › “Introduction”: citations added: hugonnet2021
+main.typ › “Data”: figure added “Glaciers covered by the altimetry data”
+---
+Add figure “Glaciers covered by the altimetry data”, cite hugonnet2021

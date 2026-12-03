@@ -1,0 +1,4 @@
+main.tex › “Discussion”: text revised (53 words added, 30 removed): “Our results suggest that” → “The analysis points to June”; “matters more than” → “as the dominant factor, ahead of mean”; +“and soil quality”
+main.tex › “Conclusion”: text extended (49 words added, 0 removed): +“Farmers in the region could use early forecasts…”
+---
+Revise “Discussion”, extend “Conclusion”

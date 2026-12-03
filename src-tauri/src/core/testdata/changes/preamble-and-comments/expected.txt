@@ -1,0 +1,5 @@
+main.tex: packages added: siunitx, tikz
+main.tex: preamble changed (geometry options, documentclass): “\documentclass[11pt]{article}” → “\documentclass[12pt]{article}”
+main.tex › “Introduction”: comments changed
+---
+Load siunitx and tikz, update preamble

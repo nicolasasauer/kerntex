@@ -1,0 +1,3 @@
+main.tex › “Introduction and motivation”: section renamed from “Intro”
+---
+Rename “Intro” to “Introduction and motivation”

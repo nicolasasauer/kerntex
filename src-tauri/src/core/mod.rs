@@ -5,6 +5,7 @@
 pub mod archive;
 pub mod askpass;
 pub mod buildinfo;
+pub mod changes;
 pub mod compile;
 pub mod diagnostics;
 pub mod edits;

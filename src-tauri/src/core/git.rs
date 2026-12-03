@@ -13,6 +13,7 @@
 //! folder.
 
 use super::askpass::{self, Outcome, Prompt, PromptKind, RememberOption, Target};
+use super::changes;
 use super::compile::{find_in_path, hide_window, kill_tree};
 use super::error::{AppError, ErrorSource, Result};
 use super::project::{self, BUILD_DIR};
@@ -546,157 +547,48 @@ pub fn diff(root: &Path, path: &str, old_path: Option<&str>) -> Result<String> {
 
 // ---------- Commit message suggestion ----------
 
+/// Largest file whose text is compared for the commit message suggestion.
+const MAX_SUGGEST_BYTES: u64 = 2 * 1024 * 1024;
+
 /// A short, rule-based commit message from what changed, e.g.
-/// "Edit “Introduction” and “Methods”, add plot.png".
+/// "Add section “Results”, revise “Methods”, cite smith2021" (see `changes.rs`).
 pub fn suggest_message(root: &Path) -> Result<String> {
     let st = status(root)?;
     if !st.has_commits {
         return Ok("Initial commit".into());
     }
-    let changes: Vec<&GitChange> = st.changes.iter().filter(|c| c.kind != ChangeKind::Conflicted).collect();
-    if changes.is_empty() {
+    let files: Vec<changes::FileChange> = st
+        .changes
+        .iter()
+        .filter(|c| c.kind != ChangeKind::Conflicted)
+        .map(|c| {
+            let read = changes::wants_text(&c.path) && matches!(c.kind, ChangeKind::Modified | ChangeKind::Renamed);
+            let old = read.then(|| head_text(root, c.old_path.as_deref().unwrap_or(&c.path))).flatten();
+            let new = read.then(|| work_text(root, &c.path)).flatten();
+            changes::FileChange { path: c.path.clone(), old_path: c.old_path.clone(), kind: c.kind, old, new }
+        })
+        .collect();
+    if files.is_empty() {
         return Ok(if st.merging { "Merge remote changes".into() } else { String::new() });
     }
-    let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
-    let modified: Vec<&GitChange> = changes.iter().copied().filter(|c| c.kind == ChangeKind::Modified).collect();
-    let added: Vec<String> =
-        changes.iter().filter(|c| matches!(c.kind, ChangeKind::Added | ChangeKind::Untracked)).map(|c| name(&c.path)).collect();
-    let deleted: Vec<String> = changes.iter().filter(|c| c.kind == ChangeKind::Deleted).map(|c| name(&c.path)).collect();
-    let renamed: Vec<&GitChange> = changes.iter().copied().filter(|c| c.kind == ChangeKind::Renamed).collect();
-
-    // Section titles around the changed lines of modified documents.
-    let mut headings: Vec<String> = Vec::new();
-    for c in modified.iter().filter(|c| is_document(&c.path)) {
-        for h in changed_headings(root, &c.path) {
-            if !headings.contains(&h) {
-                headings.push(h);
-            }
-        }
-    }
-
-    let mut parts: Vec<String> = Vec::new();
-    if !headings.is_empty() {
-        parts.push(format!("edit {}", list(&headings.iter().map(|h| format!("“{h}”")).collect::<Vec<_>>(), 2, "sections")));
-        let other: Vec<String> = modified.iter().filter(|c| !is_document(&c.path)).map(|c| name(&c.path)).collect();
-        if !other.is_empty() {
-            parts.push(format!("update {}", list(&other, 2, "files")));
-        }
-    } else if !modified.is_empty() {
-        parts.push(format!("update {}", list(&modified.iter().map(|c| name(&c.path)).collect::<Vec<_>>(), 2, "files")));
-    }
-    if !added.is_empty() {
-        parts.push(format!("add {}", list(&added, 2, "files")));
-    }
-    if !deleted.is_empty() {
-        parts.push(format!("remove {}", list(&deleted, 2, "files")));
-    }
-    if renamed.len() == 1 {
-        let r = renamed[0];
-        parts.push(format!("rename {} to {}", name(r.old_path.as_deref().unwrap_or("?")), name(&r.path)));
-    } else if renamed.len() > 1 {
-        parts.push(format!("rename {} files", renamed.len()));
-    }
-    let mut msg = parts.join(", ");
-    if let Some(first) = msg.get(0..1) {
-        msg = first.to_uppercase() + &msg[1..];
-    }
-    Ok(shorten(&msg, 72))
+    Ok(changes::message(&changes::analyse(&files)))
 }
 
-fn is_document(path: &str) -> bool {
-    let p = path.to_ascii_lowercase();
-    p.ends_with(".tex") || p.ends_with(".typ")
+/// A file's text in the last commit (path relative to the project); `None` if too large.
+fn head_text(root: &Path, path: &str) -> Option<String> {
+    let spec = format!("HEAD:./{path}");
+    let size: u64 = try_run(root, &["cat-file", "-s", &spec])?.trim().parse().ok()?;
+    if size > MAX_SUGGEST_BYTES {
+        return None;
+    }
+    let out = output(root, &["show", &spec]).ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
 }
 
-/// "a", "a and b", "a, b and 3 more files".
-fn list(items: &[String], max: usize, noun: &str) -> String {
-    match items.len() {
-        0 => String::new(),
-        1 => items[0].clone(),
-        n if n <= max => format!("{} and {}", items[..n - 1].join(", "), items[n - 1]),
-        n if max == 0 => format!("{n} {noun}"),
-        n => format!("{} and {} more", items[..max].join(", "), n - max),
-    }
-}
-
-fn shorten(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let cut: String = s.chars().take(max - 1).collect();
-    // Prefer cutting at a word boundary.
-    let cut = match cut.rfind([' ', ',']) {
-        Some(i) if i > max / 2 => cut[..i].trim_end_matches([',', ' ']).to_string(),
-        _ => cut,
-    };
-    format!("{cut}…")
-}
-
-/// Titles of the sections that contain the changed lines of a document.
-fn changed_headings(root: &Path, path: &str) -> Vec<String> {
-    let Some(diff) = try_run(root, &["diff", "-U0", "HEAD", "--", path]) else {
-        return Vec::new();
-    };
-    let Ok(text) = project::read_text(root, path) else {
-        return Vec::new();
-    };
-    let lines: Vec<&str> = text.lines().collect();
-    let typst = path.to_ascii_lowercase().ends_with(".typ");
-    let mut out = Vec::new();
-    for start in hunk_starts(&diff) {
-        // Nearest heading at or above the changed line (1-based → index).
-        let from = start.saturating_sub(1).min(lines.len().saturating_sub(1));
-        if let Some(h) = (0..=from).rev().find_map(|i| heading(lines.get(i).copied().unwrap_or(""), typst)) {
-            if !out.contains(&h) {
-                out.push(h);
-            }
-        }
-    }
-    out
-}
-
-/// New-side start lines of `@@ -a,b +c,d @@` hunks.
-fn hunk_starts(diff: &str) -> Vec<usize> {
-    diff.lines()
-        .filter_map(|l| l.strip_prefix("@@ "))
-        .filter_map(|l| l.split_whitespace().find(|p| p.starts_with('+')))
-        .filter_map(|p| p[1..].split(',').next()?.parse().ok())
-        .collect()
-}
-
-fn heading(line: &str, typst: bool) -> Option<String> {
-    let t = line.trim_start();
-    if typst {
-        let rest = t.strip_prefix('=')?.trim_start_matches('=');
-        let title = rest.trim();
-        return (!title.is_empty() && rest.starts_with(' ')).then(|| shorten(title, 40));
-    }
-    for cmd in ["\\chapter", "\\section", "\\subsection", "\\part"] {
-        if let Some(rest) = t.strip_prefix(cmd) {
-            let rest = rest.strip_prefix('*').unwrap_or(rest);
-            // Skip an optional short title: \section[short]{long}
-            let rest = if rest.starts_with('[') { rest.split_once(']').map(|(_, r)| r).unwrap_or(rest) } else { rest };
-            let body = rest.strip_prefix('{')?;
-            let mut depth = 1;
-            let mut end = body.len();
-            for (i, ch) in body.char_indices() {
-                match ch {
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = i;
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let title: String = body[..end].replace(['{', '}'], "").split_whitespace().collect::<Vec<_>>().join(" ");
-            return (!title.is_empty()).then(|| shorten(&title, 40));
-        }
-    }
-    None
+/// A file's text on disk; `None` if too large or not text.
+fn work_text(root: &Path, path: &str) -> Option<String> {
+    let small = std::fs::metadata(root.join(path)).is_ok_and(|m| m.len() <= MAX_SUGGEST_BYTES);
+    small.then(|| project::read_text(root, path).ok()).flatten().map(|t| t.replace("\r\n", "\n"))
 }
 
 // ---------- Actions ----------
@@ -1333,26 +1225,6 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
     }
 
     #[test]
-    fn finds_headings() {
-        assert_eq!(heading("\\section{Introduction}", false).as_deref(), Some("Introduction"));
-        assert_eq!(heading("  \\subsection*[Short]{A {\\em long} title}", false).as_deref(), Some("A \\em long title"));
-        assert_eq!(heading("== Results", true).as_deref(), Some("Results"));
-        assert_eq!(heading("=not a heading", true), None);
-        assert_eq!(heading("text \\section{x}", false), None);
-        assert_eq!(hunk_starts("@@ -3,0 +4,2 @@ x\n+a\n@@ -10 +12 @@\n"), vec![4, 12]);
-    }
-
-    #[test]
-    fn lists_and_shortens() {
-        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(list(&v(&["a"]), 2, "files"), "a");
-        assert_eq!(list(&v(&["a", "b"]), 2, "files"), "a and b");
-        assert_eq!(list(&v(&["a", "b", "c", "d"]), 2, "files"), "a, b and 2 more");
-        let s = shorten(&"word ".repeat(30), 72);
-        assert!(s.chars().count() <= 72 && s.ends_with('…'));
-    }
-
-    #[test]
     fn names_credential_helpers() {
         assert_eq!(helper_name("manager"), "manager");
         assert_eq!(helper_name("/usr/lib/git-core/git-credential-libsecret"), "libsecret");
@@ -1450,7 +1322,7 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         fs::write(root.join("main.tex"), "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nHello world\n\\end{document}\n")
             .unwrap();
         fs::write(root.join("plot.png"), "png").unwrap();
-        assert_eq!(suggest_message(&root).unwrap(), "Edit “Intro”, add plot.png");
+        assert_eq!(suggest_message(&root).unwrap(), "Add “world” to “Intro”, add plot.png");
         assert!(diff(&root, "main.tex", None).unwrap().contains("+Hello world"));
 
         // Push to a bare remote.

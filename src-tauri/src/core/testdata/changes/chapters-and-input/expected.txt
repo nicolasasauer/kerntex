@@ -1,0 +1,5 @@
+chapters/intro.tex › “Introduction”: text edited (11 words added, 0 removed): +“strongly”; +“, and this variation is expected to grow with…”
+chapters/methods.tex: document added
+main.tex: includes added: methods
+---
+Add methods.tex, edit “Introduction”

@@ -1,0 +1,4 @@
+kapitel/ergebnisse.tex › “Ergebnisse”: typos fixed (1): “das” → “dass”
+kapitel/ergebnisse.tex › “Niederschlag”: table added “Mittlerer Niederschlag je Monat”
+---
+Add table “Mittlerer Niederschlag je Monat”
