@@ -51,11 +51,11 @@ Expected result: **3+ / Everyone**.
 
 **Short description** [1000, shown at the top]:
 
-> A fast, modern LaTeX and Typst editor that runs on your PC: file tree, editor and live PDF side by side, with clear error messages and built-in engines. Nothing else to install, no account, no cloud.
+> A fast, modern LaTeX and Typst editor for your PC, written in Rust: file tree, editor and live PDF side by side, with clear error messages and built-in engines. Nothing else to install, no account, no cloud.
 
 **Description** [10,000]:
 
-> KernTeX is a fast, modern LaTeX and Typst editor for your desktop. It feels like the online editors you know — file tree, editor and PDF preview side by side — but your documents stay on your computer and it works offline.
+> KernTeX is a fast, modern LaTeX and Typst editor for your desktop, written in Rust. It feels like the online editors you know — file tree, editor and PDF preview side by side — but your documents stay on your computer and it works offline.
 >
 > **Nothing else to install.** KernTeX comes with Tectonic, a modern TeX engine that fetches the LaTeX packages your document needs automatically. Install KernTeX, open it, start writing. The first start opens a short, compiled tour of what LaTeX can do.
 >
@@ -132,11 +132,11 @@ Add the language under *Store listings → Manage additional languages → Germa
 
 **Short description:**
 
-> Ein schneller, moderner LaTeX- und Typst-Editor für deinen PC: Dateibaum, Editor und Live-PDF nebeneinander, mit verständlichen Fehlermeldungen und eingebauten Engines. Keine weitere Installation, kein Konto, keine Cloud.
+> Ein schneller, moderner LaTeX- und Typst-Editor für deinen PC, geschrieben in Rust: Dateibaum, Editor und Live-PDF nebeneinander, mit verständlichen Fehlermeldungen und eingebauten Engines. Keine weitere Installation, kein Konto, keine Cloud.
 
 **Description:**
 
-> KernTeX ist ein schneller, moderner LaTeX- und Typst-Editor für den Desktop. Er fühlt sich an wie die bekannten Online-Editoren – Dateibaum, Editor und PDF-Vorschau nebeneinander –, aber deine Dokumente bleiben auf deinem Computer, und er funktioniert offline.
+> KernTeX ist ein schneller, moderner LaTeX- und Typst-Editor für den Desktop, geschrieben in Rust. Er fühlt sich an wie die bekannten Online-Editoren – Dateibaum, Editor und PDF-Vorschau nebeneinander –, aber deine Dokumente bleiben auf deinem Computer, und er funktioniert offline.
 >
 > **Nichts weiter zu installieren.** KernTeX bringt Tectonic mit, eine moderne TeX-Engine, die die benötigten LaTeX-Pakete automatisch lädt. Installieren, öffnen, schreiben. Beim ersten Start öffnet sich eine kurze, fertig kompilierte Tour durch LaTeX.
 >
