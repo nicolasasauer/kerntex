@@ -297,6 +297,12 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       mockProjects = mockProjects.filter((p) => p.root !== a.root);
       return null;
     case "git_clone": {
+      // URLs with “private” need a sign-in for their server.
+      const cloneHost = String(a.url).replace(/^https?:\/\//, "").split("/")[0].toLowerCase();
+      if (/private/.test(String(a.url)) && !mockLogins.some((l) => l.host === cloneHost)) {
+        await delay(300);
+        throw { source: "git", title: `Sign-in to ${cloneHost} failed`, detail: null, hint: "Sign in under Git → “Sign-ins”.", code: "gitSignIn" };
+      }
       const name = String(a.url).replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");
       for (const line of ["Cloning into '" + name + "'...", "Receiving objects:  45% (9/20)", "Receiving objects: 100% (20/20), done."]) {
         emit("git://progress", { op: "clone", line });
@@ -315,23 +321,23 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "git_remove_login":
       mockLogins = mockLogins.filter((l) => l.host !== a.host);
       return null;
-    // Confirmed after a few seconds; `__mock.denyGithub()` declines instead.
+    // Confirmed a few seconds after the page was opened; `__mock.denyGithub()` declines instead.
     case "github_sign_in_start":
       await delay(400);
-      mockGithub++;
-      return { userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device" };
-    case "github_sign_in_wait": {
-      const run = mockGithub;
-      for (let i = 0; i < 16; i++) {
-        await delay(250);
-        if (run !== mockGithub) throw { source: "git", title: "Sign-in canceled", detail: null, hint: null };
-      }
+      mockGithub = { polls: 0 };
+      return { userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device?user_code=WDJB-MJHT" };
+    case "github_sign_in_pending":
+      return mockGithub ? { userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device?user_code=WDJB-MJHT" } : null;
+    case "github_sign_in_poll": {
+      if (!mockGithub) throw { source: "git", title: "Sign-in canceled", detail: null, hint: null };
+      if (++mockGithub.polls < 3) return { login: null, offline: false };
+      mockGithub = null;
       if (mockGithubDenied) throw { source: "git", title: "The sign-in was canceled on GitHub", detail: null, hint: "Nothing was changed. Start again if that wasn't intended." };
       mockLogins = [...mockLogins.filter((l) => l.host !== "github.com"), { host: "github.com", username: "octocat" }];
-      return { host: "github.com", username: "octocat" };
+      return { login: { host: "github.com", username: "octocat" }, offline: false };
     }
     case "github_sign_in_cancel":
-      mockGithub++;
+      mockGithub = null;
       return null;
     case "upload_file":
       return ["figure.png"];
@@ -351,9 +357,10 @@ let mockProjects: { root: string; name: string; kind: string; git: boolean }[] =
   { root: "/data/projects/Typst notes", name: "Typst notes", kind: "typst", git: false },
   { root: "/data/projects/Seminar slides", name: "Seminar slides", kind: "latex", git: false },
 ];
-let mockLogins: { host: string; username: string }[] = [{ host: "github.com", username: "demo" }];
-/** Counts “Sign in with GitHub” attempts; a wait ends when it moves on. */
-let mockGithub = 0;
+let mockLogins: { host: string; username: string }[] =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("nologin") ? [] : [{ host: "github.com", username: "demo" }];
+/** The “Sign in with GitHub” attempt that waits for its confirmation. */
+let mockGithub: { polls: number } | null = null;
 let mockGithubDenied = false;
 
 let mockAgent = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "agent";

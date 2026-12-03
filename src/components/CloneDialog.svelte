@@ -5,7 +5,7 @@
   import Modal from "./Modal.svelte";
   import { onMount } from "svelte";
   import { api, toAppError } from "../lib/api";
-  import { ui } from "../lib/commands.svelte";
+  import { needGitSignIn, ui } from "../lib/commands.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { platform } from "../lib/platform.svelte";
   import { toastError, toast } from "../lib/toasts.svelte";
@@ -30,12 +30,10 @@
     api.onGitProgress((p) => {
       if (p.op === "clone") line = p.line;
     }).then((u) => (off = u));
-    if (platform.managesGitLogins) api.gitLogins().then((l) => (logins = l)).catch(() => {});
     return () => off?.();
   });
 
-  async function clone(e: SubmitEvent) {
-    e.preventDefault();
+  async function clone() {
     error = null;
     running = true;
     line = "Connecting…";
@@ -47,11 +45,18 @@
     } catch (err) {
       const a = toAppError(err);
       if (/canceled/i.test(a.title)) error = null;
+      // A private repository: sign in right here, then clone again.
+      else if (a.code === "gitSignIn" && platform.managesGitLogins) needGitSignIn(host, () => void clone());
       else toastError(a);
     } finally {
       running = false;
     }
   }
+
+  // Signed in from the dialog opened above: show it.
+  $effect(() => {
+    if (!ui.gitAccounts && platform.managesGitLogins) api.gitLogins().then((l) => (logins = l)).catch(() => {});
+  });
 
   function close() {
     if (running) api.gitCancel().catch(() => {});
@@ -60,7 +65,13 @@
 </script>
 
 <Modal title="Clone a Git repository" width={520} onClose={close}>
-  <form class="body" onsubmit={clone}>
+  <form
+    class="body"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void clone();
+    }}
+  >
     <label>
       <span>Repository URL</span>
       <input

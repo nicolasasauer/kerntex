@@ -295,6 +295,14 @@ export interface GithubUserCode {
   verificationUri: string;
 }
 
+/** One look at whether the code was confirmed. */
+export interface GithubProgress {
+  /** Set once the sign-in is saved. */
+  login: GitLogin | null;
+  /** GitHub couldn't be reached this time. */
+  offline: boolean;
+}
+
 export interface GitLogin {
   host: string;
   username: string;

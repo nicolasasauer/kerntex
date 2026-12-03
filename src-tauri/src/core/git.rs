@@ -257,8 +257,9 @@ fn explain(action: &str, stderr: &str, stdout: &str) -> AppError {
         if credentials_file().is_some() {
             return e(
                 &title,
-                "Sign in under Git → “Sign-ins”: your user name and an access token (GitHub: Settings → Developer settings → Personal access tokens, with access to the repository's contents; Overleaf: user name “git” and the Git token from your account settings). Then try again.",
-            );
+                "Sign in under Git → “Sign-ins” (GitHub: “Sign in with GitHub”; other servers: your user name and an access token; Overleaf: user name “git” and the Git token from your account settings). If you are signed in, check that the account may access this repository. Then try again.",
+            )
+            .code(SIGN_IN);
         }
         return e(
             &title,

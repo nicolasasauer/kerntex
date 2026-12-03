@@ -632,29 +632,54 @@ pub async fn git_remove_login(host: String) -> Result<()> {
     blocking(move || git::remove_login(&credentials()?, &host)).await
 }
 
+/// Where a GitHub sign-in that waits for its confirmation is kept.
+fn github_state() -> Result<PathBuf> {
+    Ok(credentials()?.with_file_name("github-sign-in.json"))
+}
+
 /// Starts “Sign in with GitHub”: returns the code to confirm on github.com.
 #[tauri::command]
 pub async fn github_sign_in_start(state: State<'_, AppState>) -> Result<github::UserCode> {
-    credentials()?;
+    let file = github_state()?;
     let sign_in = state.github.clone();
-    blocking(move || sign_in.start()).await
+    blocking(move || sign_in.start(&file)).await
 }
 
-/// Waits until the code was confirmed, then saves the sign-in.
+/// The code that still waits for its confirmation (also after an app restart).
 #[tauri::command]
-pub async fn github_sign_in_wait(state: State<'_, AppState>) -> Result<git::GitLogin> {
-    let file = credentials()?;
+pub fn github_sign_in_pending(state: State<'_, AppState>) -> Option<github::UserCode> {
+    state.github.pending(&github_state().ok()?)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubProgress {
+    /// Set once the code was confirmed and the sign-in is saved.
+    pub login: Option<git::GitLogin>,
+    /// GitHub couldn't be reached this time; the next poll tries again.
+    pub offline: bool,
+}
+
+/// Asks GitHub once whether the code was confirmed; saves the sign-in if so.
+#[tauri::command]
+pub async fn github_sign_in_poll(state: State<'_, AppState>) -> Result<GithubProgress> {
+    let credentials = credentials()?;
+    let file = github_state()?;
     let sign_in = state.github.clone();
-    blocking(move || {
-        let granted = sign_in.wait()?;
-        git::save_login(&file, github::HOST, &granted.username, &granted.token)
+    blocking(move || match sign_in.poll(&file)? {
+        github::Progress::Waiting { offline } => Ok(GithubProgress { login: None, offline }),
+        github::Progress::Granted(g) => {
+            Ok(GithubProgress { login: Some(git::save_login(&credentials, github::HOST, &g.username, &g.token)?), offline: false })
+        }
     })
     .await
 }
 
 #[tauri::command]
 pub fn github_sign_in_cancel(state: State<'_, AppState>) {
-    state.github.cancel();
+    if let Ok(file) = github_state() {
+        state.github.cancel(&file);
+    }
 }
 
 /// A file picked on the device: its name (folders stripped) and base64 content.
