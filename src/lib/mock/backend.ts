@@ -135,6 +135,8 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
   return { ok, canceled: false, pdfPath: `${ROOT}/.kerntex/out/main.pdf`, diagnostics, durationMs, log: "This is a mock log.\n(./main.tex\nLaTeX Warning: ...\n)", engineLabel: req.engine === "tectonic" ? "Tectonic" : "latexmk (pdfLaTeX)", details: sampleDetails as BuildDetails };
 }
 
+let mockZoteroAccount: { username: string; userId: number } | null = null;
+
 /** The Zotero library the mock pretends to have (zotero_search / zotero_export). */
 const MOCK_ZOTERO = [
   { key: "knuth1984", title: "The TeXbook", authors: ["Knuth"], year: "1984", kind: "book", library: "My Library" },
@@ -241,6 +243,16 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
         { citationKey: "knuth1984", locator: "12", label: "page", prefix: null, suffix: null, suppressAuthor: false },
         { citationKey: "lamport1994", locator: null, label: null, prefix: null, suffix: null, suppressAuthor: false },
       ];
+    case "zotero_web_account":
+      return mockZoteroAccount;
+    case "zotero_web_connect":
+      await delay(600);
+      if (!/^[A-Za-z0-9]+$/.test(String(a.apiKey).trim())) throw { source: "zotero", title: "That isn't a Zotero API key", detail: null, hint: "Copy the key zotero.org shows after “Save Key” — 24 letters and digits." };
+      if (String(a.apiKey).trim() === "wrong") throw { source: "zotero", title: "zotero.org didn't accept the API key", detail: null, hint: "The key may have been deleted or lacks library access. Connect again in Settings → Zotero." };
+      return (mockZoteroAccount = { username: "ada", userId: 4242 });
+    case "zotero_web_disconnect":
+      mockZoteroAccount = null;
+      return null;
     case "zotero_search": {
       await delay(120);
       const q = String(a.query).toLowerCase();

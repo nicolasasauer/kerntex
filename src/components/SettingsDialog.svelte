@@ -8,6 +8,28 @@
   import { mcp, agentName } from "../lib/mcp.svelte";
   import { isTauri } from "../lib/api";
   import { platform } from "../lib/platform.svelte";
+  import { zotero, connectZoteroWeb, disconnectZoteroWeb, NEW_KEY_URL } from "../lib/zotero.svelte";
+  import { openUrl, toAppError } from "../lib/api";
+
+  let zKey = $state("");
+  let zConnecting = $state(false);
+  let zError = $state<string | null>(null);
+  let zForm = $state(false);
+
+  async function zConnect() {
+    zConnecting = true;
+    zError = null;
+    try {
+      await connectZoteroWeb(zKey);
+      zKey = "";
+      zForm = false;
+    } catch (e) {
+      const err = toAppError(e);
+      zError = [err.title, err.hint].filter(Boolean).join(" — ");
+    } finally {
+      zConnecting = false;
+    }
+  }
 
   const p = $derived(ws.project);
 
@@ -124,9 +146,9 @@
 
     <section>
       <h3>Zotero</h3>
-      {#if !platform.mobile}
+      {#if !platform.mobile || zotero.account}
       <div class="row">
-        <label for="zsearch">Search Zotero while citing <small>{"\\cite{ and @ also list your Zotero library (Zotero with Better BibTeX running)"}</small></label>
+        <label for="zsearch">Search Zotero while citing <small>{platform.mobile ? "\\cite{ and @ also list your online Zotero library" : "\\cite{ and @ also list your Zotero library (Zotero with Better BibTeX running)"}</small></label>
         <input id="zsearch" type="checkbox" class="switch" bind:checked={settings.zoteroSearch} />
       </div>
       {/if}
@@ -134,6 +156,31 @@
         <label for="zbib">Add cited references to the .bib <small>Entries you cite from Zotero go into the project's .bib file</small></label>
         <input id="zbib" type="checkbox" class="switch" bind:checked={settings.zoteroAutoBib} />
       </div>
+      <div class="row">
+        <label for="zweb">Online library (zotero.org) <small>{zotero.account
+          ? `Connected as ${zotero.account.username || `user ${zotero.account.userId}`} — used when Zotero isn't running here`
+          : platform.mobile ? "Optional: cite from your synced Zotero library" : "Optional: for when Zotero isn't running on this computer"}</small></label>
+        {#if zotero.account}
+          <button id="zweb" class="btn" onclick={() => disconnectZoteroWeb()}>Disconnect</button>
+        {:else if !zForm}
+          <button id="zweb" class="btn" onclick={() => (zForm = true)}>Connect…</button>
+        {/if}
+      </div>
+      {#if zForm && !zotero.account}
+        <div class="zform">
+          <p class="muted">
+            KernTeX needs a read-only API key. <button class="link" onclick={() => openUrl(NEW_KEY_URL)}>Create one on zotero.org</button>
+            (“Save Key”), then paste it here. Search terms and the key go to zotero.org only while Zotero isn't running on this device; the key stays on this device.
+          </p>
+          <div class="zrow">
+            <input class="input" type="password" placeholder="API key" autocomplete="off" spellcheck="false" bind:value={zKey}
+              onkeydown={(e) => e.key === "Enter" && zKey.trim() && void zConnect()} />
+            <button class="btn primary" disabled={!zKey.trim() || zConnecting} onclick={zConnect}>{zConnecting ? "Checking…" : "Connect"}</button>
+            <button class="btn" onclick={() => { zForm = false; zError = null; }}>Cancel</button>
+          </div>
+          {#if zError}<p class="error">{zError}</p>{/if}
+        </div>
+      {/if}
     </section>
 
     {#if !platform.mobile}
@@ -278,6 +325,37 @@
   .engines {
     font-size: 12px;
     margin: 8px 0 0;
+  }
+  .zform {
+    padding: 4px 0 8px;
+  }
+  .zform p {
+    margin: 0 0 8px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .zrow {
+    display: flex;
+    gap: 8px;
+  }
+  .zrow input {
+    flex: 1;
+    min-width: 0;
+  }
+  .zform .error {
+    color: var(--danger);
+    margin: 8px 0 0;
+  }
+  .link {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
   }
   footer {
     padding-top: 12px;

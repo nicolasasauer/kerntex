@@ -115,6 +115,10 @@ New entries go into the `.bib` file your document uses (`\addbibresource{…}`, 
 
 Everything stays on your computer: KernTeX talks to Zotero only through Zotero's local port (`127.0.0.1:23119`).
 
+### Without Zotero running — and on Android (optional)
+
+If Zotero isn't open on the device, KernTeX can use your **online Zotero library** instead (the one Zotero syncs to zotero.org). It's off until you connect it: *Settings → Zotero → Online library → Connect…*, create a read-only key on zotero.org (the link fills in the right options) and paste it. `\cite{` / `@` completion and *add cited references* then work with the online library whenever the local Zotero can't be reached; Zotero on the computer always comes first. The key is stored only on this device, and only search terms and the key are sent to zotero.org. Citation keys are the ones Zotero stores (its citation key field, or a key Better BibTeX pinned into *Extra*); other items get a key like `knuth1984texbook`.
+
 ## Use your own TeX distribution
 
 Prefer TeX Live or MiKTeX? Open **Settings → Default engine → latexmk** and pick pdfLaTeX, XeLaTeX or LuaLaTeX — or set it per project. Projects with a `latexmkrc` use latexmk automatically. If a package is missing, KernTeX shows the `tlmgr install …` command, a MiKTeX hint, or offers to switch that project to Tectonic.

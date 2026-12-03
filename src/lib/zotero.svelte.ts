@@ -9,14 +9,39 @@ import { toast, toastError, dismiss } from "./toasts.svelte";
 import { LINKS } from "./about";
 import { formatCitation, missingKeys } from "./latex/zoteroCite";
 import { appendEntries, bibHint, bibResources, chooseBib, usesBiblatex } from "./latex/bibFile";
-import type { FileNode, ZoteroFound } from "./types";
+import type { FileNode, ZoteroAccount, ZoteroFound } from "./types";
 
 export const zotero = $state({
   /** Zotero's citation picker is open (waiting for the user there). */
   picking: false,
   /** Entries are being added to a .bib file. */
   adding: false,
+  /** The connected zotero.org account (online library), if any. */
+  account: null as ZoteroAccount | null,
 });
+
+/** Where the key for the online library is made (read-only, no groups). */
+export const NEW_KEY_URL = "https://www.zotero.org/settings/keys/new?name=KernTeX&library_access=1&notes_access=0&write_access=0&all_groups=none";
+
+export async function loadZoteroAccount() {
+  zotero.account = await api.zoteroWebAccount().catch(() => null);
+}
+
+/** Checks the key with zotero.org and keeps it; throws an AppError if it doesn't work. */
+export async function connectZoteroWeb(apiKey: string) {
+  zotero.account = await api.zoteroWebConnect(apiKey);
+  quietUntil = 0;
+}
+
+export async function disconnectZoteroWeb() {
+  await api.zoteroWebDisconnect();
+  zotero.account = null;
+}
+
+/** Can citations be looked up at all here (desktop: local Zotero; anywhere: the online library)? */
+export function zoteroReachable(desktop: boolean): boolean {
+  return desktop || zotero.account != null;
+}
 
 const isTypstPath = (path: string | null) => /\.typ$/i.test(path ?? "");
 const howTo = { label: "How to", run: () => openUrl(LINKS.zotero) };
@@ -87,7 +112,7 @@ async function add(found: ZoteroFound[]) {
     // Typst reads either; BibLaTeX keeps more of what Zotero knows.
     const biblatex = typst || usesBiblatex(text);
     const target = chooseBib(main ? bibResources(text, main) : [], bibFiles(p.tree), main);
-    const entries = await api.zoteroExport(wanted.map((f) => ({ key: f.key, library: f.library })), biblatex);
+    const entries = await api.zoteroExport(wanted.map((f) => ({ key: f.key, library: f.library, item: f.item })), biblatex);
     if (!entries.trim()) return;
     if (!target.exists) {
       await api.createFile(p.root, target.path);

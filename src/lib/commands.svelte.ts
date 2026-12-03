@@ -10,7 +10,7 @@ import { LINKS, reportProblemUrl } from "./about";
 import { openSearchPanel } from "@codemirror/search";
 import { mcp, disconnectAgents } from "./mcp.svelte";
 import { platform, isCompact } from "./platform.svelte";
-import { zotero, citeFromZotero, addMissingCited } from "./zotero.svelte";
+import { zotero, citeFromZotero, addMissingCited, zoteroReachable } from "./zotero.svelte";
 
 export const ui = $state({
   palette: false,
@@ -114,7 +114,7 @@ export const commands: Command[] = [
   { id: "showInPdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
   { id: "find", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
   { id: "zoteroCite", title: "Insert citation from Zotero…", group: "Edit", when: () => desktop() && ws.active != null && /\.(tex|typ|ltx)$/i.test(ws.active) && !zotero.picking, run: () => citeFromZotero() },
-  { id: "zoteroAddCited", title: "Zotero: add cited references missing from the .bib", group: "Edit", when: () => desktop() && hasProject() && !zotero.adding, run: () => addMissingCited() },
+  { id: "zoteroAddCited", title: "Zotero: add cited references missing from the .bib", group: "Edit", when: () => zoteroReachable(desktop()) && hasProject() && !zotero.adding, run: () => addMissingCited() },
   { id: "spellFix", title: "Spelling: suggestions for the word at the cursor", group: "Edit", shortcut: "Mod+.", when: () => ws.active != null && settings.spellcheck, run: () => { if (!ws.editor?.spellMenuAtCursor()) toast({ kind: "info", source: "KernTeX", title: "No misspelled word at the cursor" }); } },
   { id: "toggleSpellcheck", title: "Toggle spell checking", group: "Preferences", run: () => (settings.spellcheck = !settings.spellcheck) },
   { id: "aiAssistants", when: desktop, title: "AI assistants: connect Claude, Cursor, VS Code (MCP)…", group: "AI", run: () => (mcp.dialog = true) },
