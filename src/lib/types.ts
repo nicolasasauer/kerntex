@@ -176,9 +176,32 @@ export interface ZoteroPick {
   suppressAuthor: boolean;
 }
 
+/** An item in the Zotero library (src-tauri/src/core/zotero_library.rs). */
+export interface ZoteroFound {
+  key: string;
+  title: string | null;
+  /** Family names (or an organisation's name). */
+  authors: string[];
+  year: string | null;
+  /** CSL type: "book", "article-journal" … */
+  kind: string;
+  /** The library in Zotero: "My Library", a group's name, or "zotero.org" (online library). */
+  library: string;
+  /** Online library only: the item's key on zotero.org. */
+  item?: string;
+}
+
+/** The connected zotero.org account (src-tauri/src/core/zotero_web.rs). */
+export interface ZoteroAccount {
+  username: string;
+  userId: number;
+}
+
 export interface ProjectRefs {
   labels: LabelRef[];
   citations: CiteRef[];
+  /** Keys cited in .tex / .typ files, each once. */
+  cited: string[];
 }
 
 export type Template =
