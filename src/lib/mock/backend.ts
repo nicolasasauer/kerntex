@@ -226,6 +226,13 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "read_binary":
       if (!files.has(a.path)) throw err(`Couldn't open “${a.path}”`);
       return (await fetch(a.path.endsWith(".pdf") ? samplePdfUrl : exampleImageUrl)).arrayBuffer();
+    case "zotero_pick":
+      // Stands in for the time spent in Zotero's picker.
+      await delay(1500);
+      return [
+        { citationKey: "knuth1984", locator: "12", label: "page", prefix: null, suffix: null, suppressAuthor: false },
+        { citationKey: "lamport1994", locator: null, label: null, prefix: null, suffix: null, suppressAuthor: false },
+      ];
     case "scan_refs": {
       const labels: { name: string; file: string; line: number }[] = [];
       const citations: CiteRef[] = [];

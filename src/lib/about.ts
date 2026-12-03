@@ -10,6 +10,7 @@ export const LINKS = {
   releases: `${REPO_URL}/releases`,
   privacy: `${REPO_URL}/blob/main/PRIVACY.md`,
   license: `${REPO_URL}/blob/main/LICENSE`,
+  zotero: `${REPO_URL}#cite-from-zotero`,
 };
 
 /** Third-party building blocks shown in the About dialog. */

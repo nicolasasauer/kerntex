@@ -57,6 +57,7 @@ pub fn run() {
             commands::import_files,
             commands::read_binary,
             commands::scan_refs,
+            commands::zotero_pick,
             commands::save_project_settings,
             commands::tex_root,
             commands::spell_check,

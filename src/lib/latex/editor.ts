@@ -291,6 +291,10 @@ export interface EditorController {
   applyText(path: string, text: string): boolean;
   /** Inserts at the cursor of the current file (on a fresh line) and selects nothing. */
   insertAtCursor(text: string): void;
+  /** Text of the cursor's line before and after the cursor (selection: around it). */
+  cursorContext(): { before: string; after: string };
+  /** Replaces the selection (or inserts at the cursor) inline, cursor after it. */
+  insertInline(text: string): void;
   /** 1-based line of the cursor in the current file. */
   cursorLine(): number;
   focus(): void;
@@ -454,6 +458,16 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
     setOptions(o) {
       lastOptions = { ...lastOptions, ...o };
       view.dispatch({ effects: optionEffects(lastOptions) });
+    },
+    cursorContext() {
+      const { from, to } = view.state.selection.main;
+      const line = view.state.doc.lineAt(from);
+      const end = view.state.doc.lineAt(to);
+      return { before: line.text.slice(0, from - line.from), after: end.text.slice(to - end.from) };
+    },
+    insertInline(text) {
+      view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: "input" });
+      view.focus();
     },
     cursorLine: () => view.state.doc.lineAt(view.state.selection.main.head).number,
     focus: () => view.focus(),
