@@ -6,6 +6,8 @@ import { api, toAppError } from "./api";
 import { ws } from "./workspace.svelte";
 import { settings } from "./settings.svelte";
 import { toast, toastError } from "./toasts.svelte";
+import { platform } from "./platform.svelte";
+import { needGitSignIn } from "./commands.svelte";
 import type { AppError, GitChange, GitPrompt, GitStatus } from "./types";
 
 export interface GitOp {
@@ -91,6 +93,11 @@ class GitState {
   /** Errors of a pull/push; a failed sign-in offers to try again. */
   #networkError(e: unknown, retry: () => void) {
     const err = toAppError(e);
+    // Android keeps the sign-ins itself: open them, then repeat the step.
+    if (err.code === "gitSignIn" && platform.managesGitLogins) {
+      const host = this.status?.remoteUrl?.match(/^https?:\/\/(?:[^@/]+@)?([^/:]+)/i)?.[1].toLowerCase() ?? null;
+      return needGitSignIn(host, retry);
+    }
     toastError(err, err.code === "gitSignIn" ? { label: "Sign in again", run: retry } : undefined);
   }
 

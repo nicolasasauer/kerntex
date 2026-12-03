@@ -33,6 +33,7 @@
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import { platform, viewport, isCompact, initPlatform } from "../lib/platform.svelte";
+  import { github } from "../lib/github.svelte";
   import { setSystemBarTheme, onIncoming, onSystemDark } from "../lib/device";
   import type { MobileView } from "../lib/commands.svelte";
 
@@ -133,6 +134,8 @@
 
   onMount(() => {
     initPlatform().then(async () => {
+      // A GitHub sign-in started before the app was closed may still wait for its confirmation.
+      if (platform.githubSignIn) void github.resume();
       if (!platform.mobile || !isTauri) return;
       onIncoming((zip) => void ws.importZipFromPath(zip));
       onSystemDark(setSystemDark);

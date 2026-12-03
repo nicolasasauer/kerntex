@@ -4,7 +4,7 @@
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
   ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
-  PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode,
+  PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode, GithubProgress,
 } from "./types";
 
 /** What the native menu bar shows: every command, grouped and enabled like in the palette. */
@@ -131,9 +131,10 @@ export const api = {
   gitLogins: () => call<GitLogin[]>("git_logins"),
   gitSaveLogin: (host: string, username: string, token: string) => call<GitLogin>("git_save_login", { host, username, token }),
   gitRemoveLogin: (host: string) => call<void>("git_remove_login", { host }),
-  /** Sign in with GitHub: get a code, then wait until it was confirmed in the browser. */
+  /** Sign in with GitHub: get a code, then ask now and then whether it was confirmed in the browser. */
   githubSignInStart: () => call<GithubUserCode>("github_sign_in_start"),
-  githubSignInWait: () => call<GitLogin>("github_sign_in_wait"),
+  githubSignInPending: () => call<GithubUserCode | null>("github_sign_in_pending"),
+  githubSignInPoll: () => call<GithubProgress>("github_sign_in_poll"),
   githubSignInCancel: () => call<void>("github_sign_in_cancel"),
   /** `data`: the file's content, base64-encoded (Android's IPC carries no binary bodies). */
   uploadFile: (root: string, dir: string, name: string, data: string) => call<string[]>("upload_file", { root, dir, name, data }),

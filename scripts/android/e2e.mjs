@@ -413,6 +413,24 @@ await step("git: sign-in store", async () => {
   return "saved and removed";
 });
 
+// Everything up to the user's confirmation in the browser: GitHub hands out a
+// code, the code is still there when asked again, and a poll gets through.
+await step("git: sign in with GitHub (until the code)", async () => {
+  const info = await invoke("platform_info");
+  if (!info.githubSignIn) throw new Error("not offered");
+  const code = await invoke("github_sign_in_start");
+  if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code.userCode) || !code.verificationUri.startsWith("https://github.com/login/device")) {
+    throw new Error("unexpected answer");
+  }
+  const pending = await invoke("github_sign_in_pending");
+  if (pending?.userCode !== code.userCode) throw new Error("the code wasn't kept");
+  const poll = await invoke("github_sign_in_poll");
+  if (poll.login || poll.offline) throw new Error(JSON.stringify({ login: !!poll.login, offline: poll.offline }));
+  await invoke("github_sign_in_cancel");
+  if (await invoke("github_sign_in_pending")) throw new Error("the code is still there after cancel");
+  return "code, pending, poll, cancel";
+});
+
 await step("git: clone over HTTPS", async () => {
   const dest = await invoke("git_clone", { url: "https://github.com/octocat/Hello-World.git" });
   const st = await invoke("git_status", { root: dest });

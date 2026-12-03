@@ -27,7 +27,15 @@ export const ui = $state({
   /** Android: clone dialog and Git sign-ins. */
   clone: false,
   gitAccounts: false,
+  /** The sign-ins were opened because Git needed one for `host`; `retry` runs once it is there. */
+  gitSignInFor: null as null | { host: string | null; retry: () => void },
 });
+
+/** Android: Git was refused for lack of a (working) sign-in. Opens the sign-ins and repeats the step afterwards. */
+export function needGitSignIn(host: string | null, retry: () => void) {
+  ui.gitSignInFor = { host, retry };
+  ui.gitAccounts = true;
+}
 
 export type MobileView = "files" | "editor" | "pdf" | "problems" | "git";
 
