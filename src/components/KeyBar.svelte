@@ -6,6 +6,7 @@
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import { undo, redo, indentMore } from "@codemirror/commands";
+  import { acceptCompletion } from "@codemirror/autocomplete";
   import { ws } from "../lib/workspace.svelte";
 
   const typst = $derived(/\.typ$/i.test(ws.active ?? ""));
@@ -36,6 +37,9 @@
     view.focus();
   }
 
+  /** The Tab key phone keyboards don't have: takes the highlighted suggestion while the list is open, indents otherwise. */
+  const tab = (view: NonNullable<typeof ws.editor>["view"]) => acceptCompletion(view) || indentMore(view);
+
   function move(delta: number) {
     const view = ws.editor?.view;
     if (!view) return;
@@ -51,7 +55,7 @@
 <div class="keybar" role="toolbar" aria-label="Extra keys">
   <button class="k icon" onpointerdown={keep} onclick={() => run(undo)} aria-label="Undo"><Undo2 size={17} /></button>
   <button class="k icon" onpointerdown={keep} onclick={() => run(redo)} aria-label="Redo"><Redo2 size={17} /></button>
-  <button class="k" onpointerdown={keep} onclick={() => run(indentMore)} aria-label="Indent">⇥</button>
+  <button class="k" onpointerdown={keep} onclick={() => run(tab)} aria-label="Accept suggestion or indent">⇥</button>
   <button class="k icon" onpointerdown={keep} onclick={() => move(-1)} aria-label="Cursor left"><ArrowLeft size={17} /></button>
   <button class="k icon" onpointerdown={keep} onclick={() => move(1)} aria-label="Cursor right"><ArrowRight size={17} /></button>
   <span class="sep" aria-hidden="true"></span>

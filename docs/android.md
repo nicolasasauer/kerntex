@@ -23,7 +23,7 @@ download from Files, Gmail or Drive) imports it as a project; the system fonts
 (Roboto, Noto …) work in Typst (`#set text(font: "Roboto")`) and LaTeX
 (`\setmainfont{Roboto}`); pinch to zoom the PDF; open files are saved
 whenever the app leaves the screen; a key bar above the keyboard (`\ { } $ [ ] _ ^ & % …`, undo,
-redo, indent, cursor keys), the back button closes dialogs and panels, then the
+redo, ⇥ to take a suggestion or indent, cursor keys), the back button closes dialogs and panels, then the
 project, and the status/navigation bars follow the app's theme.
 
 ## How Tectonic and Git run on Android
