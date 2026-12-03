@@ -114,7 +114,7 @@
         spellMenu,
         showInPdf: (path, line) => ws.showInPdf(path, line),
       },
-      { fontSize: settings.fontSize, wrap: settings.wrap, onSave: () => ws.save() },
+      { fontSize: settings.fontSize, wrap: settings.wrap, completionAccept: settings.completionAccept, onSave: () => ws.save() },
     );
     ws.editor = editor;
     // Tabs may have been opened before the editor mounted.
@@ -127,7 +127,7 @@
   });
 
   $effect(() => {
-    ws.editor?.setOptions({ fontSize: settings.fontSize, wrap: settings.wrap });
+    ws.editor?.setOptions({ fontSize: settings.fontSize, wrap: settings.wrap, completionAccept: settings.completionAccept });
   });
 
   function name(path: string) {

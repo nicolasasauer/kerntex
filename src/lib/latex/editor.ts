@@ -1,7 +1,7 @@
 // CodeMirror 6 setup for LaTeX. One EditorView; each open file keeps its own
 // EditorState (so undo history survives tab switches).
 
-import { EditorState, Compartment, StateEffect, Transaction, type Extension } from "@codemirror/state";
+import { EditorState, Compartment, Prec, StateEffect, Transaction, type Extension } from "@codemirror/state";
 import {
   EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection,
   dropCursor, rectangularSelection, highlightSpecialChars, hoverTooltip,
@@ -10,7 +10,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } 
 import { StreamLanguage, bracketMatching, syntaxHighlighting, HighlightStyle, indentOnInput, foldGutter, foldKeymap } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
-import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippetCompletion, type CompletionContext, type Completion } from "@codemirror/autocomplete";
+import { autocompletion, acceptCompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippetCompletion, type CompletionContext, type Completion } from "@codemirror/autocomplete";
 import { linter, lintGutter, forceLinting, type Diagnostic as CmDiagnostic } from "@codemirror/lint";
 import { tags as t } from "@lezer/highlight";
 import { COMMANDS, ENVIRONMENTS, ENV_BODY, TYPST_FUNCTIONS } from "./completions";
@@ -281,7 +281,7 @@ export interface EditorController {
   refreshSpelling(): void;
   /** Opens the suggestions for the misspelled word at the cursor; false if there is none. */
   spellMenuAtCursor(): boolean;
-  setOptions(o: { fontSize: number; wrap: boolean }): void;
+  setOptions(o: Partial<EditorOptions>): void;
   insertAt(path: string, pos: number, insert: string): void;
   /**
    * Replaces the text of an open file with `text` as one undoable step that
@@ -297,11 +297,35 @@ export interface EditorController {
   destroy(): void;
 }
 
-export function createEditor(parent: HTMLElement, host: EditorHost, opts: { fontSize: number; wrap: boolean; onSave: () => void }): EditorController {
+/** Which key takes the highlighted suggestion. */
+export type CompletionAccept = "tab" | "enter" | "both";
+
+export interface EditorOptions {
+  fontSize: number;
+  wrap: boolean;
+  completionAccept: CompletionAccept;
+}
+
+/**
+ * The completion keys, with the accept key(s) chosen by the user. Precedence
+ * is highest, so while the list is open Tab takes the suggestion instead of
+ * indenting or jumping to the next snippet field (the snippet keymap is added
+ * later at the same precedence, so it comes after this one). When the list is
+ * closed, acceptCompletion does nothing and Tab / Enter work as usual.
+ */
+function completionKeys(accept: CompletionAccept): Extension {
+  const keys = completionKeymap.filter((b) => b.key !== "Enter");
+  if (accept !== "enter") keys.push({ key: "Tab", run: acceptCompletion });
+  if (accept !== "tab") keys.push({ key: "Enter", run: acceptCompletion });
+  return Prec.highest(keymap.of(keys));
+}
+
+export function createEditor(parent: HTMLElement, host: EditorHost, opts: EditorOptions & { onSave: () => void }): EditorController {
   const states = new Map<string, EditorState>();
   let current = "";
   const wrapC = new Compartment();
   const fontC = new Compartment();
+  const acceptC = new Compartment();
   const fontTheme = (px: number) => EditorView.theme({ ".cm-scroller": { fontSize: `${px}px` } });
 
   const extensions = (path: string): Extension[] => [
@@ -309,14 +333,15 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: { font
     EditorState.allowMultipleSelections.of(true), indentOnInput(), bracketMatching(), closeBrackets(), rectangularSelection(),
     highlightActiveLine(), highlightSelectionMatches(), search({ top: true }),
     isTypst(path) ? typstLang : latex, syntaxHighlighting(highlight), baseTheme,
-    autocompletion({ override: [isTypst(path) ? typstCompletions(host) : latexCompletions(host)], icons: false, activateOnTyping: true }),
+    autocompletion({ override: [isTypst(path) ? typstCompletions(host) : latexCompletions(host)], icons: false, activateOnTyping: true, defaultKeymap: false }),
+    acceptC.of(completionKeys(opts.completionAccept)),
     latexLinter(host, () => current), lintGutter(), packageHover, syncClick(host, () => current),
     /\.(tex|ltx)$/i.test(path) ? spellChecking(host, () => current) : [],
     wrapC.of(opts.wrap ? EditorView.lineWrapping : []),
     fontC.of(fontTheme(opts.fontSize)),
     keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => { opts.onSave(); return true; } },
-      ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab,
+      ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab,
     ]),
     EditorView.updateListener.of((u) => {
       if (u.docChanged) host.onChange(current, u.state.doc.toString());
@@ -324,10 +349,15 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: { font
   ];
 
   const view = new EditorView({ parent, state: EditorState.create({ doc: "", extensions: extensions("") }) });
-  let lastOptions = { ...opts };
+  let lastOptions: EditorOptions = { fontSize: opts.fontSize, wrap: opts.wrap, completionAccept: opts.completionAccept };
+  const optionEffects = (o: EditorOptions) => [
+    wrapC.reconfigure(o.wrap ? EditorView.lineWrapping : []),
+    fontC.reconfigure(fontTheme(o.fontSize)),
+    acceptC.reconfigure(completionKeys(o.completionAccept)),
+  ];
 
   function syncOptions(state: EditorState): EditorState {
-    return state.update({ effects: [wrapC.reconfigure(lastOptions.wrap ? EditorView.lineWrapping : []), fontC.reconfigure(fontTheme(lastOptions.fontSize))] }).state;
+    return state.update({ effects: optionEffects(lastOptions) }).state;
   }
 
   return {
@@ -423,7 +453,7 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: { font
     spellMenuAtCursor: () => spellMenuAtCursor(view, host),
     setOptions(o) {
       lastOptions = { ...lastOptions, ...o };
-      view.dispatch({ effects: [wrapC.reconfigure(o.wrap ? EditorView.lineWrapping : []), fontC.reconfigure(fontTheme(o.fontSize))] });
+      view.dispatch({ effects: optionEffects(lastOptions) });
     },
     cursorLine: () => view.state.doc.lineAt(view.state.selection.main.head).number,
     focus: () => view.focus(),

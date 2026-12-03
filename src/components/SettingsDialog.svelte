@@ -46,6 +46,14 @@
         <input id="wrap" type="checkbox" class="switch" bind:checked={settings.wrap} />
       </div>
       <div class="row">
+        <label for="acc">Accept suggestion with <small>With Tab, Enter always starts a new line</small></label>
+        <select id="acc" class="input" bind:value={settings.completionAccept}>
+          <option value="tab">Tab</option>
+          <option value="enter">Enter</option>
+          <option value="both">Tab or Enter</option>
+        </select>
+      </div>
+      <div class="row">
         <label for="spell">Check spelling <small>German and English, in LaTeX files</small></label>
         <input id="spell" type="checkbox" class="switch" bind:checked={settings.spellcheck} />
       </div>
