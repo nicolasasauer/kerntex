@@ -107,7 +107,7 @@ if ! stamp curl; then
   done_ curl
 fi
 
-if ! stamp git-2.47.1-16k || [ ! -x "$WORK/git-2.47.1/git-remote-http" ]; then
+if ! stamp git-2.47.1-16k-nogecos || [ ! -x "$WORK/git-2.47.1/git-remote-http" ]; then
 unpack git-2.47.1.tar.xz git-2.47.1
 (
   cd "$WORK/git-2.47.1"
@@ -126,6 +126,9 @@ H
   grep -q 'DSHELL_PATH=."/system/bin/sh' Makefile || { echo "couldn't patch SHELL_PATH" >&2; exit 1; }
   # Bionic (API 24) has no iconv, no gettext, no -lpthread/-lrt and a regex
   # without REG_STARTEND; hooks and aliases run through Android's shell.
+  # Bionic's passwd entries have no real name (pw_gecos is NULL on 64 bit).
+  # Git reads it for the default identity, which every clone needs for the
+  # reflog: without NO_GECOS_IN_PWENT it crashes unless user.name is set.
   make -j"$JOBS" \
     CC="$CC_" AR="$AR_" \
     CFLAGS="-O2 -fPIC -I$PREFIX/include -include $WORK/git-2.47.1/android-compat.h" LDFLAGS="-L$PREFIX/lib -static-libgcc -Wl,-z,max-page-size=16384" \
@@ -133,13 +136,13 @@ H
     prefix=/kerntex gitexecdir=/kerntex/libexec/git-core \
     NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_PERL=YesPlease NO_PYTHON=YesPlease \
     NO_ICONV=YesPlease NO_EXPAT=YesPlease NO_REGEX=NeedsStartEnd NO_INSTALL_HARDLINKS=YesPlease \
-    NO_OPENSSL=YesPlease NO_GITWEB=YesPlease \
+    NO_OPENSSL=YesPlease NO_GITWEB=YesPlease NO_GECOS_IN_PWENT=YesPlease \
     PTHREAD_LIBS= NEEDS_LIBRT= HAVE_SYNC_FILE_RANGE= \
     CURLDIR="$PREFIX" CURL_CONFIG=/bin/false \
     CURL_LDFLAGS="-lcurl -lssl -lcrypto -lz" \
     git git-remote-http >/dev/null
 )
-done_ git-2.47.1-16k
+done_ git-2.47.1-16k-nogecos
 fi
 
 cp "$WORK/git-2.47.1/git" "$OUT/$ABI/libgit.so"
