@@ -20,6 +20,10 @@ pub const CAYW_URL: &str = "http://127.0.0.1:23119/better-bibtex/cayw";
 const PICK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// `AppError::code` when Zotero (with Better BibTeX) can't be reached on this
+/// computer, so the online library may stand in.
+pub const UNAVAILABLE: &str = "zoteroUnavailable";
+
 const BBT_URL: &str = "https://retorque.re/zotero-better-bibtex/installation/";
 
 /// One reference picked in Zotero, with what the user typed next to it.
@@ -70,7 +74,8 @@ pub(super) fn text(result: std::result::Result<ureq::Response, ureq::Error>) -> 
         // Zotero answers 404 for endpoints nobody registered: Zotero runs, Better BibTeX doesn't.
         Err(ureq::Error::Status(404, _)) => Err(AppError::new(ErrorSource::Zotero, "Better BibTeX isn't installed in Zotero")
             .detail("Zotero is running, but doesn't offer what the Better BibTeX add-on adds to it.")
-            .hint(format!("Install Better BibTeX ({BBT_URL}), restart Zotero and try again."))),
+            .hint(format!("Install Better BibTeX ({BBT_URL}), restart Zotero and try again."))
+            .code(UNAVAILABLE)),
         Err(ureq::Error::Status(code, r)) => {
             let body = r.into_string().unwrap_or_default();
             Err(AppError::new(ErrorSource::Zotero, "Zotero refused the request")
@@ -80,7 +85,8 @@ pub(super) fn text(result: std::result::Result<ureq::Response, ureq::Error>) -> 
         Err(ureq::Error::Transport(t)) if t.kind() == ureq::ErrorKind::ConnectionFailed => {
             Err(AppError::new(ErrorSource::Zotero, "Zotero isn't running")
                 .detail(t.to_string())
-                .hint("Start Zotero (with the Better BibTeX add-on), then try again."))
+                .hint("Start Zotero (with the Better BibTeX add-on), then try again.")
+                .code(UNAVAILABLE))
         }
         Err(e) => Err(AppError::new(ErrorSource::Zotero, "Lost the connection to Zotero")
             .detail(e.to_string())

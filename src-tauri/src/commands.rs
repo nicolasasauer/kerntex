@@ -19,7 +19,8 @@ use crate::core::templates::{self, Template};
 use crate::core::typst_sync;
 use crate::core::watch::{self, ProjectWatcher};
 use crate::core::zotero;
-use crate::core::zotero_library::{self, Found, Wanted};
+use crate::core::zotero_library::{Found, Wanted};
+use crate::core::zotero_web;
 use crate::mcp::{self, Hub};
 #[cfg(desktop)]
 use std::collections::HashMap;
@@ -185,22 +186,58 @@ pub async fn zotero_pick() -> Result<Vec<zotero::Pick>> {
     blocking(zotero::pick).await
 }
 
-/// Searches the Zotero library (title, creator, year, citation key).
+fn zotero_web_file(app: &AppHandle) -> Result<PathBuf> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| AppError::new(ErrorSource::App, "No folder for KernTeX's data").detail(e.to_string()))?;
+    Ok(dir.join("zotero-web.json"))
+}
+
+fn zotero_account(app: &AppHandle) -> Option<zotero_web::Account> {
+    zotero_web::load(&zotero_web_file(app).ok()?)
+}
+
+/// Searches the Zotero library (title, creator, year, citation key): the
+/// local Zotero, else the online library if connected.
 #[tauri::command]
-pub async fn zotero_search(query: String) -> Result<Vec<Found>> {
-    blocking(move || zotero_library::search(&query)).await
+pub async fn zotero_search(app: AppHandle, query: String) -> Result<Vec<Found>> {
+    let account = zotero_account(&app);
+    blocking(move || zotero_web::search_anywhere(account.as_ref(), &query)).await
 }
 
 /// The Zotero items behind these citation keys (unknown keys are left out).
 #[tauri::command]
-pub async fn zotero_resolve(keys: Vec<String>) -> Result<Vec<Found>> {
-    blocking(move || zotero_library::resolve(&keys)).await
+pub async fn zotero_resolve(app: AppHandle, keys: Vec<String>) -> Result<Vec<Found>> {
+    let account = zotero_account(&app);
+    blocking(move || zotero_web::resolve_anywhere(account.as_ref(), &keys)).await
 }
 
-/// `.bib` text for these entries, written by Better BibTeX.
+/// `.bib` text for these entries (Better BibTeX locally, zotero.org online).
 #[tauri::command]
-pub async fn zotero_export(wanted: Vec<Wanted>, biblatex: bool) -> Result<String> {
-    blocking(move || zotero_library::export(&wanted, biblatex)).await
+pub async fn zotero_export(app: AppHandle, wanted: Vec<Wanted>, biblatex: bool) -> Result<String> {
+    let account = zotero_account(&app);
+    blocking(move || zotero_web::export_anywhere(account.as_ref(), &wanted, biblatex)).await
+}
+
+/// The connected zotero.org account, if any (never the key).
+#[tauri::command]
+pub fn zotero_web_account(app: AppHandle) -> Option<zotero_web::AccountInfo> {
+    zotero_account(&app).map(|a| a.info())
+}
+
+/// Checks an API key with zotero.org and saves it.
+#[tauri::command]
+pub async fn zotero_web_connect(app: AppHandle, api_key: String) -> Result<zotero_web::AccountInfo> {
+    let file = zotero_web_file(&app)?;
+    blocking(move || zotero_web::connect(&file, &api_key)).await
+}
+
+/// Forgets the API key.
+#[tauri::command]
+pub async fn zotero_web_disconnect(app: AppHandle) -> Result<()> {
+    let file = zotero_web_file(&app)?;
+    blocking(move || zotero_web::disconnect(&file)).await
 }
 
 #[tauri::command]

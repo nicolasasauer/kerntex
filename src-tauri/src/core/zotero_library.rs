@@ -32,8 +32,12 @@ pub struct Found {
     pub year: Option<String>,
     /// CSL type: `book`, `article-journal` …
     pub kind: String,
-    /// Where the item is: the library's name in Zotero ("My Library", a group).
+    /// Where the item is: the library's name in Zotero ("My Library", a group),
+    /// or [`super::zotero_web::LIBRARY`] for the online library.
     pub library: String,
+    /// The item's key in the online library (zotero.org) only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
 }
 
 /// Items matching `query` like Zotero's search box (title, creator, year),
@@ -101,6 +105,9 @@ pub fn resolve_at(url: &str, keys: &[String]) -> Result<Vec<Found>> {
 pub struct Wanted {
     pub key: String,
     pub library: String,
+    /// The online item ([`Found::item`]).
+    #[serde(default)]
+    pub item: Option<String>,
 }
 
 /// The entries as `.bib` text, written by Better BibTeX (`biblatex`: Better
@@ -176,6 +183,7 @@ fn from_csl(item: &Value) -> Option<Found> {
         year,
         kind: item["type"].as_str().unwrap_or("document").to_string(),
         library: item["library"].as_str().unwrap_or("My Library").to_string(),
+        item: None,
     })
 }
 
@@ -236,7 +244,8 @@ mod tests {
                     authors: vec!["Knuth".into()],
                     year: Some("1984".into()),
                     kind: "book".into(),
-                    library: "My Library".into()
+                    library: "My Library".into(),
+                    item: None
                 },
                 Found {
                     key: "iso216".into(),
@@ -244,7 +253,8 @@ mod tests {
                     authors: vec!["ISO".into()],
                     year: Some("2007".into()),
                     kind: "standard".into(),
-                    library: "Lab group".into()
+                    library: "Lab group".into(),
+                    item: None
                 },
             ]
         );
@@ -273,9 +283,9 @@ mod tests {
             r#"{"jsonrpc":"2.0","result":"@book{knuth84,\n}\n","id":1}"#.into(),
         ]);
         let wanted = [
-            Wanted { key: "knuth84".into(), library: "My Library".into() },
-            Wanted { key: "iso216".into(), library: "Lab group".into() },
-            Wanted { key: "knuth84".into(), library: "My Library".into() },
+            Wanted { key: "knuth84".into(), library: "My Library".into(), item: None },
+            Wanted { key: "iso216".into(), library: "Lab group".into(), item: None },
+            Wanted { key: "knuth84".into(), library: "My Library".into(), item: None },
         ];
         let bib = export_at(&url, &wanted, true).unwrap();
         assert_eq!(bib, "@standard{iso216,\n}\n\n@book{knuth84,\n}");
@@ -286,7 +296,7 @@ mod tests {
     #[test]
     fn reports_zotero_errors() {
         let (url, _r) = serve(vec![r#"{"jsonrpc":"2.0","error":{"code":-32602,"message":"not found: nope"},"id":null}"#.into()]);
-        let e = export_at(&url, &[Wanted { key: "nope".into(), library: "My Library".into() }], false).unwrap_err();
+        let e = export_at(&url, &[Wanted { key: "nope".into(), library: "My Library".into(), item: None }], false).unwrap_err();
         assert_eq!(e.source, ErrorSource::Zotero);
         assert!(e.detail.unwrap().contains("not found: nope"));
     }

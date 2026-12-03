@@ -25,3 +25,4 @@ pub mod typst_sync;
 pub mod watch;
 pub mod zotero;
 pub mod zotero_library;
+pub mod zotero_web;

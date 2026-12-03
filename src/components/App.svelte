@@ -21,6 +21,7 @@
   import McpDialog from "./McpDialog.svelte";
   import GitSignInDialog from "./GitSignInDialog.svelte";
   import { mcp, initMcp } from "../lib/mcp.svelte";
+  import { loadZoteroAccount } from "../lib/zotero.svelte";
   import Toasts from "./Toasts.svelte";
   import Splitter from "./Splitter.svelte";
   import MobileStart from "./MobileStart.svelte";
@@ -133,6 +134,7 @@
   });
 
   onMount(() => {
+    void loadZoteroAccount();
     initPlatform().then(async () => {
       // A GitHub sign-in started before the app was closed may still wait for its confirmation.
       if (platform.githubSignIn) void github.resume();
