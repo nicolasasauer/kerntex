@@ -39,6 +39,8 @@ const defaults = {
   zoteroSearch: true,
   /** Cited Zotero entries missing from the project's .bib are added to it. */
   zoteroAutoBib: true,
+  /** Ask the Git remote for new commits in the background (fetch only, never changes files). */
+  autoFetch: true,
   /** Native menu bar (File / Edit / View …) in the desktop app. */
   menuBar: true,
   layout: { tree: 240, pdf: 0.45, problems: 200, treeOpen: true, pdfOpen: true, problemsOpen: false, side: "files" as "files" | "git" },

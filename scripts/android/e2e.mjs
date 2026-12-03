@@ -391,9 +391,24 @@ await step("git: bundled git runs", async () => {
   return st.gitVersion;
 });
 
+// Before any name and email are set, as on a fresh install: Git then makes up
+// an identity for the reflog (it used to crash doing so).
+await step("git: clone over HTTPS", async () => {
+  const dest = await invoke("git_clone", { url: "https://github.com/octocat/Hello-World.git" });
+  const st = await invoke("git_status", { root: dest });
+  if (!st.repo || !st.hasCommits) throw new Error(JSON.stringify(st).slice(0, 300));
+  return `${st.branch} @ ${st.lastCommit?.hash}`;
+});
+
 await step("git: init, identity, commit", async () => {
   const rootDir = `${P}/e2e-typst-basic`;
   await invoke("git_init", { root: rootDir });
+  // Without a name and email a commit must ask for them, not crash or invent them.
+  const refused = await invoke("git_commit", { root: rootDir, message: "No identity yet" }).then(
+    () => "committed",
+    (e) => String(e?.message ?? e),
+  );
+  if (!/name and email/i.test(refused)) throw new Error(`commit without identity: ${refused}`);
   await invoke("git_set_identity", { root: rootDir, name: "KernTeX Test", email: "test@example.com" });
   const msg = await invoke("git_suggest_message", { root: rootDir });
   const c = await invoke("git_commit", { root: rootDir, message: msg || "Initial commit" });
@@ -429,13 +444,6 @@ await step("git: sign in with GitHub (until the code)", async () => {
   await invoke("github_sign_in_cancel");
   if (await invoke("github_sign_in_pending")) throw new Error("the code is still there after cancel");
   return "code, pending, poll, cancel";
-});
-
-await step("git: clone over HTTPS", async () => {
-  const dest = await invoke("git_clone", { url: "https://github.com/octocat/Hello-World.git" });
-  const st = await invoke("git_status", { root: dest });
-  if (!st.repo || !st.hasCommits) throw new Error(JSON.stringify(st).slice(0, 300));
-  return `${st.branch} @ ${st.lastCommit?.hash}`;
 });
 
 await step("projects list and delete", async () => {

@@ -8,6 +8,8 @@
 
   // Push / pull in progress: dots flow along the branch (up = out, down = in).
   const flow = $derived(git.op?.direction ?? null);
+  /** Commits on the remote not pulled yet (known from the last background check). */
+  const behind = $derived(git.status?.repo && !git.status.merging ? git.status.behind : 0);
 
   // More changed files than before: the badge hops once and the branch tip lights up.
   // Not on the first status of a project, and not when the number goes down.
@@ -42,6 +44,9 @@
     <span class="label">Git</span>
     {#if git.changeCount > 0}
       {#key pop}<span class="badge" class:pop={pop > 0} aria-label="{git.changeCount} changes">{git.changeCount > 99 ? "99+" : git.changeCount}</span>{/key}
+    {/if}
+    {#if behind > 0}
+      <span class="badge incoming" title="{behind} new commit{behind === 1 ? '' : 's'} on {git.status?.upstream} — pull to get {behind === 1 ? 'it' : 'them'}" aria-label="{behind} new commit{behind === 1 ? '' : 's'} to pull">↓{behind > 99 ? "99+" : behind}</span>
     {/if}
   </button>
 </div>
@@ -152,5 +157,9 @@
     line-height: 16px;
     text-align: center;
     letter-spacing: 0;
+  }
+  .badge.incoming {
+    background: var(--accent);
+    color: var(--on-accent);
   }
 </style>

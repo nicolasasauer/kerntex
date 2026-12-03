@@ -127,6 +127,10 @@ export const api = {
   gitSetRemote: (root: string, url: string) => call<void>("git_set_remote", { root, url }),
   gitSetIdentity: (root: string, name: string, email: string) => call<void>("git_set_identity", { root, name, email }),
   gitAbortMerge: (root: string) => call<void>("git_abort_merge", { root }),
+  /** Asks the remote what's new; `quiet`: never asks for a sign-in (background check). */
+  gitFetch: (root: string, quiet: boolean) => call<GitStatus>("git_fetch", { root, quiet }),
+  /** Settles a conflicted file with the chosen text; `null` deletes it. */
+  gitResolveConflict: (root: string, path: string, content: string | null) => call<void>("git_resolve_conflict", { root, path, content }),
   onGitProgress: async (cb: (p: GitProgress) => void) => (await load()).listen("git://progress", (p) => cb(p as GitProgress)),
   /** Git needs a username / password or token that no credential helper had. */
   onGitAskpass: async (cb: (p: GitPrompt) => void) => (await load()).listen("git://askpass", (p) => cb(p as GitPrompt)),

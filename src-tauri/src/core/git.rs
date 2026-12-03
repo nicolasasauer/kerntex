@@ -63,6 +63,20 @@ pub struct GitChange {
     /// Previous path of a rename.
     pub old_path: Option<String>,
     pub kind: ChangeKind,
+    /// A conflict where one side deleted the file and the other changed it:
+    /// there's no text to merge, only “keep it” or “delete it”.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted_by: Option<DeletedBy>,
+}
+
+/// Who deleted a file the other side changed. In a pull, “you” are the local
+/// branch and the remote is the branch pulled in.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DeletedBy {
+    You,
+    Remote,
+    Both,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -223,7 +237,7 @@ fn try_run(root: &Path, args: &[&str]) -> Option<String> {
 
 /// Turns Git's message into: what happened, and how to fix it.
 fn explain(action: &str, stderr: &str, stdout: &str) -> AppError {
-    let all = format!("{stderr}\n{stdout}");
+    let all = format!("{}\n{stdout}", without_progress(stderr));
     let low = all.to_lowercase();
     let detail = tail(all.trim(), 1200);
     let e = |title: &str, hint: &str| AppError::new(ErrorSource::Git, title).detail(detail.clone()).hint(hint);
@@ -330,6 +344,33 @@ fn capitalize(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// Git's messages without the progress updates it writes over each other
+/// (`Receiving objects:  45%\rReceiving objects:  46%\r…`): of each line only
+/// its last state stays. Otherwise a download's progress pushes the actual
+/// error out of the part that is shown.
+fn without_progress(stderr: &str) -> String {
+    let lines = stderr.lines().filter_map(|l| l.rsplit('\r').map(str::trim_end).find(|part| !part.trim().is_empty()));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// How a `git` that failed without a word ended, for the error's detail.
+fn ended(status: &Option<std::io::Result<std::process::ExitStatus>>) -> String {
+    match status {
+        Some(Ok(s)) => {
+            #[cfg(unix)]
+            if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(s) {
+                return format!("(git was ended by signal {signal})");
+            }
+            match s.code() {
+                Some(code) => format!("(git ended with exit code {code})"),
+                None => "(git ended abnormally)".into(),
+            }
+        }
+        Some(Err(e)) => format!("(couldn't wait for git: {e})"),
+        None => "(the git process was gone)".into(),
+    }
+}
+
 fn tail(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
@@ -382,6 +423,13 @@ pub fn status(root: &Path) -> Result<GitStatus> {
     let raw =
         run(root, "read the status", &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--", ".", EXCLUDE_BUILD])?;
     parse_status(&raw, &prefix, &mut st);
+    // Git calls a file conflicted until it's staged. Once the user removed the
+    // markers by hand and saved, it's resolved: `commit` stages it.
+    for c in st.changes.iter_mut().filter(|c| c.kind == ChangeKind::Conflicted && c.deleted_by.is_none()) {
+        if project::read_text(root, &c.path).is_ok_and(|t| !has_conflict_markers(&t)) {
+            c.kind = ChangeKind::Modified;
+        }
+    }
 
     let remotes = try_run(root, &["remote", "-v"]).unwrap_or_default();
     let remotes = parse_remotes(&remotes);
@@ -469,7 +517,7 @@ fn parse_status(raw: &str, prefix: &str, st: &mut GitStatus) {
                 // XY sub mH mI mW hH hI path
                 let f: Vec<&str> = rest.splitn(8, ' ').collect();
                 if f.len() == 8 {
-                    st.changes.push(GitChange { path: strip(prefix, f[7]), old_path: None, kind: kind_of(f[0]) });
+                    st.changes.push(GitChange { path: strip(prefix, f[7]), old_path: None, kind: kind_of(f[0]), deleted_by: None });
                 }
             }
             "2" => {
@@ -481,6 +529,7 @@ fn parse_status(raw: &str, prefix: &str, st: &mut GitStatus) {
                         path: strip(prefix, f[8]),
                         old_path: orig.map(|o| strip(prefix, o)),
                         kind: ChangeKind::Renamed,
+                        deleted_by: None,
                     });
                 }
             }
@@ -488,10 +537,16 @@ fn parse_status(raw: &str, prefix: &str, st: &mut GitStatus) {
                 // XY sub m1 m2 m3 mW h1 h2 h3 path
                 let f: Vec<&str> = rest.splitn(10, ' ').collect();
                 if f.len() == 10 {
-                    st.changes.push(GitChange { path: strip(prefix, f[9]), old_path: None, kind: ChangeKind::Conflicted });
+                    let deleted_by = match f[0] {
+                        "DU" => Some(DeletedBy::You),
+                        "UD" => Some(DeletedBy::Remote),
+                        "DD" => Some(DeletedBy::Both),
+                        _ => None,
+                    };
+                    st.changes.push(GitChange { path: strip(prefix, f[9]), old_path: None, kind: ChangeKind::Conflicted, deleted_by });
                 }
             }
-            "?" => st.changes.push(GitChange { path: strip(prefix, rest), old_path: None, kind: ChangeKind::Untracked }),
+            "?" => st.changes.push(GitChange { path: strip(prefix, rest), old_path: None, kind: ChangeKind::Untracked, deleted_by: None }),
             _ => {}
         }
     }
@@ -842,6 +897,108 @@ pub fn abort_merge(root: &Path) -> Result<()> {
     run(root, "abort the merge", &["merge", "--abort"]).map(|_| ())
 }
 
+/// A line Git writes around a conflict: `<<<<<<< HEAD`, `=======`, `>>>>>>> origin/main`.
+fn has_conflict_markers(text: &str) -> bool {
+    let mut open = false;
+    for line in text.lines() {
+        if line.starts_with("<<<<<<<") {
+            open = true;
+        } else if open && line.starts_with(">>>>>>>") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Settles one conflicted file: writes the chosen `content`, or deletes the
+/// file when it's `None`, and marks the conflict as resolved (stages it).
+pub fn resolve_conflict(root: &Path, path: &str, content: Option<&str>) -> Result<()> {
+    let abs = project::resolve(root, path)?;
+    match content {
+        Some(text) => project::write_text(root, path, text)?,
+        None if abs.exists() => std::fs::remove_file(&abs).map_err(|e| AppError::io("delete", &abs, e))?,
+        None => {}
+    }
+    run(root, "mark the conflict as resolved", &["add", "-A", "--", path]).map(|_| ())
+}
+
+// ---------- Checking the remote ----------
+
+/// How long a background check may take before it gives up.
+const QUIET_FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Asks the remote what's new (`git fetch`) without touching any file, then
+/// returns the status: `behind` counts the commits a pull would bring.
+///
+/// `ask` = `None` is the background check. It never asks for a sign-in — no
+/// KernTeX prompt, no Credential Manager window, no SSH passphrase — and gives
+/// up after a minute; without a saved sign-in it fails with [`SIGN_IN`]. With
+/// `ask` it works like pull: progress, cancel, sign-in prompts.
+pub fn fetch(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress), ask: Option<&Ask>) -> Result<GitStatus> {
+    let st = status(root)?;
+    // Without an upstream there's nothing to compare with.
+    if !st.repo || st.upstream.is_none() {
+        return Ok(st);
+    }
+    match ask {
+        Some(ask) => run_network(root, "fetch", &["fetch", "--progress"], cancel, progress, ask)?,
+        None => quiet_fetch(root)?,
+    }
+    status(root)
+}
+
+fn quiet_fetch(root: &Path) -> Result<()> {
+    let mut c = command(root)?;
+    // Every way Git or a helper could ask the user is switched off.
+    c.env("GCM_INTERACTIVE", "never").env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS").env("SSH_ASKPASS_REQUIRE", "never");
+    let own_ssh = std::env::var_os("GIT_SSH_COMMAND").is_some()
+        || std::env::var_os("GIT_SSH").is_some()
+        || try_run(root, &["config", "--get", "core.sshCommand"]).is_some();
+    if !own_ssh {
+        c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    c.args([
+        "-c",
+        "credential.interactive=never",
+        "-c",
+        "core.askPass=",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
+        "fetch",
+        "--quiet",
+    ])
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| AppError::new(ErrorSource::Git, "Couldn't start Git").detail(e.to_string()))?;
+    let mut stderr = child.stderr.take().unwrap();
+    let t_err = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s);
+        s
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if start.elapsed() < QUIET_FETCH_TIMEOUT => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                kill_tree(&mut child);
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let err = t_err.join().unwrap_or_default();
+    match status {
+        Some(s) if s.success() => Ok(()),
+        Some(_) => Err(explain("fetch", &err, "")),
+        None => Err(AppError::new(ErrorSource::Git, "Couldn't reach the remote")
+            .hint("Checking for new changes took longer than a minute. Check your internet connection; KernTeX tries again later.")),
+    }
+}
+
 // ---------- Clone ----------
 
 /// Folder name Git would pick for a clone of `url`: last path segment without `.git`.
@@ -1006,6 +1163,13 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
     if let Some((server, helper)) = &askpass {
         c.envs(server.env(helper));
     }
+    // Android: Git's own record of the run (commands started, how each ended,
+    // errors). It explains a failure for which Git printed nothing.
+    let trace = credentials_file().map(|f| f.with_file_name("git-trace.log"));
+    if let Some(t) = &trace {
+        let _ = std::fs::remove_file(t);
+        c.env("GIT_TRACE2", t).env("GIT_TRACE2_BRIEF", "1");
+    }
     c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut stdout, mut stderr) = {
         let mut slot = cancel.child.lock().unwrap();
@@ -1024,10 +1188,14 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
     let mut err_all = Vec::new();
     let mut line = Vec::new();
     let mut buf = [0u8; 4096];
-    while let Ok(n) = stderr.read(&mut buf) {
-        if n == 0 {
-            break;
-        }
+    loop {
+        let n = match stderr.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            // A signal arrived; Git's message isn't complete yet.
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
         for &b in &buf[..n] {
             err_all.push(b);
             if b == b'\r' || b == b'\n' {
@@ -1055,7 +1223,16 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
             settle_credentials(root, &sign_in);
             Ok(())
         }
-        _ => Err(sign_in.error(op).unwrap_or_else(|| explain(op, &String::from_utf8_lossy(&err_all), &out))),
+        _ => Err(sign_in.error(op).unwrap_or_else(|| {
+            let stderr = String::from_utf8_lossy(&err_all);
+            let mut e = explain(op, &format!("{stderr}\n{}", ended(&status)), &out);
+            // Git gave no reason: add what its trace says about the end of the run.
+            let silent = !stderr.contains("fatal:") && !stderr.contains("error:");
+            if let Some(t) = trace.as_ref().filter(|_| silent).and_then(|t| std::fs::read_to_string(t).ok()) {
+                e.detail = Some(format!("{}\n\nGit trace:\n{}", e.detail.take().unwrap_or_default(), tail(t.trim(), 2500)));
+            }
+            e
+        })),
     }
 }
 
@@ -1316,7 +1493,8 @@ mod tests {
 2 R. N... 100644 100644 100644 a b R100 thesis/new.tex\0thesis/old.tex\0\
 u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
 ? thesis/fig/plot.png\0\
-1 D. N... 100644 000000 000000 a b thesis/gone.bib\0";
+1 D. N... 100644 000000 000000 a b thesis/gone.bib\0\
+u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         let mut st = GitStatus::default();
         parse_status(raw, "thesis/", &mut st);
         assert_eq!(st.branch.as_deref(), Some("main"));
@@ -1330,6 +1508,11 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         assert_eq!(by("main.tex"), Some(ChangeKind::Conflicted));
         assert_eq!(by("fig/plot.png"), Some(ChangeKind::Untracked));
         assert_eq!(by("gone.bib"), Some(ChangeKind::Deleted));
+        let deleted_by = |p: &str| st.changes.iter().find(|c| c.path == p).and_then(|c| c.deleted_by);
+        assert_eq!(deleted_by("notes.tex"), Some(DeletedBy::Remote));
+        assert_eq!(deleted_by("main.tex"), None);
+        assert!(has_conflict_markers("a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> origin/main\nb"));
+        assert!(!has_conflict_markers("a\n=======\nb\n>>>>>>> x"));
     }
 
     #[test]
@@ -1411,6 +1594,26 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         assert_eq!(explain("x", "weird", "").title, "Git couldn't x");
     }
 
+    #[test]
+    fn progress_does_not_hide_the_error() {
+        let mut stderr = String::from("Cloning into 'thesis'...\nremote: Enumerating objects: 157, done.\n");
+        stderr.push_str("error: RPC failed; curl 56 Recv failure\n");
+        for i in 0..=200 {
+            stderr.push_str(&format!("Resolving deltas: {:3}% ({i}/200)\r", i / 2));
+        }
+        stderr.push_str("Resolving deltas: 100% (200/200), done.\n(git ended with exit code 128)");
+        assert_eq!(
+            without_progress(&stderr),
+            "Cloning into 'thesis'...\nremote: Enumerating objects: 157, done.\nerror: RPC failed; curl 56 Recv failure\nResolving deltas: 100% (200/200), done.\n(git ended with exit code 128)"
+        );
+        let detail = explain("clone", &stderr, "").detail.unwrap();
+        assert!(detail.contains("RPC failed") && detail.ends_with("exit code 128)"), "{detail}");
+        assert_eq!(
+            without_progress("Receiving objects:  45% (9/20)\rReceiving objects:  50% (10/20)\r"),
+            "Receiving objects:  50% (10/20)"
+        );
+    }
+
     /// End to end against the real `git`: init → commit → push to a bare
     /// remote → change on the remote → pull with a conflict → abort.
     #[test]
@@ -1473,14 +1676,37 @@ u UU N... 100644 100644 100644 100644 a b c thesis/main.tex\0\
         git(&other, &["commit", "-qam", "Other edit"]);
         git(&other, &["push", "-q"]);
 
+        // The background check sees the new commit without changing a file.
+        assert_eq!(status(&root).unwrap().behind, 0, "nothing fetched yet");
+        let st = fetch(&root, &GitCancel::default(), |_| {}, None).unwrap();
+        assert_eq!(st.behind, 1);
+        assert!(fs::read_to_string(root.join("main.tex")).unwrap().contains("Hello world"));
+
         fs::write(root.join("main.tex"), "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nHello KernTeX\n\\end{document}\n")
             .unwrap();
         commit(&root, "My edit").unwrap();
         let r = pull(&root, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
         assert_eq!(r.conflicts, vec!["main.tex".to_string()]);
         assert!(status(&root).unwrap().merging);
+        // Markers removed by hand and saved: resolved, though Git hasn't staged it.
+        let markers = fs::read_to_string(root.join("main.tex")).unwrap();
+        assert!(has_conflict_markers(&markers));
+        fs::write(root.join("main.tex"), markers.replace("<<<<<<<", "").replace(">>>>>>>", "")).unwrap();
+        assert_eq!(status(&root).unwrap().changes.iter().find(|c| c.path == "main.tex").unwrap().kind, ChangeKind::Modified);
         abort_merge(&root).unwrap();
         assert!(!status(&root).unwrap().merging);
+
+        // Resolved with the chosen text: staged, and the merge commits.
+        let r = pull(&root, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
+        assert_eq!(r.conflicts.len(), 1);
+        let resolved = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nHi there\n\\end{document}\n";
+        resolve_conflict(&root, "main.tex", Some(resolved)).unwrap();
+        let st = status(&root).unwrap();
+        assert!(st.merging && st.changes.iter().all(|c| c.kind != ChangeKind::Conflicted), "{:?}", st.changes);
+        commit(&root, "Merge").unwrap();
+        let st = status(&root).unwrap();
+        assert!(!st.merging && st.changes.is_empty() && st.behind == 0);
+        assert_eq!(fs::read_to_string(root.join("main.tex")).unwrap(), resolved);
 
         fs::remove_dir_all(base).ok();
     }

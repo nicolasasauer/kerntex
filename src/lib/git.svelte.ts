@@ -5,10 +5,13 @@
 import { api, toAppError } from "./api";
 import { ws } from "./workspace.svelte";
 import { settings } from "./settings.svelte";
-import { toast, toastError } from "./toasts.svelte";
+import { dismiss, toast, toastError } from "./toasts.svelte";
 import { platform } from "./platform.svelte";
 import { needGitSignIn } from "./commands.svelte";
 import type { AppError, GitChange, GitPrompt, GitStatus } from "./types";
+
+/** Least time between two background checks of the remote. */
+export const CHECK_EVERY_MS = 2 * 60_000;
 
 export interface GitOp {
   label: string;
@@ -35,8 +38,18 @@ class GitState {
   diffFor: GitChange | null = $state(null);
   /** Git asks for a sign-in (shown as a dialog). */
   prompt: GitPrompt | null = $state(null);
+  /** The last check of the remote (see `checkRemote`): when, and why it failed. */
+  remoteCheck: { at: number; error: AppError | null } | null = $state(null);
+  checking = $state(false);
+  /** Conflicted file shown in the merge dialog. */
+  resolving: string | null = $state(null);
 
   #root: string | null = null;
+  #fetching: Promise<void> | null = null;
+  /** `behind` the user was last told about, so a toast comes once per new commit. */
+  #announced = 0;
+  /** The "new commits" toast, gone once a pull starts. */
+  #announceToast: number | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #unlisten: (() => void) | null = null;
   #unlistenPrompt: (() => void) | null = null;
@@ -116,6 +129,9 @@ class GitState {
       this.error = null;
       this.message = "";
       this.edited = false;
+      this.remoteCheck = null;
+      this.resolving = null;
+      this.#announced = 0;
     }
     if (!root) return;
     this.loading = true;
@@ -124,12 +140,93 @@ class GitState {
       if (ws.project?.root !== root) return;
       this.status = st;
       this.error = null;
+      if (st.behind < this.#announced) this.#announced = st.behind;
+      if (this.resolving && !this.conflicts.some((c) => c.path === this.resolving)) this.resolving = null;
       if (!this.edited) this.suggest();
+      // A project just opened: ask the remote what's new right away.
+      if (!this.remoteCheck) void this.checkRemote({ force: true });
     } catch (e) {
       this.error = toAppError(e);
     } finally {
       this.loading = false;
     }
+  }
+
+  /**
+   * Asks the remote what's new (`git fetch`, no file changes) and tells the
+   * user when there are commits to pull. Runs when a project opens, when the
+   * window comes back to the front and every few minutes; `force` skips the
+   * wait between checks. Never asks for a sign-in: without one it says so in
+   * the Git panel (see `signInToRemote`).
+   */
+  async checkRemote({ force = false } = {}) {
+    const root = this.#root;
+    const st = this.status;
+    if (!root || !st?.repo || !st.upstream || !settings.autoFetch || this.op || this.#fetching) return;
+    if (!force && this.remoteCheck && Date.now() - this.remoteCheck.at < CHECK_EVERY_MS) return;
+    // A sign-in that failed stays failed until the user does something about it.
+    if (!force && this.remoteCheck?.error?.code === "gitSignIn") return;
+    this.checking = true;
+    this.#fetching = (async () => {
+      try {
+        const next = await api.gitFetch(root, true);
+        if (this.#root !== root) return;
+        this.status = next;
+        this.remoteCheck = { at: Date.now(), error: null };
+        this.#announce();
+      } catch (e) {
+        if (this.#root === root) this.remoteCheck = { at: Date.now(), error: toAppError(e) };
+      }
+    })();
+    try {
+      await this.#fetching;
+    } finally {
+      this.#fetching = null;
+      this.checking = false;
+    }
+  }
+
+  /** The background check couldn't sign in: check once more, this time asking for the sign-in. */
+  async signInToRemote() {
+    const root = this.#root;
+    if (!root || this.op) return;
+    await this.#fetching;
+    try {
+      const next = await this.#run(`Checking ${this.status?.upstream ?? this.remoteName}…`, true, () => api.gitFetch(root, false), "pull");
+      this.status = next;
+      this.remoteCheck = { at: Date.now(), error: null };
+      this.#announce();
+      if (next.behind === 0) toast({ kind: "success", source: "Git", title: "Signed in", body: "You're up to date with the remote." }, 3000);
+    } catch (e) {
+      this.remoteCheck = { at: Date.now(), error: toAppError(e) };
+      this.#networkError(e, () => this.signInToRemote());
+    }
+  }
+
+  /** New commits on the remote since the user was last told: a toast that pulls. */
+  #announce() {
+    const st = this.status;
+    const n = st?.behind ?? 0;
+    if (!st || n <= this.#announced) {
+      this.#announced = Math.min(this.#announced, n);
+      return;
+    }
+    this.#announced = n;
+    if (this.op) return;
+    const local = st.changes.length;
+    if (this.#announceToast !== null) dismiss(this.#announceToast);
+    this.#announceToast = toast(
+      {
+        kind: "info",
+        source: "Git",
+        title: `${n} new commit${n === 1 ? "" : "s"} on ${st.upstream ?? this.remoteName}`,
+        body: local
+          ? `Pull to get ${n === 1 ? "it" : "them"}. Your ${local} uncommitted change${local === 1 ? " stays" : "s stay"}; if Git can't combine them, it says so first and nothing is lost.`
+          : `Pull to get ${n === 1 ? "it" : "them"} into your files.`,
+        action: { label: "Pull", run: () => this.pull() },
+      },
+      12000,
+    );
   }
 
   /** Pre-fills the message from what changed (rule-based, see core/git.rs). */
@@ -161,6 +258,8 @@ class GitState {
   }
 
   async #run<T>(label: string, cancelable: boolean, f: () => Promise<T>, direction?: "push" | "pull"): Promise<T> {
+    // Two Git processes on the same refs get in each other's way: let a background check finish.
+    await this.#fetching;
     this.op = { label, line: null, startedAt: performance.now(), cancelable, direction };
     try {
       return await f();
@@ -229,6 +328,7 @@ class GitState {
   async #sync(root: string, pullFirst: boolean): Promise<boolean> {
     if (pullFirst) {
       const r = await this.#run(`Getting changes from ${this.remoteName}…`, true, () => api.gitPull(root), "pull");
+      this.#pulled();
       if (r.updated) await this.#afterPull();
       if (r.conflicts.length) {
         this.#conflictToast(r.conflicts);
@@ -259,6 +359,7 @@ class GitState {
     if (!(await this.#saveFirst())) return;
     try {
       const r = await this.#run(`Getting changes from ${this.remoteName}…`, true, () => api.gitPull(root), "pull");
+      this.#pulled();
       if (r.updated) await this.#afterPull();
       if (r.conflicts.length) this.#conflictToast(r.conflicts);
       else toast({ kind: "success", source: "Git", title: r.updated ? "Got the latest changes" : "Already up to date" }, 2500);
@@ -269,23 +370,59 @@ class GitState {
     }
   }
 
+  /** A pull also fetched: the remote is freshly checked, and its toast is done. */
+  #pulled() {
+    this.remoteCheck = { at: Date.now(), error: null };
+    if (this.#announceToast !== null) dismiss(this.#announceToast);
+    this.#announceToast = null;
+  }
+
   /** Files on disk changed: show the new text in open tabs, recompile. */
   async #afterPull() {
     await ws.reloadFromDisk();
     if (settings.compileOnSave) ws.compile();
   }
 
+  /** A pull stopped on conflicts: go straight to choosing, file by file. */
   #conflictToast(files: string[]) {
-    toast(
-      {
-        kind: "warning",
-        source: "Git",
-        title: files.length === 1 ? `Conflict in ${files[0]}` : `Conflicts in ${files.length} files`,
-        body: "You and someone else changed the same lines. Open the file, keep the right text between the <<<<<<< and >>>>>>> markers, save, then commit.",
-        action: { label: "Open", run: () => ws.openFile(files[0]) },
-      },
-      12000,
-    );
+    this.resolving = files[0];
+  }
+
+  /**
+   * Settles a conflicted file with the text the user chose (`null` deletes
+   * it). Once the last one is settled, offers to finish the merge.
+   */
+  async resolve(path: string, content: string | null): Promise<boolean> {
+    const root = this.#root;
+    if (!root) return false;
+    try {
+      await api.gitResolveConflict(root, path, content);
+    } catch (e) {
+      toastError(toAppError(e));
+      return false;
+    }
+    await ws.reloadFromDisk();
+    await this.refresh();
+    const next = this.conflicts[0];
+    if (next) {
+      this.resolving = next.path;
+    } else {
+      this.resolving = null;
+      if (this.status?.merging) {
+        const upstream = this.status.upstream ?? this.remoteName;
+        toast(
+          {
+            kind: "success",
+            source: "Git",
+            title: "All conflicts resolved",
+            body: `Finish the merge to combine your work with ${upstream}.`,
+            action: { label: this.status.remote ? "Commit & Push" : "Commit", run: () => this.commit(!!this.status?.remote) },
+          },
+          15000,
+        );
+      }
+    }
+    return true;
   }
 
   async cancel() {

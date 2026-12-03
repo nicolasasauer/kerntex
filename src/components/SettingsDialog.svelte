@@ -183,6 +183,14 @@
       {/if}
     </section>
 
+    <section>
+      <h3>Git</h3>
+      <div class="row">
+        <label for="afetch">Check for new commits <small>Asks the remote in the background and offers to pull; never changes your files</small></label>
+        <input id="afetch" type="checkbox" class="switch" bind:checked={settings.autoFetch} />
+      </div>
+    </section>
+
     {#if !platform.mobile}
     <section>
       <h3>AI assistants</h3>

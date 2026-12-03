@@ -20,6 +20,7 @@
   import AboutDialog from "./AboutDialog.svelte";
   import McpDialog from "./McpDialog.svelte";
   import GitSignInDialog from "./GitSignInDialog.svelte";
+  import MergeDialog from "./MergeDialog.svelte";
   import { mcp, initMcp } from "../lib/mcp.svelte";
   import { loadZoteroAccount } from "../lib/zotero.svelte";
   import Toasts from "./Toasts.svelte";
@@ -152,8 +153,16 @@
     git.init();
     const disposeMenu = initMenu();
     // Changes made outside KernTeX (terminal, other editors): re-check on focus.
-    const onFocus = () => git.schedule(100);
+    // Back in front: also ask the remote what's new (at most every couple of minutes).
+    const onFocus = () => {
+      git.schedule(100);
+      void git.checkRemote();
+    };
     window.addEventListener("focus", onFocus);
+    // While KernTeX is open, look for new commits on the remote now and then.
+    const remoteTimer = setInterval(() => {
+      if (document.visibilityState === "visible") void git.checkRemote();
+    }, 5 * 60_000);
     // Dev-only handle for automated UI checks (stripped from production builds).
     if (import.meta.env.DEV) (window as unknown as { __kerntex: unknown }).__kerntex = ws;
     let unlisten: (() => void) | undefined;
@@ -192,6 +201,8 @@
     // Android may end an app in the background without warning: save when it leaves the screen.
     const hidden = () => {
       if (document.visibilityState === "hidden" && ws.dirtyCount > 0) ws.saveAll();
+      // Back on screen (Android doesn't always send focus): ask the remote what's new.
+      if (document.visibilityState === "visible") void git.checkRemote();
     };
     document.addEventListener("visibilitychange", hidden);
     return () => {
@@ -201,6 +212,7 @@
       window.removeEventListener("beforeunload", beforeUnload);
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("focus", onFocus);
+      clearInterval(remoteTimer);
     };
   });
 
@@ -306,6 +318,7 @@
   {#if mcp.dialog && !platform.mobile}<McpDialog />{/if}
   {#if ui.clone}<CloneDialog />{/if}
   {#if ui.gitAccounts}<GitAccountsDialog />{/if}
+  {#if git.resolving}{#key git.resolving}<MergeDialog path={git.resolving} onClose={() => (git.resolving = null)} />{/key}{/if}
   {#if git.prompt}{#key git.prompt.id}<GitSignInDialog prompt={git.prompt} />{/key}{/if}
   <Toasts />
 </div>
