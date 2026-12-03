@@ -19,6 +19,7 @@ use crate::core::templates::{self, Template};
 use crate::core::typst_sync;
 use crate::core::watch::{self, ProjectWatcher};
 use crate::core::zotero;
+use crate::core::zotero_library::{self, Found, Wanted};
 use crate::mcp::{self, Hub};
 #[cfg(desktop)]
 use std::collections::HashMap;
@@ -182,6 +183,24 @@ pub async fn scan_refs(root: String) -> Result<ProjectRefs> {
 #[tauri::command]
 pub async fn zotero_pick() -> Result<Vec<zotero::Pick>> {
     blocking(zotero::pick).await
+}
+
+/// Searches the Zotero library (title, creator, year, citation key).
+#[tauri::command]
+pub async fn zotero_search(query: String) -> Result<Vec<Found>> {
+    blocking(move || zotero_library::search(&query)).await
+}
+
+/// The Zotero items behind these citation keys (unknown keys are left out).
+#[tauri::command]
+pub async fn zotero_resolve(keys: Vec<String>) -> Result<Vec<Found>> {
+    blocking(move || zotero_library::resolve(&keys)).await
+}
+
+/// `.bib` text for these entries, written by Better BibTeX.
+#[tauri::command]
+pub async fn zotero_export(wanted: Vec<Wanted>, biblatex: bool) -> Result<String> {
+    blocking(move || zotero_library::export(&wanted, biblatex)).await
 }
 
 #[tauri::command]

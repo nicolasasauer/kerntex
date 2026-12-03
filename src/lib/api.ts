@@ -4,7 +4,7 @@
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
   ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
-  PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode, GithubProgress, ZoteroPick,
+  PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode, GithubProgress, ZoteroPick, ZoteroFound,
 } from "./types";
 
 /** What the native menu bar shows: every command, grouped and enabled like in the palette. */
@@ -89,6 +89,12 @@ export const api = {
   scanRefs: (root: string) => call<ProjectRefs>("scan_refs", { root }),
   /** Opens Zotero's citation picker (Better BibTeX) and waits; [] = closed without a pick. */
   zoteroPick: () => call<ZoteroPick[]>("zotero_pick"),
+  /** Zotero items whose title, creators, year or citation key match. */
+  zoteroSearch: (query: string) => call<ZoteroFound[]>("zotero_search", { query }),
+  /** The Zotero items behind these citation keys; unknown keys are left out. */
+  zoteroResolve: (keys: string[]) => call<ZoteroFound[]>("zotero_resolve", { keys }),
+  /** .bib text for these entries (Better BibLaTeX or Better BibTeX). */
+  zoteroExport: (wanted: { key: string; library: string }[], biblatex: boolean) => call<string>("zotero_export", { wanted, biblatex }),
   saveProjectSettings: (root: string, settings: ProjectSettings) => call<void>("save_project_settings", { root, settings }),
   texRoot: (root: string, path: string) => call<string | null>("tex_root", { root, path }),
   newProject: (parent: string, name: string, template: Template) => call<string>("new_project", { parent, name, template }),

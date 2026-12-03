@@ -64,16 +64,16 @@ fn probe(url: &str) -> Result<()> {
     }
 }
 
-fn text(result: std::result::Result<ureq::Response, ureq::Error>) -> Result<String> {
+pub(super) fn text(result: std::result::Result<ureq::Response, ureq::Error>) -> Result<String> {
     match result {
         Ok(r) => r.into_string().map_err(|e| unexpected(&e.to_string())),
         // Zotero answers 404 for endpoints nobody registered: Zotero runs, Better BibTeX doesn't.
         Err(ureq::Error::Status(404, _)) => Err(AppError::new(ErrorSource::Zotero, "Better BibTeX isn't installed in Zotero")
-            .detail("Zotero is running, but doesn't offer the citation picker of the Better BibTeX add-on.")
+            .detail("Zotero is running, but doesn't offer what the Better BibTeX add-on adds to it.")
             .hint(format!("Install Better BibTeX ({BBT_URL}), restart Zotero and try again."))),
         Err(ureq::Error::Status(code, r)) => {
             let body = r.into_string().unwrap_or_default();
-            Err(AppError::new(ErrorSource::Zotero, "Zotero couldn't open the citation picker")
+            Err(AppError::new(ErrorSource::Zotero, "Zotero refused the request")
                 .detail(format!("HTTP {code}: {}", body.trim()))
                 .hint("Try again. If it keeps happening, restart Zotero."))
         }
@@ -97,7 +97,7 @@ fn parse(body: &str) -> Result<Vec<Pick>> {
     Ok(picks.into_iter().filter(|p| !p.citation_key.is_empty()).collect())
 }
 
-fn unexpected(detail: &str) -> AppError {
+pub(super) fn unexpected(detail: &str) -> AppError {
     AppError::new(ErrorSource::Zotero, "Unexpected answer from Zotero")
         .detail(detail.chars().take(300).collect::<String>())
         .hint("Update Zotero and Better BibTeX, then try again.")

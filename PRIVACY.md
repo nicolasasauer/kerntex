@@ -20,7 +20,7 @@ KernTeX itself does not contact any server on its own. Four things can use the i
 3. **Sign in with GitHub** (Android, only when you tap it). KernTeX asks github.com for a one-time code, you confirm it in your browser, and KernTeX fetches the access token and your GitHub user name from GitHub. GitHub receives your IP address; nothing about your documents is sent. You can withdraw the access at any time under GitHub → Settings → Applications.
 4. **Links you click** (for example "Look up on CTAN" or "KernTeX on GitHub") open in your web browser; the browser's and the website's privacy policies apply.
 
-**Zotero** (only when you choose *Insert citation from Zotero…*): KernTeX asks the Zotero program on your own computer (`127.0.0.1`, Better BibTeX's citation picker) for the references you pick. This connection never leaves your computer.
+**Zotero** (when Zotero with Better BibTeX is running): KernTeX asks the Zotero program on your own computer (`127.0.0.1`) for references matching what you type after `\cite{`, opens its citation picker when you ask for it, and has it write the entries you cite into your project's `.bib` file. This connection never leaves your computer. It can be turned off in Settings → Zotero.
 
 If you use your own TeX distribution (latexmk with TeX Live or MiKTeX), its own package manager decides when to go online.
 

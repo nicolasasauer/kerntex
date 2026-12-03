@@ -1,5 +1,5 @@
 //! Project-wide index of `\label{…}` names and `.bib` keys, used for
-//! `\ref` / `\cite` autocompletion.
+//! `\ref` / `\cite` autocompletion, and of the keys the documents cite.
 
 use super::project::{self, FileNode};
 use serde::Serialize;
@@ -33,6 +33,8 @@ pub struct CiteRef {
 pub struct ProjectRefs {
     pub labels: Vec<LabelRef>,
     pub citations: Vec<CiteRef>,
+    /// Keys cited in `.tex` / `.typ` files (`\cite{…}`, `@key`), each once.
+    pub cited: Vec<String>,
 }
 
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -42,6 +44,7 @@ const MAX_BIB_BYTES: u64 = 32 * 1024 * 1024;
 
 pub fn scan(root: &Path, tree: &[FileNode]) -> ProjectRefs {
     let mut refs = ProjectRefs::default();
+    let (mut cited, mut typst_refs) = (Vec::new(), Vec::new());
     let mut files = Vec::new();
     collect(tree, &mut files);
     for rel in files {
@@ -56,11 +59,98 @@ pub fn scan(root: &Path, tree: &[FileNode]) -> ProjectRefs {
             refs.citations.extend(bib_entries(&text, &rel));
         } else if rel.to_lowercase().ends_with(".typ") {
             refs.labels.extend(typst_labels(&text, &rel));
+            typst_refs.extend(typst_cites(&text));
         } else {
             refs.labels.extend(labels(&text, &rel));
+            cited.extend(latex_cites(&text));
+        }
+    }
+    // `@name` in Typst is a reference to a label or a citation.
+    cited.extend(typst_refs.into_iter().filter(|k| !refs.labels.iter().any(|l| &l.name == k)));
+    for key in cited {
+        if !refs.cited.contains(&key) {
+            refs.cited.push(key);
         }
     }
     refs
+}
+
+/// Keys in `\cite{a,b}`, `\parencite[p. 3]{a}`, `\textcites{a}{b}`, `\nocite{a}` …
+pub fn latex_cites(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let code = strip_comment(line);
+        let mut rest = code;
+        while let Some(i) = rest.find('\\') {
+            rest = &rest[i + 1..];
+            let name_len = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
+            let name = rest[..name_len].to_ascii_lowercase();
+            rest = &rest[name_len..];
+            if !name.contains("cite") {
+                continue;
+            }
+            // `\cites`-style commands take several key groups.
+            let several = name.ends_with("cites");
+            loop {
+                rest = rest.trim_start_matches(|c: char| c == '*' || c.is_whitespace());
+                if let Some(opt) = rest.strip_prefix('[') {
+                    rest = opt.find(']').map_or("", |j| &opt[j + 1..]);
+                } else if let Some(arg) = rest.strip_prefix('{') {
+                    let Some(j) = arg.find('}') else { break };
+                    out.extend(arg[..j].split(',').map(str::trim).filter(|k| !k.is_empty() && *k != "*").map(str::to_string));
+                    rest = &arg[j + 1..];
+                    if !several {
+                        break;
+                    }
+                } else if let Some(opt) = rest.strip_prefix('(').filter(|_| several) {
+                    rest = opt.find(')').map_or("", |j| &opt[j + 1..]);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn typst_key_len(s: &str) -> usize {
+    let len = s.find(|c: char| !(c.is_alphanumeric() || "-_.:".contains(c))).unwrap_or(s.len());
+    // A trailing '.' or ':' ends the sentence, not the key.
+    len - s[..len].chars().rev().take_while(|c| *c == '.' || *c == ':').count()
+}
+
+/// Typst: `@key`, `#cite(<key>)`, `#cite(label("key"))`. `@name` may also be
+/// a reference to a label; [`scan`] sorts those out.
+pub fn typst_cites(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let code = line.split("//").next().unwrap_or(line);
+        for (i, _) in code.match_indices('@') {
+            let before = code[..i].chars().next_back();
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let rest = &code[i + 1..];
+            let len = typst_key_len(rest);
+            if len > 0 && rest.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                out.push(rest[..len].to_string());
+            }
+        }
+        for (i, _) in code.match_indices("cite(") {
+            let arg = &code[i + 5..];
+            if let Some(label) = arg.strip_prefix('<') {
+                let len = typst_key_len(label);
+                if len > 0 && label[len..].starts_with('>') {
+                    out.push(label[..len].to_string());
+                }
+            } else if let Some(quoted) = arg.strip_prefix("label(\"") {
+                if let Some(end) = quoted.find('"') {
+                    out.push(quoted[..end].to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 fn collect(nodes: &[FileNode], out: &mut Vec<String>) {
@@ -239,7 +329,9 @@ pub fn typst_labels(text: &str, file: &str) -> Vec<LabelRef> {
                 let rest = &code[j + 1..];
                 let len = rest.find(|c: char| !(c.is_alphanumeric() || "-_.:".contains(c))).unwrap_or(rest.len());
                 // A label must be closed directly by '>' and start with a letter.
-                if len > 0 && rest[len..].starts_with('>') && rest.starts_with(|c: char| c.is_alphabetic()) {
+                // `cite(<key>)` / `ref(<label>)` use a label; they don't define one.
+                let argument = code[..j].trim_end().ends_with('(');
+                if len > 0 && !argument && rest[len..].starts_with('>') && rest.starts_with(|c: char| c.is_alphabetic()) {
                     out.push(LabelRef { name: rest[..len].to_string(), file: file.to_string(), line: i as u32 + 1 });
                     j += len + 2;
                     continue;
@@ -302,6 +394,20 @@ mod tests {
             ]
         );
         assert_eq!(e[3].title.as_deref(), Some("İstanbul ẞ"));
+    }
+
+    #[test]
+    fn finds_latex_cites() {
+        let tex = "See \\cite{a, b} and \\parencite[see][p. 3]{c}.\n\\textcites(pre)(post)[1]{d}[2]{e} \\nocite{*}\n% \\cite{commented}\n\\Citet*{f}\\ref{nope}\\cite";
+        assert_eq!(latex_cites(tex), ["a", "b", "c", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn finds_typst_cites() {
+        let typ = "As @knuth84 shows, see @lamport94[p. 3].\nmail me@example.com // @commented\n#cite(<iso:216>) #cite(label(\"odd key\")) @fig:one";
+        assert_eq!(typst_cites(typ), ["knuth84", "lamport94", "fig:one", "iso:216", "odd key"]);
+        // A key used in #cite(<…>) is not a label of the document.
+        assert!(typst_labels("#cite(<knuth84>) #ref(<x>)\n= Intro <intro>", "a.typ").iter().map(|l| l.name.as_str()).eq(["intro"]));
     }
 
     #[test]

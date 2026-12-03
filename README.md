@@ -39,7 +39,7 @@ No TeX installation needed: KernTeX ships with [Tectonic](https://tectonic-types
 - **Save = compile** — `Ctrl+S` saves and compiles (can be turned off); autosave compiles too while builds are quick (under 5 s), so long theses don't build on every pause; compiling shows its live progress (“Typesetting (pass 2)”, “Downloading packages – amsmath.sty”) and can be stopped.
 - **Errors you can act on** — every problem says where it came from (LaTeX, a package, BibTeX/Biber, Tectonic, latexmk, the file system), its file and line (click to jump) and how to fix it in plain language. The raw log is one click away.
 - **Missing packages** — the editor notices when you use `\includegraphics`, `\toprule`, `\SI` … without loading the package and offers a one-click fix. Hover `\usepackage{…}` to see what a package does.
-- **Smart completion** — commands, environments, `\ref{` with all labels of the project and `\cite{` with all entries from your `.bib` files, searchable by key, author, year or title — or pick references in Zotero's own search window ([Cite from Zotero](#cite-from-zotero)).
+- **Smart completion** — commands, environments, `\ref{` with all labels of the project and `\cite{` with all entries from your `.bib` files, searchable by key, author, year or title — plus your whole Zotero library, with the entry added to the `.bib` for you ([Cite from Zotero](#cite-from-zotero)).
 - **Spell checking in German and English** — misspelled words in your prose get a wavy underline; commands, math, `\ref`/`\cite` keys, comments and code listings are left alone. Right-click (or `Ctrl+.`) for suggestions, or add a word to the project dictionary (`.kerntex/dictionary.txt`, shared via Git). The language comes from babel / polyglossia, a `% !TEX spellcheck = de-DE` comment or the project settings. Works offline; the dictionaries are built in.
 - **Command palette** (`Ctrl+K`) with every action and its shortcut — and the same actions in a classic menu bar (File, Edit, View …), which can be hidden in Settings.
 - **Light and dark mode**, following your system by default. Respects “reduce motion”.
@@ -103,16 +103,17 @@ Per-project choices (main file, engine) are stored in `.kerntex/project.json` �
 
 ## Cite from Zotero
 
-KernTeX works with [Zotero](https://www.zotero.org) and its [Better BibTeX](https://retorque.re/zotero-better-bibtex/) add-on — no KernTeX plugin, no account:
+KernTeX works with [Zotero](https://www.zotero.org) and its [Better BibTeX](https://retorque.re/zotero-better-bibtex/installation/) add-on — no KernTeX plugin, no account. Install Better BibTeX in Zotero and keep Zotero running while you write. Then:
 
-1. Install [Better BibTeX](https://retorque.re/zotero-better-bibtex/installation/) in Zotero.
-2. Right-click your library or a collection and choose *Export*. Pick **Better BibLaTeX** or **Better BibTeX**, tick **Keep updated** and save the file into your project folder, e.g. as `references.bib`.
-3. Reference that file in your document (`\addbibresource{references.bib}`, `\bibliography{references}` or Typst's `#bibliography("references.bib")`).
-4. Cite in either of two ways:
-   - **Zotero's picker:** *Edit → Insert citation from Zotero…* (or the command palette) opens Zotero's own search window. Pick one or more references, add a page or a note if you like, press Enter — KernTeX inserts `\cite{…}` (Typst: `@key`) at the cursor. Inside an existing `\cite{…}`, only the keys are added. Zotero has to be running.
-   - **Completion:** type `\cite{` (Typst: `@`) and search the `.bib` files by key, author, year or title.
+- **Type `\cite{` (Typst: `@`) and a few letters.** Below your project's own entries, KernTeX lists matching references from your whole Zotero library (author, title, year or key). Pick one and its entry is added to your project's `.bib` file automatically.
+- **Or use Zotero's own search window:** *Edit → Insert citation from Zotero…* (or the command palette). Pick one or more references, add a page or a note if you like, press Enter — KernTeX inserts `\cite{…}` (Typst: `@key`) at the cursor; inside an existing `\cite{…}` only the keys are added. Missing entries go into the `.bib` as well.
+- **Cited keys typed by hand** (or from a co-author): *Zotero: add cited references missing from the .bib* looks them up in Zotero and adds them.
 
-Zotero keeps the file up to date; KernTeX picks up new entries the next time you save. If you cite something that isn't in the exported file, KernTeX tells you right away. Everything stays on your computer: KernTeX talks to Zotero only through Zotero's local port (`127.0.0.1:23119`). The `.bib` route also works with any other tool that writes `.bib` files, such as JabRef.
+New entries go into the `.bib` file your document uses (`\addbibresource{…}`, `\bibliography{…}`, Typst's `#bibliography("…")`), else into the project's `.bib`, else into a new `references.bib` — KernTeX then tells you the line to add. They are written by Better BibTeX (BibLaTeX format when the document loads `biblatex`, and for Typst), saved right away, and one *Undo* in that file takes them out again. The `.bib` holds only what you cite, so it travels well via Git and to Overleaf. Both can be turned off in *Settings → Zotero*.
+
+**Prefer one exported file for the whole library?** Right-click your library or a collection in Zotero → *Export*, pick **Better BibLaTeX** or **Better BibTeX**, tick **Keep updated** and save it into your project folder. `\cite{` completion then searches it like any `.bib` file — this also works with other tools that write `.bib` files, such as JabRef.
+
+Everything stays on your computer: KernTeX talks to Zotero only through Zotero's local port (`127.0.0.1:23119`).
 
 ## Use your own TeX distribution
 
