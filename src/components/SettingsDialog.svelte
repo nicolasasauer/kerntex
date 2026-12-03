@@ -122,6 +122,20 @@
       {/if}
     </section>
 
+    <section>
+      <h3>Zotero</h3>
+      {#if !platform.mobile}
+      <div class="row">
+        <label for="zsearch">Search Zotero while citing <small>{"\\cite{ and @ also list your Zotero library (Zotero with Better BibTeX running)"}</small></label>
+        <input id="zsearch" type="checkbox" class="switch" bind:checked={settings.zoteroSearch} />
+      </div>
+      {/if}
+      <div class="row">
+        <label for="zbib">Add cited references to the .bib <small>Entries you cite from Zotero go into the project's .bib file</small></label>
+        <input id="zbib" type="checkbox" class="switch" bind:checked={settings.zoteroAutoBib} />
+      </div>
+    </section>
+
     {#if !platform.mobile}
     <section>
       <h3>AI assistants</h3>

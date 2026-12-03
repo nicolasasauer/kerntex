@@ -86,7 +86,7 @@ export function formatCitation(picks: ZoteroPick[], ctx: { typst: boolean; befor
 }
 
 /** Picked keys that no `.bib` file of the project defines (yet). */
-export function missingKeys(picks: ZoteroPick[], known: Iterable<string>): string[] {
+export function missingKeys(picks: Pick<ZoteroPick, "citationKey">[], known: Iterable<string>): string[] {
   const have = new Set(known);
   return [...new Set(picks.map((p) => p.citationKey))].filter((k) => !have.has(k));
 }
