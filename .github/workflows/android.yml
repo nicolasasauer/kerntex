@@ -263,6 +263,75 @@ jobs:
           path: dist-e2e
           retention-days: 7
 
+  # The experimental Flutter shell (mobile/, docs/flutter.md): the same core
+  # with a native interface. Built as a test APK on every run; never signed
+  # with the upload key and never released.
+  flutter:
+    name: Flutter shell (experimental)
+    needs: native
+    if: inputs.tag == '' && github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: flutter-android
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.7
+          cache: true
+
+      - name: NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # Tectonic and Git, as in the Tauri app.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: jniLibs-*
+          merge-multiple: true
+          path: mobile/android/app/src/main/jniLibs
+
+      - name: The editor page
+        run: |
+          npm ci
+          npm run build:embed
+
+      - name: The core for Android
+        run: node scripts/flutter/build-rust.mjs
+
+      - name: Build the APKs
+        working-directory: mobile
+        run: |
+          ls -lh android/app/src/main/jniLibs/*
+          flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+          ls -lh build/app/outputs/flutter-apk/*.apk | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KernTeX-flutter-android
+          path: mobile/build/app/outputs/flutter-apk/*.apk
+          retention-days: 7
+
   emulator:
     name: Emulator test (${{ matrix.device }})
     needs: build

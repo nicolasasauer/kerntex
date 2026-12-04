@@ -1,4 +1,4 @@
-# The core as a library (for a Flutter shell)
+# The Flutter shell and the core as a library
 
 KernTeX's domain logic (`src-tauri/src/core/`) doesn't depend on Tauri. The
 crate `src-tauri/ffi/` (`kerntex-ffi`) offers it as a C library, so a user
@@ -69,3 +69,66 @@ the app sandbox, exactly as the Tauri app does (`src-tauri/src/mobile.rs`,
 
 When a command is added to `commands.rs` that a phone or tablet needs, add it
 to `shell.rs` too. Both are thin wrappers: the logic belongs in `core`.
+
+## The Flutter shell (`mobile/`)
+
+An **experimental** Android app with a native interface around this library.
+The released Android app is still the Tauri one ([android.md](android.md));
+the shell has its own application id
+(`io.github.nicolasasauer.kerntex.flutter`), installs next to it and is never
+published by the workflows.
+
+| Part | Where | What |
+| --- | --- | --- |
+| Bridge | `mobile/lib/backend/` | `NativeBackend` loads `libkerntex_ffi.so` with `dart:ffi` and matches answers to calls by id; `Api` is `src/lib/api.ts` in Dart, `models.dart` the types |
+| State | `mobile/lib/state/` | `Workspace`: one open project (open files, saving with the content tag, compiling, diagnostics, Git); `Settings` |
+| Screens | `mobile/lib/screens/` | Start (projects, new, clone, import ZIP), workspace (Files, Edit, PDF, Problems, Git; side by side from 840 dp), settings, Git sign-ins |
+| Editor | `src/embed/editor.ts` → `mobile/assets/editor/` | The desktop's CodeMirror set-up (`src/lib/latex/editor.ts`) as one page in a WebView: highlighting, completion, snippets, diagnostics, spell checking. The only web part; the shell talks to it through `window.kerntex.*` and the `KernTeXHost` channel |
+| PDF | `mobile/lib/widgets/pdf_view.dart` | PDFium (`pdfrx`), opened from the file `pdf_path` returns |
+| Design | `mobile/lib/theme.dart` | The tokens of `src/app.css`, in both themes ([DESIGN.md](../DESIGN.md) applies here too) |
+
+### Building and running
+
+```sh
+npm run build:embed                                   # the editor page → mobile/assets/editor/
+node scripts/flutter/build-rust.mjs x86_64 --debug    # the core → mobile/android/app/src/main/jniLibs/
+cd mobile && flutter run
+```
+
+`build-rust.mjs` needs the Android NDK and the Rust targets
+(`rustup target add aarch64-linux-android x86_64-linux-android`). Run it on
+Linux, macOS or WSL: OpenSSL is built from source, and its build doesn't
+cross-compile for Android from a Windows shell. For LaTeX and Git on the
+device, also put `libtectonic.so` and `libgit.so` into the same `jniLibs/<abi>/`
+folders (`scripts/android/build-tectonic.sh` and `build-git.sh`, or the
+`jniLibs-*` artifacts of the Android workflow); without them Typst projects
+still compile.
+
+The Android workflow builds test APKs on every run (artifact
+`KernTeX-flutter-android`), signed with the debug key.
+
+### Tests
+
+```sh
+cd src-tauri && cargo build -p kerntex-ffi
+cd ../mobile && flutter analyze && flutter test
+```
+
+`test/app_test.dart` drives the screens with a fake backend and a fake
+editor; `test/native_backend_test.dart` runs the real core through `dart:ffi`
+on the machine that runs the tests (creating a project, compiling Typst,
+saving against the content tag, errors). CI runs both (`ci.yml`, job *Flutter
+shell*). There is no test on a device yet.
+
+### What is missing
+
+Compared with the Tauri app on Android:
+
+- Resolving a Git merge conflict side by side: conflicts are edited by hand
+  in the file, or the merge is aborted.
+- Zotero search in the editor, and citing from it.
+- **Open with / Share → KernTeX** on a ZIP (importing through the file picker
+  works).
+- An end-to-end test on the emulator like `scripts/android/e2e.mjs`.
+- An iOS build: the core and the shell are meant to allow one, but nothing
+  for it exists yet.

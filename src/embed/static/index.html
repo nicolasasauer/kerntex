@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" class="mobile">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
+    <title>KernTeX editor</title>
+    <script>
+      // Before the first paint; the shell sets the user's choice right after.
+      if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark";
+    </script>
+    <link rel="stylesheet" href="editor.css" />
+    <style>
+      body {
+        background: var(--editor-bg);
+      }
+      #editor {
+        height: 100%;
+        user-select: text;
+      }
+      #editor .cm-editor {
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="editor"></div>
+    <script src="editor.js"></script>
+  </body>
+</html>

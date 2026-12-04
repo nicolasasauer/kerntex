@@ -1,0 +1,42 @@
+name: kerntex_mobile
+description: "KernTeX for phones and tablets: a native shell around the Rust core."
+publish_to: 'none'
+
+# Set by CI from package.json (scripts/flutter/build.mjs).
+version: 0.4.4+1
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Loads the Rust core (src-tauri/ffi).
+  ffi: ^2.2.0
+  path: ^1.9.1
+  # The app's data and cache folders.
+  path_provider: ^2.1.6
+  # The editor: CodeMirror in the system WebView (src/embed/).
+  webview_flutter: ^4.14.1
+  # The PDF view (PDFium).
+  pdfrx: ^3.0.0
+  # “Add files”, “Import ZIP”.
+  file_picker: ^13.4.1
+  # “Share PDF / ZIP”.
+  share_plus: ^13.3.1
+  # Links: GitHub sign-in, token help, privacy policy.
+  url_launcher: ^6.3.3
+  # App settings (theme, font size …).
+  shared_preferences: ^2.5.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  # The editor page, built by `npm run build:embed` (src/embed/).
+  assets:
+    - assets/editor/

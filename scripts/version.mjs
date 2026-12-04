@@ -23,6 +23,8 @@ export const places = [
   ["src-tauri/Cargo.lock", locked("kerntex")],
   ["src-tauri/Cargo.lock", locked("kerntex-mcp")],
   ["src-tauri/Cargo.lock", locked("kerntex-ffi")],
+  // The Flutter shell; the build number after "+" is set by CI.
+  ["mobile/pubspec.yaml", /^(version:\s*)([^+\s]*)(\+\d+)/m],
 ];
 
 function match(text, file, pattern) {
