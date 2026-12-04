@@ -2904,6 +2904,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kerntex-ffi"
+version = "0.4.4"
+dependencies = [
+ "kerntex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kerntex-mcp"
 version = "0.5.0"
 dependencies = [

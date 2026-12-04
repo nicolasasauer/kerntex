@@ -22,6 +22,9 @@ pub struct Dirs {
     pub cache: PathBuf,
 }
 
+/// Our own library in the APK: the Tauri app's, or the Flutter shell's (`ffi/`).
+const OWN_LIBS: [&str; 2] = ["/libkerntex_lib.so", "/libkerntex_ffi.so"];
+
 /// The directory holding this process's native libraries, found through the
 /// path our own library was loaded from. `None` when the libraries were not
 /// extracted (then nothing can be executed from there).
@@ -29,7 +32,7 @@ pub fn native_lib_dir() -> Option<PathBuf> {
     let maps = fs::read_to_string("/proc/self/maps").ok()?;
     maps.lines()
         .filter_map(|l| l.split_whitespace().nth(5))
-        .find(|p| p.ends_with("/libkerntex_lib.so") && !p.contains('!'))
+        .find(|p| OWN_LIBS.iter().any(|lib| p.ends_with(lib)) && !p.contains('!'))
         .and_then(|p| Path::new(p).parent().map(Path::to_path_buf))
 }
 
