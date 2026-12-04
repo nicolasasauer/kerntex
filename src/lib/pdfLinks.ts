@@ -25,7 +25,8 @@ export async function pageLinks(page: PDFPageProxy): Promise<PdfLink[]> {
     const target =
       typeof a.url === "string" && SAFE_URL.test(a.url) ? { url: a.url } : a.dest ? { dest: a.dest } : a.action ? { action: a.action } : null;
     if (!target) continue;
-    const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(a.rect);
+    const [x1, y1] = viewport.convertToViewportPoint(a.rect[0], a.rect[1]);
+    const [x2, y2] = viewport.convertToViewportPoint(a.rect[2], a.rect[3]);
     links.push({
       left: (Math.min(x1, x2) / viewport.width) * 100,
       top: (Math.min(y1, y2) / viewport.height) * 100,
