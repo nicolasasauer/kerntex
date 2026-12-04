@@ -3,6 +3,7 @@
   import X from "@lucide/svelte/icons/x";
   import FileText from "@lucide/svelte/icons/file-text";
   import { createEditor } from "../lib/latex/editor";
+  import { searchZotero, citedFromCompletion } from "../lib/zotero.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { settings } from "../lib/settings.svelte";
   import { fmt } from "../lib/commands.svelte";
@@ -107,6 +108,8 @@
       {
         onChange: (path, text) => ws.onEdit(path, text),
         getRefs: () => ws.refs,
+        searchZotero,
+        onZoteroCite: citedFromCompletion,
         getDiagnostics: (path) => ws.diagnostics.filter((d) => d.file === path),
         getPreamble: (path) => ws.preambleFor(path),
         addPackage: (pkg) => ws.addPackage(pkg),

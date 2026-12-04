@@ -135,6 +135,16 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
   return { ok, canceled: false, pdfPath: `${ROOT}/.kerntex/out/main.pdf`, diagnostics, durationMs, log: "This is a mock log.\n(./main.tex\nLaTeX Warning: ...\n)", engineLabel: req.engine === "tectonic" ? "Tectonic" : "latexmk (pdfLaTeX)", details: sampleDetails as BuildDetails };
 }
 
+let mockZoteroAccount: { username: string; userId: number } | null = null;
+
+/** The Zotero library the mock pretends to have (zotero_search / zotero_export). */
+const MOCK_ZOTERO = [
+  { key: "knuth1984", title: "The TeXbook", authors: ["Knuth"], year: "1984", kind: "book", library: "My Library" },
+  { key: "lamport1994", title: "LaTeX: A Document Preparation System", authors: ["Lamport"], year: "1994", kind: "book", library: "My Library" },
+  { key: "mittelbach2004", title: "The LaTeX Companion", authors: ["Mittelbach", "Goossens"], year: "2004", kind: "book", library: "My Library" },
+  { key: "tantau2023", title: "The TikZ and PGF Packages", authors: ["Tantau"], year: "2023", kind: "book", library: "Lab group" },
+];
+
 export async function invoke<T>(cmd: string, args: Record<string, any> = {}): Promise<T> {
   await delay(15);
   const r = await handle(cmd, args);
@@ -226,6 +236,36 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "read_binary":
       if (!files.has(a.path)) throw err(`Couldn't open “${a.path}”`);
       return (await fetch(a.path.endsWith(".pdf") ? samplePdfUrl : exampleImageUrl)).arrayBuffer();
+    case "zotero_pick":
+      // Stands in for the time spent in Zotero's picker.
+      await delay(1500);
+      return [
+        { citationKey: "knuth1984", locator: "12", label: "page", prefix: null, suffix: null, suppressAuthor: false },
+        { citationKey: "lamport1994", locator: null, label: null, prefix: null, suffix: null, suppressAuthor: false },
+      ];
+    case "zotero_web_account":
+      return mockZoteroAccount;
+    case "zotero_web_connect":
+      await delay(600);
+      if (!/^[A-Za-z0-9]+$/.test(String(a.apiKey).trim())) throw { source: "zotero", title: "That isn't a Zotero API key", detail: null, hint: "Copy the key zotero.org shows after “Save Key” — 24 letters and digits." };
+      if (String(a.apiKey).trim() === "wrong") throw { source: "zotero", title: "zotero.org didn't accept the API key", detail: null, hint: "The key may have been deleted or lacks library access. Connect again in Settings → Zotero." };
+      return (mockZoteroAccount = { username: "ada", userId: 4242 });
+    case "zotero_web_disconnect":
+      mockZoteroAccount = null;
+      return null;
+    case "zotero_search": {
+      await delay(120);
+      const q = String(a.query).toLowerCase();
+      return MOCK_ZOTERO.filter((f) => `${f.key} ${f.title} ${f.authors.join(" ")} ${f.year}`.toLowerCase().includes(q));
+    }
+    case "zotero_resolve":
+      return MOCK_ZOTERO.filter((f) => (a.keys as string[]).includes(f.key));
+    case "zotero_export":
+      return (a.wanted as { key: string }[])
+        .map(({ key }) => MOCK_ZOTERO.find((f) => f.key === key))
+        .filter((f) => f != null)
+        .map((f) => `@${f.kind === "book" ? "book" : "article"}{${f.key},\n  title = {${f.title}},\n  author = {${f.authors.join(" and ")}},\n  ${a.biblatex ? "date" : "year"} = {${f.year}},\n}`)
+        .join("\n\n");
     case "scan_refs": {
       const labels: { name: string; file: string; line: number }[] = [];
       const citations: CiteRef[] = [];
@@ -238,7 +278,12 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
           citations.push({ kind: m[1].toLowerCase(), key: m[2].trim(), title: field("title"), authors, year: field("year"), file: f });
         }
       }
-      return { labels, citations };
+      const cited = new Set<string>();
+      for (const [f, t] of files) {
+        if (f.endsWith(".tex")) for (const m of t.replace(/(^|[^\\])%.*$/gm, "$1").matchAll(/\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[[^\]\n]*\])*\{([^}\n]*)\}/g)) m[1].split(",").forEach((k) => k.trim() && cited.add(k.trim()));
+        if (f.endsWith(".typ")) for (const m of t.matchAll(/(?<![\w])@([\p{L}\p{N}_][\p{L}\p{N}_\-:.]*[\p{L}\p{N}_])/gu)) if (!labels.some((l) => l.name === m[1])) cited.add(m[1]);
+      }
+      return { labels, citations, cited: [...cited] };
     }
     case "save_project_settings":
       settings = a.settings;
@@ -297,6 +342,16 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       mockProjects = mockProjects.filter((p) => p.root !== a.root);
       return null;
     case "git_clone": {
+      // URLs with “broken” fail the way Git does when it gives no reason.
+      if (/broken/.test(String(a.url))) {
+        await delay(300);
+        throw {
+          source: "git",
+          title: "Git couldn't clone",
+          hint: "See Git's message above. If it doesn't help, the same command in a terminal may tell you more.",
+          detail: "Cloning into 'broken'...\nremote: Enumerating objects: 13, done.\nReceiving objects: 100% (13/13), done.\n(git was ended by signal 13)\n\nGit trace:\nstart git clone --progress -- https://github.com/you/broken broken\nchild_start[0] git remote-https origin https://github.com/you/broken\nchild_exit[0] pid:4711 code:0\nsignal elapsed:1.203 code:13",
+        };
+      }
       // URLs with “private” need a sign-in for their server.
       const cloneHost = String(a.url).replace(/^https?:\/\//, "").split("/")[0].toLowerCase();
       if (/private/.test(String(a.url)) && !mockLogins.some((l) => l.host === cloneHost)) {

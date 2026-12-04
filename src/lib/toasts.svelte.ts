@@ -33,6 +33,7 @@ const SOURCE_LABEL: Record<AppError["source"], string> = {
   engine: "TeX engine",
   archive: "ZIP",
   git: "Git",
+  zotero: "Zotero",
   app: "KernTeX",
 };
 

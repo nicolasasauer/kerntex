@@ -3,7 +3,7 @@ members = ["mcp-proxy"]
 
 [package]
 name = "kerntex"
-version = "0.4.2"
+version = "0.4.4"
 description = "A fast, modern, local LaTeX editor"
 authors = ["Nicolas Sauer"]
 license = "MIT"
@@ -50,7 +50,7 @@ schemars = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] }
 # One-time token for the Git sign-in prompt (core/askpass.rs); already in the tree through `uuid`.
 getrandom = "0.4"
-# “Sign in with GitHub” (core/github.rs); both already in the tree through typst-kit's package downloader.
+# “Sign in with GitHub” (core/github.rs) and the Zotero picker (core/zotero.rs); both already in the tree through typst-kit's package downloader.
 ureq = { version = "2.12", default-features = false, features = ["native-tls", "json", "gzip"] }
 native-tls = "0.2"
 

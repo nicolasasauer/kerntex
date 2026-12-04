@@ -1,6 +1,6 @@
 // Mirrors the serde types in src-tauri/src/core (camelCase).
 
-export type ErrorSource = "fileSystem" | "engine" | "archive" | "git" | "app";
+export type ErrorSource = "fileSystem" | "engine" | "archive" | "git" | "zotero" | "app";
 
 export interface AppError {
   source: ErrorSource;
@@ -165,9 +165,43 @@ export interface CiteRef {
   file: string;
 }
 
+/** A reference picked in Zotero's citation picker (src-tauri/src/core/zotero.rs). */
+export interface ZoteroPick {
+  citationKey: string;
+  /** Page, chapter … (`label` says which, e.g. "page"). */
+  locator: string | null;
+  label: string | null;
+  prefix: string | null;
+  suffix: string | null;
+  suppressAuthor: boolean;
+}
+
+/** An item in the Zotero library (src-tauri/src/core/zotero_library.rs). */
+export interface ZoteroFound {
+  key: string;
+  title: string | null;
+  /** Family names (or an organisation's name). */
+  authors: string[];
+  year: string | null;
+  /** CSL type: "book", "article-journal" … */
+  kind: string;
+  /** The library in Zotero: "My Library", a group's name, or "zotero.org" (online library). */
+  library: string;
+  /** Online library only: the item's key on zotero.org. */
+  item?: string;
+}
+
+/** The connected zotero.org account (src-tauri/src/core/zotero_web.rs). */
+export interface ZoteroAccount {
+  username: string;
+  userId: number;
+}
+
 export interface ProjectRefs {
   labels: LabelRef[];
   citations: CiteRef[];
+  /** Keys cited in .tex / .typ files, each once. */
+  cited: string[];
 }
 
 export type Template =

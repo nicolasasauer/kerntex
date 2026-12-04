@@ -1,0 +1,7 @@
+fig/map.png: image updated
+fig/old.png: image removed
+fig/plot.png: image added
+refs.bib: references added: doe2019 “Statistical Learning for Agriculture”, lee2020 “Satellite Data in Crop Models”
+refs.bib: references updated: smith2021 “Rainfall and Yields”
+---
+Add references doe2019 and lee2020, update reference smith2021

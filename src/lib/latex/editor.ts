@@ -10,19 +10,23 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } 
 import { StreamLanguage, bracketMatching, syntaxHighlighting, HighlightStyle, indentOnInput, foldGutter, foldKeymap } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
-import { autocompletion, acceptCompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippetCompletion, type CompletionContext, type Completion } from "@codemirror/autocomplete";
+import { autocompletion, acceptCompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippetCompletion, insertCompletionText, type CompletionContext, type Completion, type CompletionResult } from "@codemirror/autocomplete";
 import { linter, lintGutter, forceLinting, type Diagnostic as CmDiagnostic } from "@codemirror/lint";
 import { tags as t } from "@lezer/highlight";
 import { COMMANDS, ENVIRONMENTS, ENV_BODY, TYPST_FUNCTIONS } from "./completions";
 import { typst } from "./typst-mode";
 import { searchCitations } from "./citeSearch";
 import { findMissingPackages, usepackageInsertPos, PACKAGE_INFO } from "./packages";
-import type { Diagnostic, ProjectRefs } from "../types";
+import type { Diagnostic, ProjectRefs, ZoteroFound } from "../types";
 import { spellChecking, recheckSpelling, spellMenuAtCursor, type SpellHost } from "./spell";
 
 export interface EditorHost extends SpellHost {
   onChange(path: string, text: string): void;
   getRefs(): ProjectRefs;
+  /** Zotero items for a citation query (empty when Zotero isn't there); never throws. */
+  searchZotero(query: string): Promise<ZoteroFound[]>;
+  /** A citation from Zotero was inserted (its entry may need to go into the .bib). */
+  onZoteroCite(found: ZoteroFound): void;
   /** Compile diagnostics for this file. */
   getDiagnostics(path: string): Diagnostic[];
   /** Preamble source for package checks (the main file's text), or null. */
@@ -134,6 +138,59 @@ function typstCompletions(host: EditorHost) {
     const word = ctx.matchBefore(/#[a-zA-Z.]*$/);
     if (!word || (word.from === word.to && !ctx.explicit)) return null;
     return { from: word.from, validFor: /^#[a-zA-Z.]*$/, options: fnOptions };
+  };
+}
+
+/** Where a citation key is being typed: in `\cite{…}` (LaTeX) or after `@` (Typst). */
+function citeQuery(ctx: CompletionContext, typst: boolean): { from: number; query: string } | null {
+  if (typst) {
+    const ref = ctx.matchBefore(/@[\p{L}\p{N}_\-.:]*$/u);
+    if (!ref || (ref.from > 0 && /\w/.test(ctx.state.sliceDoc(ref.from - 1, ref.from)))) return null;
+    return { from: ref.from + 1, query: ref.text.slice(1) };
+  }
+  const arg = ctx.matchBefore(/\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{([^}]*)$/);
+  if (!arg) return null;
+  const inner = arg.text.slice(arg.text.lastIndexOf("{") + 1);
+  const query = inner.slice(inner.lastIndexOf(",") + 1);
+  return { from: arg.to - query.trimStart().length, query: query.trim() };
+}
+
+/** `Knuth 1984 · The TeXbook` */
+function zoteroDetail(f: ZoteroFound): string {
+  const [a, b] = f.authors;
+  const who = !a ? "" : f.authors.length === 1 ? a : f.authors.length === 2 ? `${a} & ${b}` : `${a} et al.`;
+  return [[who, f.year].filter(Boolean).join(" "), f.title].filter(Boolean).join(" · ");
+}
+
+/**
+ * Citations from the Zotero library that the project's .bib files don't have
+ * yet, listed under “Zotero” below the project's own. Asked for after a short
+ * pause in typing, so Zotero isn't queried on every keystroke.
+ */
+function zoteroCompletions(host: EditorHost, typst: boolean) {
+  return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
+    const at = citeQuery(ctx, typst);
+    if (!at || at.query.length < 3) return null;
+    await new Promise((r) => setTimeout(r, 250));
+    if (ctx.aborted) return null;
+    const known = new Set(host.getRefs().citations.map((c) => c.key));
+    const found = (await host.searchZotero(at.query)).filter((f) => !known.has(f.key));
+    if (ctx.aborted || found.length === 0) return null;
+    return {
+      from: at.from,
+      filter: false,
+      options: found.map((f) => ({
+        label: f.key,
+        detail: zoteroDetail(f),
+        info: [f.title, f.authors.join(", "), `Zotero · ${f.library} — added to the .bib when chosen`].filter(Boolean).join("\n"),
+        type: "text",
+        section: { name: "Zotero", rank: 1 },
+        apply: (view, _c, from, to) => {
+          view.dispatch(insertCompletionText(view.state, f.key, from, to));
+          host.onZoteroCite(f);
+        },
+      })),
+    };
   };
 }
 
@@ -291,6 +348,10 @@ export interface EditorController {
   applyText(path: string, text: string): boolean;
   /** Inserts at the cursor of the current file (on a fresh line) and selects nothing. */
   insertAtCursor(text: string): void;
+  /** Text of the cursor's line before and after the cursor (selection: around it). */
+  cursorContext(): { before: string; after: string };
+  /** Replaces the selection (or inserts at the cursor) inline, cursor after it. */
+  insertInline(text: string): void;
   /** 1-based line of the cursor in the current file. */
   cursorLine(): number;
   focus(): void;
@@ -333,7 +394,10 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
     EditorState.allowMultipleSelections.of(true), indentOnInput(), bracketMatching(), closeBrackets(), rectangularSelection(),
     highlightActiveLine(), highlightSelectionMatches(), search({ top: true }),
     isTypst(path) ? typstLang : latex, syntaxHighlighting(highlight), baseTheme,
-    autocompletion({ override: [isTypst(path) ? typstCompletions(host) : latexCompletions(host)], icons: false, activateOnTyping: true, defaultKeymap: false }),
+    autocompletion({
+      override: [isTypst(path) ? typstCompletions(host) : latexCompletions(host), zoteroCompletions(host, isTypst(path))],
+      icons: false, activateOnTyping: true, defaultKeymap: false,
+    }),
     acceptC.of(completionKeys(opts.completionAccept)),
     latexLinter(host, () => current), lintGutter(), packageHover, syncClick(host, () => current),
     /\.(tex|ltx)$/i.test(path) ? spellChecking(host, () => current) : [],
@@ -454,6 +518,16 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
     setOptions(o) {
       lastOptions = { ...lastOptions, ...o };
       view.dispatch({ effects: optionEffects(lastOptions) });
+    },
+    cursorContext() {
+      const { from, to } = view.state.selection.main;
+      const line = view.state.doc.lineAt(from);
+      const end = view.state.doc.lineAt(to);
+      return { before: line.text.slice(0, from - line.from), after: end.text.slice(to - end.from) };
+    },
+    insertInline(text) {
+      view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: "input" });
+      view.focus();
     },
     cursorLine: () => view.state.doc.lineAt(view.state.selection.main.head).number,
     focus: () => view.focus(),

@@ -17,6 +17,8 @@ pub enum ErrorSource {
     Archive,
     /// The system `git` (version control).
     Git,
+    /// Zotero and its Better BibTeX add-on (citation picker).
+    Zotero,
     /// A bug or invalid request inside KernTeX itself.
     App,
 }

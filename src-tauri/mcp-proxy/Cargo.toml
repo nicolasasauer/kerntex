@@ -1,6 +1,6 @@
 [package]
 name = "kerntex-mcp"
-version = "0.4.2"
+version = "0.4.4"
 description = "Connects AI agents (MCP clients) to the running KernTeX app"
 authors = ["Nicolas Sauer"]
 license = "MIT"

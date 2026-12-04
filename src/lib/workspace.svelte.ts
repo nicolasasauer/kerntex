@@ -106,7 +106,7 @@ class Workspace {
   project: ProjectInfo | null = $state(null);
   tabs: Tab[] = $state([]);
   active: string | null = $state(null);
-  refs: ProjectRefs = $state({ labels: [], citations: [] });
+  refs: ProjectRefs = $state({ labels: [], citations: [], cited: [] });
   status: CompileStatus = $state({ state: "idle" });
   diagnostics: Diagnostic[] = $state([]);
   log = $state("");

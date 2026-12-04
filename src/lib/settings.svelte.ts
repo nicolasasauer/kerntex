@@ -35,6 +35,10 @@ const defaults = {
   mcpEnabled: false,
   /** When off, agents may read and compile but not change files. */
   mcpAllowEdits: true,
+  /** Search the Zotero library in `\cite{` / `@` completion (Zotero with Better BibTeX running). */
+  zoteroSearch: true,
+  /** Cited Zotero entries missing from the project's .bib are added to it. */
+  zoteroAutoBib: true,
   /** Ask the Git remote for new commits in the background (fetch only, never changes files). */
   autoFetch: true,
   /** Native menu bar (File / Edit / View …) in the desktop app. */

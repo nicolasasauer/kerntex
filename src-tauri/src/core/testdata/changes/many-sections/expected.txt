@@ -1,0 +1,9 @@
+main.tex › “Chapter section number 1”: text edited (4 words added, 0 removed): +“with an added clause”
+main.tex › “Chapter section number 2”: text edited (4 words added, 0 removed): +“with an added clause”
+main.tex › “Chapter section number 3”: text edited (4 words added, 0 removed): +“with an added clause”
+main.tex › “Chapter section number 4”: text edited (4 words added, 0 removed): +“with an added clause”
+main.tex › “Chapter section number 5”: text edited (4 words added, 0 removed): +“with an added clause”
+main.tex › “Chapter section number 6”: text edited (4 words added, 0 removed): +“with an added clause”
+main.tex › “Chapter section number 7”: text edited (4 words added, 0 removed): +“with an added clause”
+---
+Add “with an added clause” to 7 sections

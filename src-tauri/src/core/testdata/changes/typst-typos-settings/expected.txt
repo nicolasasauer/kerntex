@@ -1,0 +1,4 @@
+notes.typ: settings changed (text): “#set text(font: "Linux Libertine", lang: "de")” → “#set text(font: "New Computer Modern", lang: "de")”
+notes.typ › “Einleitung”: typos fixed (1): “fasen” → “fassen”
+---
+Fix typo “fasen” → “fassen” in “Einleitung”, update document settings

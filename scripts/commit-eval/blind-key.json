@@ -1,0 +1,362 @@
+{
+ "Gekkio_gb-ctr/12951b328c": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "C",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "F",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "Gekkio_gb-ctr/5773d4ecad": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "G",
+  "qwen3.5-0.8b:draft": "A",
+  "qwen3.5-2b:facts": "E",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "F",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "Gekkio_gb-ctr/66599eaa27": {
+  "rules": "F",
+  "qwen3.5-0.8b:facts": "D",
+  "qwen3.5-0.8b:draft": "D",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "E",
+  "qwen3.5-2b:diff": "C",
+  "qwen3.5-0.8b:diff": "B"
+ },
+ "Gekkio_gb-ctr/8a7a0128e6": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "F",
+  "qwen3.5-0.8b:draft": "A",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "E",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "Gekkio_gb-ctr/9404f1114f": {
+  "rules": "B",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "F",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "E",
+  "qwen3.5-0.8b:diff": "D"
+ },
+ "Gekkio_gb-ctr/adbd0f5e11": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "F",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "G",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "Gekkio_gb-ctr/d4983308fa": {
+  "rules": "B",
+  "qwen3.5-0.8b:facts": "F",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "E",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "A",
+  "qwen3.5-0.8b:diff": "D"
+ },
+ "Gekkio_gb-ctr/d8f4e7b981": {
+  "rules": "G",
+  "qwen3.5-0.8b:facts": "F",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "D",
+  "qwen3.5-2b:draft": "E",
+  "qwen3.5-2b:diff": "A",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "Gekkio_gb-ctr/fc3fbd8d18": {
+  "rules": "A",
+  "qwen3.5-0.8b:facts": "D",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "C",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "B",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "Gekkio_gb-ctr/ff06df0951": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "B",
+  "qwen3.5-0.8b:draft": "A",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "B",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "hmemcpy_ctfp/01d9453871": {
+  "rules": "E",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "D",
+  "qwen3.5-2b:diff": "F",
+  "qwen3.5-0.8b:diff": "G"
+ },
+ "hmemcpy_ctfp/1dc8a497d0": {
+  "rules": "C",
+  "qwen3.5-0.8b:facts": "E",
+  "qwen3.5-0.8b:draft": "D",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "F",
+  "qwen3.5-0.8b:diff": "B"
+ },
+ "hmemcpy_ctfp/58f2034ff2": {
+  "rules": "F",
+  "qwen3.5-0.8b:facts": "E",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "A",
+  "qwen3.5-0.8b:diff": "D"
+ },
+ "hmemcpy_ctfp/5945dab417": {
+  "rules": "F",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "D",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "E",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "hmemcpy_ctfp/65e70adb9d": {
+  "rules": "C",
+  "qwen3.5-0.8b:facts": "F",
+  "qwen3.5-0.8b:draft": "A",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "D",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "hmemcpy_ctfp/704ed097e0": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "E",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "F",
+  "qwen3.5-2b:diff": "B",
+  "qwen3.5-0.8b:diff": "A"
+ },
+ "hmemcpy_ctfp/92022fb1a8": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "F",
+  "qwen3.5-2b:diff": "G",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "hmemcpy_ctfp/b137b0fa2f": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "C",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "F",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "E",
+  "qwen3.5-0.8b:diff": "A"
+ },
+ "hmemcpy_ctfp/f4689aefd8": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "F",
+  "qwen3.5-2b:facts": "E",
+  "qwen3.5-2b:draft": "G",
+  "qwen3.5-2b:diff": "B",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "hmemcpy_ctfp/f91ad1e52e": {
+  "rules": "E",
+  "qwen3.5-0.8b:facts": "B",
+  "qwen3.5-0.8b:draft": "D",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "F",
+  "qwen3.5-2b:diff": "C",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "sefakilic_thesis/11e48a7101": {
+  "rules": "A",
+  "qwen3.5-0.8b:facts": "F",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "D",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "E",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "sefakilic_thesis/49378c8739": {
+  "rules": "A",
+  "qwen3.5-0.8b:facts": "F",
+  "qwen3.5-0.8b:draft": "G",
+  "qwen3.5-2b:facts": "E",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "D",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "sefakilic_thesis/62f6e000f7": {
+  "rules": "F",
+  "qwen3.5-0.8b:facts": "D",
+  "qwen3.5-0.8b:draft": "F",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "E",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "sefakilic_thesis/80d760e3e7": {
+  "rules": "B",
+  "qwen3.5-0.8b:facts": "E",
+  "qwen3.5-0.8b:draft": "F",
+  "qwen3.5-2b:facts": "C",
+  "qwen3.5-2b:draft": "D",
+  "qwen3.5-2b:diff": "G",
+  "qwen3.5-0.8b:diff": "A"
+ },
+ "sefakilic_thesis/8d58173b15": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "G",
+  "qwen3.5-0.8b:draft": "F",
+  "qwen3.5-2b:facts": "E",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "C",
+  "qwen3.5-0.8b:diff": "A"
+ },
+ "sefakilic_thesis/b257a23bf6": {
+  "rules": "C",
+  "qwen3.5-0.8b:facts": "B",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "D",
+  "qwen3.5-0.8b:diff": "D"
+ },
+ "sefakilic_thesis/bb64e147a3": {
+  "rules": "G",
+  "qwen3.5-0.8b:facts": "D",
+  "qwen3.5-0.8b:draft": "F",
+  "qwen3.5-2b:facts": "C",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "B",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "sefakilic_thesis/e86c6e74d2": {
+  "rules": "B",
+  "qwen3.5-0.8b:facts": "D",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "G",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "F",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "sefakilic_thesis/eb09163041": {
+  "rules": "C",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "F",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "E",
+  "qwen3.5-0.8b:diff": "D"
+ },
+ "sefakilic_thesis/ec1b91bca9": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "B",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "F",
+  "qwen3.5-2b:diff": "A",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "xu-cheng_thesis/091b28c0f6": {
+  "rules": "F",
+  "qwen3.5-0.8b:facts": "E",
+  "qwen3.5-0.8b:draft": "F",
+  "qwen3.5-2b:facts": "C",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "B",
+  "qwen3.5-0.8b:diff": "D"
+ },
+ "xu-cheng_thesis/1bb4dd9311": {
+  "rules": "C",
+  "qwen3.5-0.8b:facts": "D",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "B",
+  "qwen3.5-2b:draft": "B",
+  "qwen3.5-2b:diff": "A",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "xu-cheng_thesis/3d5162bb2b": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "C",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "A",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "xu-cheng_thesis/4d3ad8a69d": {
+  "rules": "C",
+  "qwen3.5-0.8b:facts": "A",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "E",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "B",
+  "qwen3.5-0.8b:diff": "D"
+ },
+ "xu-cheng_thesis/61a0a3c263": {
+  "rules": "B",
+  "qwen3.5-0.8b:facts": "E",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "D",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "C",
+  "qwen3.5-0.8b:diff": "C"
+ },
+ "xu-cheng_thesis/82817030c3": {
+  "rules": "C",
+  "qwen3.5-0.8b:facts": "D",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "F",
+  "qwen3.5-2b:diff": "G",
+  "qwen3.5-0.8b:diff": "E"
+ },
+ "xu-cheng_thesis/b06186a613": {
+  "rules": "E",
+  "qwen3.5-0.8b:facts": "B",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "F",
+  "qwen3.5-2b:draft": "D",
+  "qwen3.5-2b:diff": "G",
+  "qwen3.5-0.8b:diff": "A"
+ },
+ "xu-cheng_thesis/b77502aec5": {
+  "rules": "D",
+  "qwen3.5-0.8b:facts": "E",
+  "qwen3.5-0.8b:draft": "D",
+  "qwen3.5-2b:facts": "A",
+  "qwen3.5-2b:draft": "A",
+  "qwen3.5-2b:diff": "C",
+  "qwen3.5-0.8b:diff": "B"
+ },
+ "xu-cheng_thesis/df0eaf1218": {
+  "rules": "A",
+  "qwen3.5-0.8b:facts": "E",
+  "qwen3.5-0.8b:draft": "C",
+  "qwen3.5-2b:facts": "D",
+  "qwen3.5-2b:draft": "F",
+  "qwen3.5-2b:diff": "E",
+  "qwen3.5-0.8b:diff": "B"
+ },
+ "xu-cheng_thesis/f08a21ba80": {
+  "rules": "F",
+  "qwen3.5-0.8b:facts": "G",
+  "qwen3.5-0.8b:draft": "B",
+  "qwen3.5-2b:facts": "E",
+  "qwen3.5-2b:draft": "C",
+  "qwen3.5-2b:diff": "A",
+  "qwen3.5-0.8b:diff": "D"
+ }
+}

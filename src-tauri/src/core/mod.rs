@@ -5,6 +5,7 @@
 pub mod archive;
 pub mod askpass;
 pub mod buildinfo;
+pub mod changes;
 pub mod compile;
 pub mod diagnostics;
 pub mod edits;
@@ -23,3 +24,6 @@ pub mod templates;
 pub mod typst_engine;
 pub mod typst_sync;
 pub mod watch;
+pub mod zotero;
+pub mod zotero_library;
+pub mod zotero_web;
