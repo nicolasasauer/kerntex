@@ -807,7 +807,9 @@ fn has_conflict_markers(text: &str) -> bool {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Resolution {
     /// The file with every conflicting spot settled, written as given.
-    Text { content: String },
+    Text {
+        content: String,
+    },
     /// The whole file as the local branch has it (also for binary files).
     Mine,
     /// The whole file as the branch pulled in has it.
