@@ -5,7 +5,7 @@ type Pdfjs = typeof import("pdfjs-dist");
 let pdfjs: Promise<Pdfjs> | null = null;
 
 /**
- * pdf.js 5 uses JavaScript that only recent browsers have. Android's WebView
+ * pdf.js uses JavaScript that only recent browsers have. Android's WebView
  * is updated separately from the app and can be years old, so the app uses
  * pdf.js's "legacy" build there (and wherever the WebView lacks newer features).
  */

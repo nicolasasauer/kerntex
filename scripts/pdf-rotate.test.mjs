@@ -64,5 +64,5 @@ test("matches pdf.js for 0, 90, 180 and 270 degrees", async () => {
     close(r.width * r.height, 1000);
     if (page.rotate % 180 === 90) assert.deepEqual([r.width, r.height], [10, 100]);
   }
-  await doc.destroy();
+  await doc.loadingTask.destroy();
 });
