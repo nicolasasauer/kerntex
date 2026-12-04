@@ -6,6 +6,9 @@ bundled Tectonic, Typst with the built-in Typst compiler, and Git is built in
 too. Nothing goes to a server, except the LaTeX packages Tectonic downloads on
 first use (as on the desktop) and the Git remotes you push to.
 
+An experimental second interface for the same core, written in Flutter, lives
+in `mobile/`: see [flutter.md](flutter.md). It isn't released.
+
 ## What's different from the desktop
 
 | | Desktop | Android |

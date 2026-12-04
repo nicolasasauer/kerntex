@@ -21,6 +21,7 @@ For UI-only work, `npm run dev` serves the interface in a normal browser at http
 | `src-tauri/src/core/` | All domain logic in plain Rust (no Tauri): project files, compiling, log parsing, ZIP, settings, templates, Git (via the system `git`) |
 | `src-tauri/src/commands.rs` | Thin Tauri command wrappers |
 | `src-tauri/ffi/` | The same commands as a C library, without Tauri, for a Flutter shell ([docs/flutter.md](docs/flutter.md)) |
+| `mobile/` | An experimental Flutter shell for Android around that library; `src/embed/` is its editor page ([docs/flutter.md](docs/flutter.md)) |
 | `src-tauri/templates/` | New-project templates and the welcome project |
 | `src/lib/` | Frontend state (`workspace.svelte.ts`), API, commands/shortcuts, CodeMirror setup, LaTeX knowledge base |
 | `src/components/` | Svelte 5 components |
