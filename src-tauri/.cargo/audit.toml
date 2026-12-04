@@ -1,0 +1,12 @@
+# cargo-audit configuration (read by `cargo audit` in .github/workflows/audit.yml).
+# Every ignored advisory needs a reason and should be revisited on each Typst/Tauri update.
+
+[advisories]
+ignore = [
+  # quick-xml 0.38 (via typst -> hayagriva -> citationberg): quadratic time / unbounded
+  # namespace allocation, denial of service only. Fixed in quick-xml 0.41, but the newest
+  # citationberg (0.7) and typst (0.15.1) still require ^0.38. Only CSL styles and locales
+  # are parsed with it, and a crafted file can at worst hang the Typst compile.
+  "RUSTSEC-2026-0194",
+  "RUSTSEC-2026-0195",
+]

@@ -1,0 +1,57 @@
+name: Security audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "src-tauri/**/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/.cargo/audit.toml"
+      - ".github/workflows/audit.yml"
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "src-tauri/**/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/.cargo/audit.toml"
+      - ".github/workflows/audit.yml"
+  # New advisories appear without any change here, so check weekly as well.
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm:
+    name: npm audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Checks the lockfile against the GitHub Advisory Database; no install needed.
+      - run: npm audit --package-lock-only --audit-level=moderate
+
+  cargo:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # Checks Cargo.lock (app and mcp-proxy) against the RustSec database.
+      # Ignored advisories and their reasons: src-tauri/.cargo/audit.toml
+      - name: cargo audit
+        working-directory: src-tauri
+        run: cargo audit
