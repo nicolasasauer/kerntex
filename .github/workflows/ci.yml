@@ -69,6 +69,16 @@ jobs:
         working-directory: src-tauri
         run: cargo test --workspace -- --nocapture
 
+      # The Flutter shell links the core through ffi/ (docs/flutter.md).
+      - name: The core builds without Tauri
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo check -p kerntex-ffi
+          if cargo tree -p kerntex-ffi -e normal --prefix none | grep -E '^(tauri|wry|tao) v'; then
+            echo "::error::kerntex-ffi must not depend on Tauri"; exit 1
+          fi
+
       - name: MSIX package builds (Windows)
         if: runner.os == 'Windows'
         run: |

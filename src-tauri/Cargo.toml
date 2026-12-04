@@ -1,5 +1,5 @@
 [workspace]
-members = ["mcp-proxy"]
+members = ["mcp-proxy", "ffi"]
 
 [package]
 name = "kerntex"
@@ -15,18 +15,27 @@ rust-version = "1.92"
 name = "kerntex_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[bin]]
+name = "kerntex"
+path = "src/main.rs"
+required-features = ["app"]
+
 [features]
+default = ["app"]
+# The Tauri app (`commands`, `run`). Without it only `core` and `mcp` are
+# built: that is what the Flutter shell links through `ffi/` (docs/flutter.md).
+app = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener", "dep:tauri-build", "dep:gtk"]
 # Android end-to-end tests (scripts/android/e2e.mjs) drive the WebView over
 # the DevTools protocol; only test builds enable this.
-e2e = ["tauri/devtools"]
+e2e = ["app", "tauri/devtools"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = [], optional = true }
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
+tauri = { version = "2", features = [], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-opener = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Reading `.synctex.gz` (core/synctex.rs); already in the tree through `zip`.
@@ -57,7 +66,7 @@ native-tls = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already in the tree through Tauri; only used to right-align shortcut text in
 # the native menu bar (commands.rs, `gtk_shortcut_labels`).
-gtk = "0.18"
+gtk = { version = "0.18", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # Android has no system trash; core::project keeps its own (see trash_dir).
