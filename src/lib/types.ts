@@ -186,6 +186,12 @@ export interface GitChange {
   deletedBy?: "you" | "remote" | "both";
 }
 
+/**
+ * How a conflicted file is settled. `asIs`, `mine` and `theirs` never send
+ * text, so a read that is slow or fails can't empty the file.
+ */
+export type Resolution = { kind: "text"; content: string } | { kind: "mine" } | { kind: "theirs" } | { kind: "asIs" } | { kind: "delete" };
+
 export interface CommitInfo {
   hash: string;
   subject: string;

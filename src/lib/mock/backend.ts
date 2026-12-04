@@ -509,11 +509,14 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
       fetched = remoteCommits;
       return gitMock("git_status", a);
     }
-    case "git_resolve_conflict":
-      if (a.content === null) files.delete(a.path);
-      else files.set(a.path, a.content);
+    case "git_resolve_conflict": {
+      const r = a.resolution as { kind: string; content?: string };
+      if (r.kind === "delete") files.delete(a.path);
+      else if (r.kind === "text") files.set(a.path, r.content ?? "");
+      else if (r.kind === "mine" && a.path === "main.tex" && beforeMerge !== null) files.set(a.path, beforeMerge);
       conflicted.delete(a.path);
       return null;
+    }
     case "git_diff":
       return mockDiff(a.path);
     case "git_suggest_message": {

@@ -2,6 +2,7 @@
   // Resolves a file a pull left with conflicts: for every spot where both
   // sides changed the same lines, the user picks one version (or both) and
   // sees right away which lines the file will contain.
+  import { untrack } from "svelte";
   import Modal from "./Modal.svelte";
   import Check from "@lucide/svelte/icons/check";
   import FilePen from "@lucide/svelte/icons/file-pen";
@@ -9,6 +10,7 @@
   import { git } from "../lib/git.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { parseConflicts, resolveText, chosenLines, type Choice, type Conflict, type Parsed } from "../lib/conflicts";
+  import type { Resolution } from "../lib/types";
 
   let { path, onClose }: { path: string; onClose: () => void } = $props();
 
@@ -17,8 +19,12 @@
   const left = $derived(git.conflicts.length);
 
   let parsed = $state<Parsed | null>(null);
-  let raw = $state("");
+  /** The file as it is on disk; null until read (or when it can't be read). */
+  let raw = $state<string | null>(null);
+  let reading = $state(true);
   let loadError = $state<string | null>(null);
+  /** Unsaved edits to this file couldn't be saved: resolving would lose them. */
+  let unsaved = $state(false);
   let choices: (Choice | null)[] = $state([]);
   let saving = $state(false);
 
@@ -29,19 +35,37 @@
     const p = path;
     const root = ws.project?.root;
     if (!root) return;
-    parsed = null;
-    loadError = null;
-    api
-      .readFile(root, p)
-      .then((text) => {
-        if (p !== path) return;
-        const next = parseConflicts(text);
-        raw = text;
-        parsed = next;
-        choices = next.conflicts.map(() => null);
-      })
-      .catch((e) => (loadError = toAppError(e).title));
+    // Only the path and project start a read: saving the tab must not re-run it.
+    untrack(() => void load(root, p));
   });
+
+  async function load(root: string, p: string) {
+    parsed = null;
+    raw = null;
+    loadError = null;
+    unsaved = false;
+    reading = true;
+    // Edits in the editor that aren't saved yet belong in what's resolved:
+    // save them first, or the dialog would work on an older text.
+    if (ws.tabs.some((t) => t.path === p && (t.dirty || t.conflict)) && !(await ws.saveFile(p))) {
+      if (p !== path) return;
+      unsaved = true;
+      reading = false;
+      return;
+    }
+    try {
+      const text = await api.readFile(root, p);
+      if (p !== path) return;
+      const next = parseConflicts(text);
+      raw = text;
+      parsed = next;
+      choices = next.conflicts.map(() => null);
+    } catch (e) {
+      if (p === path) loadError = toAppError(e).title;
+    } finally {
+      if (p === path) reading = false;
+    }
+  }
 
   const decided = $derived(choices.filter((c) => c !== null).length);
   const total = $derived(parsed?.conflicts.length ?? 0);
@@ -82,7 +106,7 @@
     if (!parsed || decided < total) return;
     saving = true;
     // Moves on to the next conflicted file, or closes when none is left.
-    await git.resolve(path, resolveText(parsed, choices as Choice[]));
+    await git.resolve(path, { kind: "text", content: resolveText(parsed, choices as Choice[]) });
     saving = false;
   }
 
@@ -93,9 +117,10 @@
     ];
   }
 
-  async function keepFile(keep: boolean) {
+  /** Settles the file without sending its text: as it is on disk, one side's whole file, or deleted. */
+  async function settle(how: Resolution) {
     saving = true;
-    await git.resolve(path, keep ? raw : null);
+    await git.resolve(path, how);
     saving = false;
   }
 
@@ -121,13 +146,15 @@
   </div>
 
   <div class="body">
-    {#if loadError && !change?.deletedBy}
-      <p class="msg">Couldn't read the file: {loadError}</p>
+    {#if unsaved}
+      <p class="msg">This file has edits that couldn't be saved. Save them or choose a version in its tab first, then resolve the conflict.</p>
     {:else if change?.deletedBy}
       {#if change.deletedBy !== "both"}
         <p class="label">The file as it is now ({change.deletedBy === "remote" ? "your version" : `the version from ${theirsName}`}):</p>
-        <pre class="whole">{raw}</pre>
+        {#if raw !== null}<pre class="whole">{raw}</pre>{:else if reading}<p class="msg muted"><span class="spinner"></span> Reading the file…</p>{:else}<p class="msg muted">{loadError ?? "No preview for this file."}</p>{/if}
       {/if}
+    {:else if loadError}
+      <p class="msg">{loadError}. KernTeX can't show this file line by line, so keep one version of it whole.</p>
     {:else if !parsed}
       <p class="msg muted"><span class="spinner"></span> Reading the file…</p>
     {:else if total === 0}
@@ -172,13 +199,18 @@
   <div class="actions">
     <button class="btn ghost" onclick={byHand} title="Open the file and edit the conflict markers yourself"><FilePen size={14} />Edit by hand</button>
     <span class="grow"></span>
-    {#if change?.deletedBy === "both"}
-      <button class="btn primary" disabled={saving} onclick={() => keepFile(false)}>Delete the file</button>
+    {#if unsaved}
+      <!-- Nothing to choose until the edits are saved. -->
+    {:else if change?.deletedBy === "both"}
+      <button class="btn primary" disabled={saving} onclick={() => settle({ kind: "delete" })}>Delete the file</button>
     {:else if change?.deletedBy}
-      <button class="btn" disabled={saving} onclick={() => keepFile(false)}>Delete the file</button>
-      <button class="btn primary" disabled={saving} onclick={() => keepFile(true)}>Keep the file</button>
+      <button class="btn" disabled={saving || reading} onclick={() => settle({ kind: "delete" })}>Delete the file</button>
+      <button class="btn primary" disabled={saving || reading} onclick={() => settle({ kind: "asIs" })}>Keep the file</button>
+    {:else if loadError}
+      <button class="btn" disabled={saving} onclick={() => settle({ kind: "mine" })}>Keep your version</button>
+      <button class="btn primary" disabled={saving} onclick={() => settle({ kind: "theirs" })}>Keep the version from {theirsName}</button>
     {:else if parsed && total === 0}
-      <button class="btn primary" disabled={saving} onclick={() => keepFile(true)}>Mark as resolved</button>
+      <button class="btn primary" disabled={saving} onclick={() => settle({ kind: "asIs" })}>Mark as resolved</button>
     {:else if parsed}
       <button class="btn small" onclick={() => all("mine")}>All mine</button>
       <button class="btn small" onclick={() => all("theirs")}>All from {theirsName}</button>

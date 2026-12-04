@@ -16,7 +16,7 @@ use super::askpass::{self, Outcome, Prompt, PromptKind, RememberOption, Target};
 use super::compile::{find_in_path, hide_window, kill_tree};
 use super::error::{AppError, ErrorSource, Result};
 use super::project::{self, BUILD_DIR};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -883,14 +883,37 @@ fn has_conflict_markers(text: &str) -> bool {
     false
 }
 
-/// Settles one conflicted file: writes the chosen `content`, or deletes the
-/// file when it's `None`, and marks the conflict as resolved (stages it).
-pub fn resolve_conflict(root: &Path, path: &str, content: Option<&str>) -> Result<()> {
+/// How the user settled a conflicted file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Resolution {
+    /// The file with every conflicting spot settled, written as given.
+    Text { content: String },
+    /// The whole file as the local branch has it (also for binary files).
+    Mine,
+    /// The whole file as the branch pulled in has it.
+    Theirs,
+    /// The file as it is on disk now: Git never sees text from the UI, so a
+    /// slow or failed read can't empty it.
+    AsIs,
+    Delete,
+}
+
+/// Settles one conflicted file as `how` says and marks the conflict as
+/// resolved (stages it).
+pub fn resolve_conflict(root: &Path, path: &str, how: &Resolution) -> Result<()> {
     let abs = project::resolve(root, path)?;
-    match content {
-        Some(text) => project::write_text(root, path, text)?,
-        None if abs.exists() => std::fs::remove_file(&abs).map_err(|e| AppError::io("delete", &abs, e))?,
-        None => {}
+    match how {
+        Resolution::Text { content } => project::write_text(root, path, content)?,
+        Resolution::Mine => run(root, "keep your version", &["checkout", "--ours", "--", path]).map(|_| ())?,
+        Resolution::Theirs => run(root, "keep the remote's version", &["checkout", "--theirs", "--", path]).map(|_| ())?,
+        Resolution::AsIs if !abs.exists() => {
+            return Err(AppError::new(ErrorSource::Git, format!("“{path}” isn't there anymore"))
+                .hint("Delete it to resolve the conflict, or restore the file first."))
+        }
+        Resolution::AsIs => {}
+        Resolution::Delete if abs.exists() => std::fs::remove_file(&abs).map_err(|e| AppError::io("delete", &abs, e))?,
+        Resolution::Delete => {}
     }
     run(root, "mark the conflict as resolved", &["add", "-A", "--", path]).map(|_| ())
 }
@@ -1633,13 +1656,29 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         let r = pull(&root, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
         assert_eq!(r.conflicts.len(), 1);
         let resolved = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nHi there\n\\end{document}\n";
-        resolve_conflict(&root, "main.tex", Some(resolved)).unwrap();
+        resolve_conflict(&root, "main.tex", &Resolution::Text { content: resolved.into() }).unwrap();
         let st = status(&root).unwrap();
         assert!(st.merging && st.changes.iter().all(|c| c.kind != ChangeKind::Conflicted), "{:?}", st.changes);
         commit(&root, "Merge").unwrap();
         let st = status(&root).unwrap();
         assert!(!st.merging && st.changes.is_empty() && st.behind == 0);
         assert_eq!(fs::read_to_string(root.join("main.tex")).unwrap(), resolved);
+
+        // A binary file changed on both sides: settled by taking one side whole.
+        fs::write(other.join("plot.png"), b"\x89PNG\0theirs").unwrap();
+        git(&other, &["commit", "-qam", "Their plot"]);
+        git(&other, &["push", "-q"]);
+        fs::write(root.join("plot.png"), b"\x89PNG\0mine").unwrap();
+        commit(&root, "My plot").unwrap();
+        let r = pull(&root, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
+        assert_eq!(r.conflicts, vec!["plot.png".to_string()]);
+        resolve_conflict(&root, "plot.png", &Resolution::Theirs).unwrap();
+        assert_eq!(fs::read(root.join("plot.png")).unwrap(), b"\x89PNG\0theirs");
+        assert!(status(&root).unwrap().changes.iter().all(|c| c.kind != ChangeKind::Conflicted));
+        // As it is: a file that isn't there can't be kept.
+        assert!(resolve_conflict(&root, "gone.tex", &Resolution::AsIs).is_err());
+        commit(&root, "Merge plot").unwrap();
+        assert!(!status(&root).unwrap().merging);
 
         fs::remove_dir_all(base).ok();
     }
