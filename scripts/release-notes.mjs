@@ -9,9 +9,12 @@
 //       edits made to the draft count) and puts it into the pending Store submission
 //       of every language. Needs AZURE_AD_TENANT_ID, AZURE_AD_CLIENT_ID,
 //       AZURE_AD_CLIENT_SECRET, MSSTORE_PRODUCT_ID and the gh CLI.
+//       It also sets the search terms and notes for certification from
+//       docs/store-listing.md (a new submission starts from the last published one).
 //       With --commit, it then sends the submission to certification.
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,6 +66,50 @@ export function applyReleaseNotes(submission, text) {
   return changed;
 }
 
+// --- Listing details kept in docs/store-listing.md -----------------------------
+// msstore publish replaces a draft submission with a copy of the last published one,
+// so fixes made by hand in Partner Center would be lost: the release sets them again.
+
+const LISTING_DOC = fileURLToPath(new URL("../docs/store-listing.md", import.meta.url));
+
+/** The backticked terms after a "**<label>**…:" line, e.g. the search terms. */
+function termsAfter(doc, label) {
+  const line = doc.split("\n").find((l) => l.startsWith(`**${label}`));
+  return line ? [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]) : [];
+}
+
+/** Search terms per language prefix and the notes for certification, from store-listing.md. */
+export function listingDetails(doc) {
+  doc = doc.replace(/\r\n/g, "\n");
+  const keywords = { en: termsAfter(doc, "Search terms"), de: termsAfter(doc, "Suchbegriffe") };
+  const lines = doc.split("\n");
+  const start = lines.findIndex((l) => /^## .*Notes for certification/i.test(l));
+  let notes = "";
+  if (start >= 0) {
+    const rest = lines.slice(start + 1);
+    const end = rest.findIndex((l) => /^#{1,2}\s/.test(l));
+    notes = (end < 0 ? rest : rest.slice(0, end))
+      .filter((l) => l.startsWith(">"))
+      .map((l) => l.replace(/^>\s?/, ""))
+      .join("\n")
+      .trim();
+  }
+  return { keywords, notes };
+}
+
+/** Puts the search terms (by language prefix, e.g. "de" for "de-de") and the certification notes into a submission. */
+export function applyListingDetails(submission, { keywords, notes }) {
+  const changed = [];
+  for (const [lang, listing] of Object.entries(submission.listings ?? {})) {
+    const terms = keywords[lang.toLowerCase().split("-")[0]];
+    if (!listing?.baseListing || !terms?.length) continue;
+    listing.baseListing.keywords = terms.slice(0, 7);
+    changed.push(lang);
+  }
+  if (notes) submission.notesForCertification = notes;
+  return changed;
+}
+
 // --- Store submission API (the same one the msstore CLI uses) ------------------
 
 const API = "https://manage.devcenter.microsoft.com/v1.0/my";
@@ -102,6 +149,18 @@ async function store(tag, commit, env = process.env) {
   const pending = (await api(auth, "GET", `/applications/${app}`)).pendingApplicationSubmission;
   if (!pending?.id) throw new Error("No pending submission. Upload the package first (msstore publish --noCommit).");
   const path = `/applications/${app}/submissions/${pending.id}`;
+
+  // Search terms and certification notes from docs/store-listing.md: without them a
+  // fresh submission repeats whatever the last published one had.
+  try {
+    const details = listingDetails(readFileSync(LISTING_DOC, "utf8"));
+    const submission = await api(auth, "GET", path);
+    const langs = applyListingDetails(submission, details);
+    await api(auth, "PUT", path, submission);
+    console.log(`Search terms set for ${langs.join(", ") || "no language"}; notes for certification ${details.notes ? "set" : "unchanged"}.`);
+  } catch (e) {
+    console.log(`::warning::Couldn't set search terms / certification notes: ${e.message}`);
+  }
 
   // The notes are a nice-to-have: if they fail, the update still goes out.
   try {
