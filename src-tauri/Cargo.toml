@@ -34,7 +34,7 @@ flate2 = "1"
 # Files picked on a phone reach the backend base64-encoded (Android's IPC has no binary bodies).
 base64 = "0.22"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 spellbook = "0.4"
 typst = "0.15.1"
 typst-pdf = "0.15.1"
