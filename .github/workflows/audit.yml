@@ -1,0 +1,43 @@
+name: Audit
+
+# Known vulnerabilities in the dependencies that ship with the app
+# (RustSec for the Rust crates, the npm advisories for the frontend).
+# Weekly, when the lockfiles change on main, and by hand. Not on pull
+# requests: a new advisory shouldn't turn unrelated work red.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - package-lock.json
+      - src-tauri/Cargo.lock
+      - .github/workflows/audit.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Only what ends up in the app, not the build tools.
+      - run: npm audit --omit=dev --audit-level=high
+
+  cargo:
+    name: cargo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: cargo audit
+        working-directory: src-tauri
+        run: cargo audit

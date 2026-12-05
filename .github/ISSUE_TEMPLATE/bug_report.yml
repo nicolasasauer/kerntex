@@ -1,0 +1,63 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead. A screenshot often says most.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest way to see it. For compile problems, a minimal document helps a lot.
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. …
+  - type: input
+    id: version
+    attributes:
+      label: KernTeX version
+      description: Shown in Settings (“About KernTeX …”); on Android also at the bottom of the start screen.
+      placeholder: 0.4.4
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Installed from
+      options:
+        - GitHub release
+        - Microsoft Store
+        - Google Play
+        - Built from source
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Document type and engine (if it's about compiling)
+      options:
+        - LaTeX with Tectonic (built in)
+        - LaTeX with latexmk (system TeX)
+        - Typst
+        - Not about compiling
+  - type: textarea
+    id: details
+    attributes:
+      label: Error message or log
+      description: The text of the error (its details can be copied), or the relevant part of the log. Remove anything private.
+      render: text
