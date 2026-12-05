@@ -19,8 +19,10 @@ export const places = [
   ["src-tauri/tauri.conf.json", json],
   ["src-tauri/Cargo.toml", toml],
   ["src-tauri/mcp-proxy/Cargo.toml", toml],
+  ["src-tauri/ffi/Cargo.toml", toml],
   ["src-tauri/Cargo.lock", locked("kerntex")],
   ["src-tauri/Cargo.lock", locked("kerntex-mcp")],
+  ["src-tauri/Cargo.lock", locked("kerntex-ffi")],
 ];
 
 function match(text, file, pattern) {
