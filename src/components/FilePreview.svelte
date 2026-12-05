@@ -54,7 +54,7 @@
           canvas.height = Math.floor(vp.height);
           canvas.style.aspectRatio = `${vp.width} / ${vp.height}`;
           await page.render({ canvas, canvasContext: canvas.getContext("2d")!, viewport: vp }).promise;
-          doc.destroy();
+          void doc.loadingTask.destroy();
         } else {
           revoke = url = URL.createObjectURL(new Blob([bytes], { type: MIME[ext] ?? "application/octet-stream" }));
           loading = false;
