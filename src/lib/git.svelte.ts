@@ -8,7 +8,7 @@ import { settings } from "./settings.svelte";
 import { dismiss, toast, toastError } from "./toasts.svelte";
 import { platform } from "./platform.svelte";
 import { needGitSignIn } from "./commands.svelte";
-import type { AppError, GitChange, GitPrompt, GitStatus } from "./types";
+import type { AppError, GitChange, GitPrompt, GitStatus, Resolution } from "./types";
 
 /** Least time between two background checks of the remote. */
 export const CHECK_EVERY_MS = 2 * 60_000;
@@ -389,14 +389,14 @@ class GitState {
   }
 
   /**
-   * Settles a conflicted file with the text the user chose (`null` deletes
-   * it). Once the last one is settled, offers to finish the merge.
+   * Settles a conflicted file as the user chose. Once the last one is
+   * settled, offers to finish the merge.
    */
-  async resolve(path: string, content: string | null): Promise<boolean> {
+  async resolve(path: string, how: Resolution): Promise<boolean> {
     const root = this.#root;
     if (!root) return false;
     try {
-      await api.gitResolveConflict(root, path, content);
+      await api.gitResolveConflict(root, path, how);
     } catch (e) {
       toastError(toAppError(e));
       return false;

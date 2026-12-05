@@ -537,10 +537,10 @@ pub async fn git_fetch(app: AppHandle, state: State<'_, AppState>, root: String,
     .await
 }
 
-/// Settles a conflicted file with the chosen text; `content: None` deletes it.
+/// Settles a conflicted file: chosen text, one side's whole file, as it is, or deleted.
 #[tauri::command]
-pub async fn git_resolve_conflict(root: String, path: String, content: Option<String>) -> Result<()> {
-    blocking(move || git::resolve_conflict(Path::new(&root), &path, content.as_deref())).await
+pub async fn git_resolve_conflict(root: String, path: String, resolution: git::Resolution) -> Result<()> {
+    blocking(move || git::resolve_conflict(Path::new(&root), &path, &resolution)).await
 }
 
 // ---------- MCP server (see crate::mcp) ----------
