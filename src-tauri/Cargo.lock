@@ -2875,7 +2875,7 @@ dependencies = [
 name = "kerntex"
 version = "0.4.4"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "flate2",
  "getrandom 0.4.3",
  "gtk",
