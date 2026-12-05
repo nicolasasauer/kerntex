@@ -1,7 +1,8 @@
 // node --test scripts/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyReleaseNotes, notesFromSubjects, toStoreText, whatsNewSection } from "./release-notes.mjs";
+import { readFileSync } from "node:fs";
+import { applyListingDetails, applyReleaseNotes, listingDetails, notesFromSubjects, toStoreText, whatsNewSection } from "./release-notes.mjs";
 
 test("commit subjects become bullets without merges, version bumps or duplicates", () => {
   const notes = notesFromSubjects([
@@ -46,4 +47,32 @@ test("What's new is set in every language of the submission", () => {
   assert.equal(submission.listings["en-us"].baseListing.releaseNotes, "new");
   assert.equal(submission.listings["de-de"].baseListing.releaseNotes, "new");
   assert.equal(submission.listings["en-us"].baseListing.description, "A");
+});
+
+test("search terms and certification notes come from docs/store-listing.md", () => {
+  const { keywords, notes } = listingDetails(readFileSync(new URL("../docs/store-listing.md", import.meta.url), "utf8"));
+  for (const terms of [keywords.en, keywords.de]) {
+    assert.equal(terms.length, 7);
+    // Store policy 10.1.3: no other products' names.
+    assert.ok(!terms.some((t) => /overleaf/i.test(t)), terms.join(", "));
+  }
+  assert.match(notes, /runFullTrust/);
+  assert.ok(!notes.includes(">"));
+  assert.ok(notes.length <= 2000);
+});
+
+test("search terms go to the matching language, notes to the submission", () => {
+  const submission = {
+    listings: {
+      "en-us": { baseListing: { keywords: ["Overleaf"] } },
+      "de-de": { baseListing: { keywords: ["Overleaf"] } },
+      "fr-fr": { baseListing: { keywords: ["LaTeX"] } },
+    },
+  };
+  const changed = applyListingDetails(submission, { keywords: { en: ["LaTeX", "TeX"], de: ["LaTeX Editor"] }, notes: "Test it." });
+  assert.deepEqual(changed, ["en-us", "de-de"]);
+  assert.deepEqual(submission.listings["en-us"].baseListing.keywords, ["LaTeX", "TeX"]);
+  assert.deepEqual(submission.listings["de-de"].baseListing.keywords, ["LaTeX Editor"]);
+  assert.deepEqual(submission.listings["fr-fr"].baseListing.keywords, ["LaTeX"]);
+  assert.equal(submission.notesForCertification, "Test it.");
 });

@@ -187,8 +187,10 @@ Add the language under *Store listings → Manage additional languages → Germa
 
 ## 6. Submission options — Notes for certification
 
+The Store workflow puts the quoted text below into every submission (`notesForCertification`), and the search terms above into the listings (`scripts/release-notes.mjs`).
+
 > KernTeX is a LaTeX editor (desktop app, open source: github.com/nicolasasauer/kerntex).
 >
-> runFullTrust: needed because KernTeX opens and saves project folders the user chooses anywhere on disk and runs its bundled TeX engine (Tectonic, tectonic.exe in the package) as a separate process to produce PDFs.
+> runFullTrust: KernTeX is a classic Win32 desktop app (Tauri/Rust) packaged as MSIX. It opens and saves project folders the user chooses anywhere on disk and runs its bundled TeX engine (Tectonic, tectonic.exe in the package) as a separate process to produce PDFs; optionally it runs Git or latexmk if the user installed them. No drivers, services or administrator rights.
 >
 > How to test: on first start, KernTeX creates and opens the example project "Welcome to KernTeX" in the Documents folder and compiles it. The FIRST compile needs an internet connection: Tectonic downloads the required LaTeX packages from its package server (this can take a minute and is shown in the toolbar); later compiles work offline. No account or sign-in is needed.
