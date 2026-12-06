@@ -11,6 +11,8 @@ import type {
 export interface MenuSpec {
   visible: boolean;
   commands: { id: string; title: string; group: string; shortcut: string | null; enabled: boolean }[];
+  /** File → Open recent: `id` is `recent:<project root>`. */
+  recent: { id: string; title: string }[];
 }
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
