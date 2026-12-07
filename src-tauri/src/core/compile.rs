@@ -446,8 +446,15 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
             column: None,
             end_line: None,
             end_column: None,
-            message: format!("{label} stopped with exit code {}", status.code().unwrap_or(-1)),
-            hint: Some("KernTeX couldn't find a specific error message. Open “Raw log” at the bottom of the Problems panel to see the engine's full output.".into()),
+            // No exit code: the engine was killed by a signal, i.e. it crashed.
+            message: match status.code() {
+                Some(code) => format!("{label} stopped with exit code {code}"),
+                None => format!("{label} crashed"),
+            },
+            hint: Some(match status.code() {
+                Some(_) => "KernTeX couldn't find a specific error message. Open “Raw log” at the bottom of the Problems panel to see the engine's full output.".into(),
+                None => diagnostics::crash_hint(&log),
+            }),
         });
     }
 
