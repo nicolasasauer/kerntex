@@ -60,7 +60,7 @@ tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] 
 # One-time token for the Git sign-in prompt (core/askpass.rs); already in the tree through `uuid`.
 getrandom = "0.4"
 # “Sign in with GitHub” (core/github.rs) and the Zotero picker (core/zotero.rs); both already in the tree through typst-kit's package downloader.
-ureq = { version = "2.12", default-features = false, features = ["native-tls", "json", "gzip"] }
+ureq = { version = "3.5", default-features = false, features = ["native-tls", "json", "gzip"] }
 native-tls = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
