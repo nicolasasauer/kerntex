@@ -3,5 +3,11 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
     }
-    tauri_build::build()
+    #[cfg(feature = "app")]
+    tauri_build::build();
+    // Without the Tauri app nothing sets (or declares) Tauri's platform cfgs.
+    #[cfg(not(feature = "app"))]
+    for name in ["desktop", "mobile"] {
+        println!("cargo::rustc-check-cfg=cfg({name})");
+    }
 }

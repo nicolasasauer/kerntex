@@ -1,0 +1,20 @@
+[package]
+name = "kerntex-ffi"
+version = "0.5.0"
+description = "KernTeX's core as a C library, for the Flutter shell"
+authors = ["Nicolas Sauer"]
+license = "MIT"
+repository = "https://github.com/nicolasasauer/kerntex"
+edition = "2021"
+rust-version = "1.92"
+
+[lib]
+name = "kerntex_ffi"
+# cdylib: loaded by Dart (`DynamicLibrary.open`); rlib: the tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The core only: no Tauri, no WebView.
+kerntex = { path = "..", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
