@@ -1,16 +1,22 @@
 //! KernTeX desktop app. Domain logic lives in [`core`] (Tauri-free);
 //! [`commands`] exposes it to the web UI and [`mcp`] to AI agents.
+//!
+//! Without the `app` feature only [`core`] and [`mcp`] are built; the Flutter
+//! shell uses the core that way (`ffi/`).
 
+#[cfg(feature = "app")]
 pub mod commands;
 pub mod core;
 pub mod mcp;
 #[cfg(target_os = "android")]
 pub mod mobile;
 
-#[cfg(desktop)]
+#[cfg(all(feature = "app", desktop))]
 use tauri::Emitter;
+#[cfg(feature = "app")]
 use tauri::Manager;
 
+#[cfg(feature = "app")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()

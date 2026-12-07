@@ -73,8 +73,66 @@ jobs:
         working-directory: src-tauri
         run: cargo test --workspace -- --nocapture
 
+      # The Flutter shell links the core through ffi/ (docs/flutter.md).
+      - name: The core builds without Tauri
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo check -p kerntex-ffi
+          if cargo tree -p kerntex-ffi -e normal --prefix none | grep -E '^(tauri|wry|tao) v'; then
+            echo "::error::kerntex-ffi must not depend on Tauri"; exit 1
+          fi
+
       - name: MSIX package builds (Windows)
         if: runner.os == 'Windows'
         run: |
           cargo build --workspace --manifest-path src-tauri/Cargo.toml
           node scripts/build-msix.mjs --profile debug
+
+  # The Flutter shell for phones and tablets (mobile/, docs/flutter.md):
+  # static checks, and its tests against an in-memory core and the real one.
+  flutter:
+    name: Flutter shell
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ffi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.7
+          cache: true
+
+      - name: The editor page
+        run: |
+          npm ci
+          npm run build:embed
+
+      - name: The core as a library
+        working-directory: src-tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config
+          cargo build -p kerntex-ffi
+
+      - name: Format, analyze, test
+        working-directory: mobile
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze
+          flutter test
