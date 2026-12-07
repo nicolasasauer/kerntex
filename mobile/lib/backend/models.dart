@@ -310,3 +310,24 @@ enum Template {
   final String label;
   final String language;
 }
+
+/// How a conflicted file is settled (`Resolution` in src/lib/types.ts).
+class Resolution {
+  const Resolution._(this.json);
+
+  /// The file with every conflicting spot settled, written as given.
+  Resolution.text(String content) : json = {'kind': 'text', 'content': content};
+
+  /// The whole file as the local branch has it (also for binary files).
+  static const mine = Resolution._({'kind': 'mine'});
+
+  /// The whole file as the branch pulled in has it.
+  static const theirs = Resolution._({'kind': 'theirs'});
+
+  /// The file as it is on disk now.
+  static const asIs = Resolution._({'kind': 'asIs'});
+
+  static const delete = Resolution._({'kind': 'delete'});
+
+  final Map<String, Object?> json;
+}

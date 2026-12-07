@@ -340,7 +340,7 @@
       pageCount = next.numPages;
       error = null;
       await buildLayer();
-      old?.destroy();
+      void old?.loadingTask.destroy();
     } catch (e) {
       const err = toAppError(e);
       // No PDF yet is normal before the first successful compile.
@@ -420,7 +420,7 @@
       ro.disconnect();
       clearTimeout(buildTimer);
       observer?.disconnect();
-      doc?.destroy();
+      void doc?.loadingTask.destroy();
     };
   });
 

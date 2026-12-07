@@ -116,7 +116,9 @@ Regenerate them with `npm run screenshots` (see [CONTRIBUTING.md](../CONTRIBUTIN
 
 **Store logos** (*Bilder für die Store-Anzeige*): optional, but upload them — otherwise the Store scales up the 50×50 logo from the package. Files in `docs/store/logos/`: `logo-300x300.png` (app tile, shown in the Store on Windows 10/11), `logo-150x150.png`, `logo-71x71.png`. For a larger 1:1 box art use `assets/logo.png` (1024×1024).
 
-**Search terms** [7]: `LaTeX`, `TeX`, `LaTeX editor`, `Typst`, `Overleaf`, `thesis`, `BibTeX`
+**Search terms** [7]: `LaTeX`, `TeX`, `LaTeX editor`, `Typst`, `academic writing`, `thesis`, `BibTeX`
+
+> No other products' names as search terms (Store policy 10.1.3 — `Overleaf` was rejected in submission 9). Naming Overleaf in the description for ZIP import/Git is fine.
 
 **Copyright and trademark info** [200]: `© 2026 Nicolas Sauer. Open source under the MIT license.`
 
@@ -181,12 +183,14 @@ Add the language under *Store listings → Manage additional languages → Germa
 
 **Screenshot-Beschriftungen:** 1 „Dateibaum, Editor und Live-PDF nebeneinander“ · 2 „Dunkler Modus, genauso sorgfältig gestaltet“ · 3 „Fehler mit Lösung – fehlende Pakete per Klick ergänzt“ · 4 „Bilder ansehen und mit einem Klick als Abbildung einfügen“ · 5 „Engine und alle verwendeten Pakete auf einen Blick“ · 6 „Jede Aktion nur ein Tastenkürzel entfernt“ · 7 „Änderungen sehen, dann mit einem Klick committen und pushen“ · 8 „Claude, Cursor oder VS Code helfen lassen – Änderungen sichtbar und rückgängig zu machen“ · 9 „Oder in Typst schreiben: einfacheres Markup, in Millisekunden kompiliert“
 
-**Suchbegriffe:** `LaTeX`, `TeX`, `LaTeX Editor`, `Typst`, `Overleaf`, `Abschlussarbeit`, `BibTeX`
+**Suchbegriffe:** `LaTeX`, `TeX`, `LaTeX Editor`, `Typst`, `wissenschaftliches Schreiben`, `Abschlussarbeit`, `BibTeX`
 
 ## 6. Submission options — Notes for certification
 
+The Store workflow puts the quoted text below into every submission (`notesForCertification`), and the search terms above into the listings (`scripts/release-notes.mjs`).
+
 > KernTeX is a LaTeX editor (desktop app, open source: github.com/nicolasasauer/kerntex).
 >
-> runFullTrust: needed because KernTeX opens and saves project folders the user chooses anywhere on disk and runs its bundled TeX engine (Tectonic, tectonic.exe in the package) as a separate process to produce PDFs.
+> runFullTrust: KernTeX is a classic Win32 desktop app (Tauri/Rust) packaged as MSIX. It opens and saves project folders the user chooses anywhere on disk and runs its bundled TeX engine (Tectonic, tectonic.exe in the package) as a separate process to produce PDFs; optionally it runs Git or latexmk if the user installed them. No drivers, services or administrator rights.
 >
 > How to test: on first start, KernTeX creates and opens the example project "Welcome to KernTeX" in the Documents folder and compiles it. The FIRST compile needs an internet connection: Tectonic downloads the required LaTeX packages from its package server (this can take a minute and is shown in the toolbar); later compiles work offline. No account or sign-in is needed.

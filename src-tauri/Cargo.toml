@@ -3,7 +3,7 @@ members = ["mcp-proxy", "ffi"]
 
 [package]
 name = "kerntex"
-version = "0.4.4"
+version = "0.5.0"
 description = "A fast, modern, local LaTeX editor"
 authors = ["Nicolas Sauer"]
 license = "MIT"
@@ -41,9 +41,9 @@ serde_json = "1"
 # Reading `.synctex.gz` (core/synctex.rs); already in the tree through `zip`.
 flate2 = "1"
 # Files picked on a phone reach the backend base64-encoded (Android's IPC has no binary bodies).
-base64 = "0.22"
-zip = { version = "2", default-features = false, features = ["deflate"] }
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+base64 = "0.23"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 spellbook = "0.4"
 typst = "0.15.1"
 typst-pdf = "0.15.1"

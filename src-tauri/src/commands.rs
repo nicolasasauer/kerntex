@@ -537,10 +537,10 @@ pub async fn git_fetch(app: AppHandle, state: State<'_, AppState>, root: String,
     .await
 }
 
-/// Settles a conflicted file with the chosen text; `content: None` deletes it.
+/// Settles a conflicted file: chosen text, one side's whole file, as it is, or deleted.
 #[tauri::command]
-pub async fn git_resolve_conflict(root: String, path: String, content: Option<String>) -> Result<()> {
-    blocking(move || git::resolve_conflict(Path::new(&root), &path, content.as_deref())).await
+pub async fn git_resolve_conflict(root: String, path: String, resolution: git::Resolution) -> Result<()> {
+    blocking(move || git::resolve_conflict(Path::new(&root), &path, &resolution)).await
 }
 
 // ---------- MCP server (see crate::mcp) ----------
@@ -879,7 +879,7 @@ pub fn set_menu(window: Window, state: State<'_, AppState>, spec: MenuSpec) -> R
             .hint("Every action is still in the command palette (Ctrl+K).")
     };
     let mut current = state.menu.lock().unwrap_or_else(|e| e.into_inner());
-    let layout = menu::layout(&spec.commands);
+    let layout = menu::layout(&spec.commands, &spec.recent);
     match current.as_mut() {
         Some(m) if menu::same_structure(&m.layout, &layout) => {
             for (old, new) in
@@ -930,6 +930,15 @@ fn build_menu(window: &Window, layout: &[TopMenu]) -> tauri::Result<BuiltMenu> {
                 sub.append(&PredefinedMenuItem::separator(window)?)?;
             }
             for e in section {
+                if !e.children.is_empty() {
+                    // A submenu (File → Open recent); its items are always enabled.
+                    let nested = Submenu::new(window, &e.label, e.enabled)?;
+                    for c in &e.children {
+                        nested.append(&MenuItem::with_id(window, &c.id, &c.label, c.enabled, None::<&str>)?)?;
+                    }
+                    sub.append(&nested)?;
+                    continue;
+                }
                 // No accelerator: the shortcut is part of the label only, see `core::menu`.
                 let item = MenuItem::with_id(window, &e.id, &e.label, e.enabled, None::<&str>)?;
                 sub.append(&item)?;

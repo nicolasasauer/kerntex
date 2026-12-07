@@ -104,9 +104,9 @@ class Api {
       backend.call('git_set_identity', {'root': root, 'name': name, 'email': email});
   Future<void> gitAbortMerge(String root) => backend.call('git_abort_merge', {'root': root});
 
-  /// Settles a conflicted file with the chosen text; null deletes it.
-  Future<void> gitResolveConflict(String root, String path, String? content) =>
-      backend.call('git_resolve_conflict', {'root': root, 'path': path, 'content': content});
+  /// Settles a conflicted file as [resolution] says and stages it.
+  Future<void> gitResolveConflict(String root, String path, Resolution resolution) =>
+      backend.call('git_resolve_conflict', {'root': root, 'path': path, 'resolution': resolution.json});
 
   /// [value] null = canceled.
   Future<void> gitAskpassRespond(int id, String? value, {bool remember = false}) => backend.call('git_askpass_respond', {

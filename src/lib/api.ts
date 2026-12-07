@@ -3,7 +3,7 @@
 
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
-  ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, GitProgress, FsChange,
+  ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, Resolution, GitProgress, FsChange,
   PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode, GithubProgress, ZoteroPick, ZoteroFound, ZoteroAccount,
 } from "./types";
 
@@ -11,6 +11,8 @@ import type {
 export interface MenuSpec {
   visible: boolean;
   commands: { id: string; title: string; group: string; shortcut: string | null; enabled: boolean }[];
+  /** File → Open recent: `id` is `recent:<project root>`. */
+  recent: { id: string; title: string }[];
 }
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -129,8 +131,8 @@ export const api = {
   gitAbortMerge: (root: string) => call<void>("git_abort_merge", { root }),
   /** Asks the remote what's new; `quiet`: never asks for a sign-in (background check). */
   gitFetch: (root: string, quiet: boolean) => call<GitStatus>("git_fetch", { root, quiet }),
-  /** Settles a conflicted file with the chosen text; `null` deletes it. */
-  gitResolveConflict: (root: string, path: string, content: string | null) => call<void>("git_resolve_conflict", { root, path, content }),
+  /** Settles a conflicted file: chosen text, one side's whole file, as it is, or deleted. */
+  gitResolveConflict: (root: string, path: string, resolution: Resolution) => call<void>("git_resolve_conflict", { root, path, resolution }),
   onGitProgress: async (cb: (p: GitProgress) => void) => (await load()).listen("git://progress", (p) => cb(p as GitProgress)),
   /** Git needs a username / password or token that no credential helper had. */
   onGitAskpass: async (cb: (p: GitPrompt) => void) => (await load()).listen("git://askpass", (p) => cb(p as GitPrompt)),

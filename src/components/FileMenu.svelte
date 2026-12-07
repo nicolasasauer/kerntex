@@ -8,10 +8,8 @@
   import X from "@lucide/svelte/icons/x";
   import ContextMenu, { type MenuEntry } from "./ContextMenu.svelte";
   import { ws } from "../lib/workspace.svelte";
-  import { settings } from "../lib/settings.svelte";
+  import { recentOthers } from "../lib/settings.svelte";
   import { commandById, fmt } from "../lib/commands.svelte";
-
-  const MAX_RECENT = 6;
 
   let button: HTMLButtonElement | undefined = $state();
   let menu: { x: number; y: number; items: MenuEntry[] } | null = $state(null);
@@ -28,7 +26,7 @@
       command("openFolder", FolderOpen),
       command("importZip", FileArchive, "Import ZIP…"),
     ];
-    const recent = settings.recent.filter((r) => r.root !== ws.project?.root).slice(0, MAX_RECENT);
+    const recent = recentOthers(ws.project?.root);
     if (recent.length > 0) {
       list.push("separator", { heading: "Recent projects" });
       for (const r of recent) list.push({ label: r.name, icon: Folder, title: r.root, run: () => void ws.openProject(r.root) });

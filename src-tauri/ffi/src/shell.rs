@@ -287,8 +287,7 @@ impl Shell {
             "git_set_identity" => out(git::set_identity(&a.path("root")?, &a.text("name")?, &a.text("email")?)?),
             "git_abort_merge" => out(git::abort_merge(&a.path("root")?)?),
             "git_resolve_conflict" => {
-                let content: Option<String> = a.get("content")?;
-                out(git::resolve_conflict(&a.path("root")?, &a.text("path")?, content.as_deref())?)
+                out(git::resolve_conflict(&a.path("root")?, &a.text("path")?, &a.get::<git::Resolution>("resolution")?)?)
             }
             "git_logins" => out(git::credentials_file().map(|f| git::logins(&f)).unwrap_or_default()),
             "git_save_login" => out(git::save_login(&credentials()?, &a.text("host")?, &a.text("username")?, &a.text("token")?)?),

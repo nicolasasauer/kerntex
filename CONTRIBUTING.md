@@ -2,6 +2,8 @@
 
 Thanks for helping! Bug reports, ideas and pull requests are all welcome.
 
+Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
+
 ## Setup
 
 See *Build from source* in the [README](README.md). In short:
@@ -25,11 +27,11 @@ For UI-only work, `npm run dev` serves the interface in a normal browser at http
 | `src-tauri/templates/` | New-project templates and the welcome project |
 | `src/lib/` | Frontend state (`workspace.svelte.ts`), API, commands/shortcuts, CodeMirror setup, LaTeX knowledge base |
 | `src/components/` | Svelte 5 components |
-| `scripts/` | Build helpers (Tectonic download) |
+| `scripts/` | Build and release helpers (Tectonic download, MSIX, version, release notes, screenshots, Android), and the tests for them and for some frontend modules (`*.test.mjs`) |
 
 ## Before you open a pull request
 
-All of these must pass (CI runs them on Ubuntu and Windows):
+All of these must pass (CI runs them on Ubuntu, Windows and macOS):
 
 ```sh
 npm run check          # svelte-check / TypeScript

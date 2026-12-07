@@ -3,7 +3,7 @@ description: "KernTeX for phones and tablets: a native shell around the Rust cor
 publish_to: 'none'
 
 # Set by CI from package.json (scripts/flutter/build.mjs).
-version: 0.4.4+1
+version: 0.5.0+1
 
 environment:
   sdk: ^3.13.5
