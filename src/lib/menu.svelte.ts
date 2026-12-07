@@ -7,13 +7,21 @@
 import { platform } from "./platform.svelte";
 import { api, isTauri, toAppError, type MenuSpec } from "./api";
 import { commands, commandById } from "./commands.svelte";
-import { settings } from "./settings.svelte";
+import { settings, recentOthers } from "./settings.svelte";
 import { ws } from "./workspace.svelte";
 import { toast, toastError } from "./toasts.svelte";
 import { undo, redo, selectAll } from "@codemirror/commands";
 
 /** Prefix of the standard Edit items (see `EDIT_PREFIX` in core/menu.rs). */
 const EDIT_PREFIX = "edit:";
+
+/** Prefix of the File → Open recent items; the project's root follows. */
+const RECENT_PREFIX = "recent:";
+
+/** True while the native menu bar is on screen, so the toolbar needs no File menu of its own. */
+export function menuBarShown(): boolean {
+  return isTauri && !platform.mobile && settings.menuBar;
+}
 
 function currentSpec(): MenuSpec {
   return {
@@ -25,6 +33,7 @@ function currentSpec(): MenuSpec {
       shortcut: c.shortcut ?? null,
       enabled: !c.when || c.when(),
     })),
+    recent: recentOthers(ws.project?.root).map((r) => ({ id: RECENT_PREFIX + r.root, title: r.name })),
   };
 }
 
@@ -72,6 +81,10 @@ export function initMenu(): () => void {
 function runMenuItem(id: string) {
   if (id.startsWith(EDIT_PREFIX)) {
     editAction(id.slice(EDIT_PREFIX.length));
+    return;
+  }
+  if (id.startsWith(RECENT_PREFIX)) {
+    void ws.openProject(id.slice(RECENT_PREFIX.length));
     return;
   }
   const c = commandById(id);

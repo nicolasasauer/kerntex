@@ -13,6 +13,7 @@
   import Download from "@lucide/svelte/icons/download";
   import Bot from "@lucide/svelte/icons/bot";
   import FileMenu from "./FileMenu.svelte";
+  import { menuBarShown } from "../lib/menu.svelte";
   import Share2 from "@lucide/svelte/icons/share-2";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
@@ -72,7 +73,7 @@
       </svg>
       {/if}
     </button>
-    {#if !isCompact()}<FileMenu />{/if}
+    {#if !isCompact() && !menuBarShown()}<FileMenu />{/if}
     {#if ws.project && !isCompact()}
       <button class="icon-btn" class:on={settings.layout.treeOpen} title="Toggle file tree ({fmt('Mod+B')})" aria-label="Toggle file tree" onclick={() => (settings.layout.treeOpen = !settings.layout.treeOpen)}>
         <PanelLeft size={17} />

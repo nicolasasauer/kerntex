@@ -25,6 +25,15 @@ pub struct MenuCommand {
     pub enabled: bool,
 }
 
+/// A recently opened project for File → Open recent.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentItem {
+    /// What a click reports back (`recent:<project root>`).
+    pub id: String,
+    pub title: String,
+}
+
 /// What the frontend sends whenever the commands or their state change.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +41,9 @@ pub struct MenuSpec {
     /// The "Show menu bar" setting.
     pub visible: bool,
     pub commands: Vec<MenuCommand>,
+    /// Recent projects, newest first, without the open one.
+    #[serde(default)]
+    pub recent: Vec<RecentItem>,
 }
 
 /// A clickable item: `id` is what a click reports back.
@@ -41,6 +53,8 @@ pub struct MenuEntry {
     /// Text for the native item: mnemonics escaped, shortcut after a tab.
     pub label: String,
     pub enabled: bool,
+    /// Not empty: the entry is a submenu with these items, and `id` is unused.
+    pub children: Vec<MenuEntry>,
 }
 
 /// One top-level menu; its sections are separated by separators.
@@ -80,10 +94,24 @@ const MENUS: [(&str, &[&str]); 8] = [
     ("&Help", &["Help"]),
 ];
 
+/// Id of the "Open recent" submenu, which no click ever reports.
+const RECENT_MENU: &str = "recent";
+
+/// The command "Open recent" follows; without it the submenu ends the Project section.
+const RECENT_AFTER: &str = "openFolder";
+
 /// Groups the commands into the menu bar. Order inside a group is the
-/// registry's order; empty menus are left out.
-pub fn layout(commands: &[MenuCommand]) -> Vec<TopMenu> {
-    let section = |group: &str| -> Vec<MenuEntry> { commands.iter().filter(|c| c.group == group).map(entry).collect() };
+/// registry's order; empty menus are left out. Recent projects become an
+/// "Open recent" submenu in File.
+pub fn layout(commands: &[MenuCommand], recent: &[RecentItem]) -> Vec<TopMenu> {
+    let section = |group: &str| -> Vec<MenuEntry> {
+        let mut entries: Vec<MenuEntry> = commands.iter().filter(|c| c.group == group).map(entry).collect();
+        if group == "Project" && !recent.is_empty() {
+            let at = entries.iter().position(|e| e.id == RECENT_AFTER).map_or(entries.len(), |i| i + 1);
+            entries.insert(at, recent_menu(recent));
+        }
+        entries
+    };
     let mut menus: Vec<TopMenu> = Vec::new();
     for (title, groups) in MENUS {
         let mut sections: Vec<Vec<MenuEntry>> = Vec::new();
@@ -95,6 +123,7 @@ pub fn layout(commands: &[MenuCommand]) -> Vec<TopMenu> {
                         id: format!("{EDIT_PREFIX}{id}"),
                         label: format!("{label}\t{}", shortcut_label(shortcut)),
                         enabled: true,
+                        children: Vec::new(),
                     })
                     .collect(),
             );
@@ -126,7 +155,15 @@ fn entry(c: &MenuCommand) -> MenuEntry {
         Some(s) => format!("{title}\t{}", shortcut_label(s)),
         None => title,
     };
-    MenuEntry { id: c.id.clone(), label, enabled: c.enabled }
+    MenuEntry { id: c.id.clone(), label, enabled: c.enabled, children: Vec::new() }
+}
+
+fn recent_menu(recent: &[RecentItem]) -> MenuEntry {
+    let children = recent
+        .iter()
+        .map(|r| MenuEntry { id: r.id.clone(), label: escape_mnemonic(&r.title.replace('\t', " ")), enabled: true, children: Vec::new() })
+        .collect();
+    MenuEntry { id: RECENT_MENU.to_string(), label: "Open recent".to_string(), enabled: true, children }
 }
 
 /// `Mod+Shift+N` → `Ctrl+Shift+N` (`Cmd` on macOS), `Escape` → `Esc`.
@@ -195,11 +232,12 @@ pub fn same_structure(a: &[TopMenu], b: &[TopMenu]) -> bool {
         && a.iter().zip(b).all(|(x, y)| {
             x.title == y.title
                 && x.sections.len() == y.sections.len()
-                && x.sections
-                    .iter()
-                    .zip(&y.sections)
-                    .all(|(s, t)| s.len() == t.len() && s.iter().zip(t).all(|(e, f)| e.id == f.id && e.label == f.label))
+                && x.sections.iter().zip(&y.sections).all(|(s, t)| same_entries(s, t))
         })
+}
+
+fn same_entries(a: &[MenuEntry], b: &[MenuEntry]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(e, f)| e.id == f.id && e.label == f.label && same_entries(&e.children, &f.children))
 }
 
 #[cfg(test)]
@@ -260,7 +298,7 @@ mod tests {
             cmd("odd", "Something new", "Tools & more", None, true),
             cmd("gitCommitPush", "Git: Commit & push", "Git", None, true),
         ];
-        let menus = layout(&commands);
+        let menus = layout(&commands, &[]);
         assert_eq!(titles(&menus), ["&File", "&Edit", "&Build", "&Git", "Tools && more", "&Help"]);
 
         // File: Project, File and Export sections, in that order.
@@ -281,18 +319,56 @@ mod tests {
         assert_eq!(menus[3].sections[0][0].label, "Git: Commit && push");
     }
 
+    fn recent(names: &[&str]) -> Vec<RecentItem> {
+        names.iter().map(|n| RecentItem { id: format!("recent:/home/me/{n}"), title: n.to_string() }).collect()
+    }
+
+    #[test]
+    fn recent_projects_follow_open_folder() {
+        let commands = vec![
+            cmd("newProject", "New project…", "Project", None, true),
+            cmd("openFolder", "Open folder…", "Project", Some("Mod+O"), true),
+            cmd("importZip", "Import ZIP…", "Project", None, true),
+            cmd("save", "Save", "File", Some("Mod+S"), true),
+        ];
+        let menus = layout(&commands, &recent(&["Thesis", "R&D"]));
+        let project: Vec<&str> = menus[0].sections[0].iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(project, ["newProject", "openFolder", "recent", "importZip"]);
+        let sub = &menus[0].sections[0][2];
+        assert_eq!(sub.label, "Open recent");
+        let children: Vec<(&str, &str)> = sub.children.iter().map(|e| (e.id.as_str(), e.label.as_str())).collect();
+        assert_eq!(children, [("recent:/home/me/Thesis", "Thesis"), ("recent:/home/me/R&D", "R&&D")]);
+
+        // No recent projects: no submenu. No "Open folder": it ends the section.
+        assert!(layout(&commands, &[]).iter().flat_map(|m| m.sections.iter().flatten()).all(|e| e.children.is_empty()));
+        let only_save = layout(&commands[3..], &recent(&["Thesis"]));
+        assert_eq!(only_save[0].sections[0][0].id, "recent");
+        assert_eq!(only_save[0].sections[1][0].id, "save");
+    }
+
+    #[test]
+    fn structure_follows_recent_projects() {
+        let commands = vec![cmd("openFolder", "Open folder…", "Project", None, true)];
+        let a = layout(&commands, &recent(&["Thesis", "Paper"]));
+        assert!(same_structure(&a, &layout(&commands, &recent(&["Thesis", "Paper"]))));
+        assert!(!same_structure(&a, &layout(&commands, &recent(&["Paper", "Thesis"]))));
+        assert!(!same_structure(&a, &layout(&commands, &recent(&["Thesis"]))));
+        assert!(!same_structure(&a, &layout(&commands, &[])));
+    }
+
     #[test]
     fn every_command_appears_once() {
         let groups = ["File", "Edit", "View", "Build", "Project", "Git", "Export", "AI", "Preferences", "Help", "Other"];
         let commands: Vec<MenuCommand> =
             (0..40).map(|i| cmd(&format!("c{i}"), &format!("Command {i}"), groups[i % groups.len()], None, true)).collect();
-        let menus = layout(&commands);
+        let menus = layout(&commands, &[]);
         let mut ids: Vec<&str> = menus
             .iter()
             .flat_map(|m| m.sections.iter().flatten())
             .map(|e| e.id.as_str())
             .filter(|id| !id.starts_with(EDIT_PREFIX))
             .collect();
+        assert!(!ids.contains(&RECENT_MENU));
         ids.sort_by_key(|id| id[1..].parse::<u32>().unwrap());
         let expected: Vec<String> = (0..40).map(|i| format!("c{i}")).collect();
         assert_eq!(ids, expected);
@@ -303,11 +379,11 @@ mod tests {
         let a = vec![cmd("save", "Save", "File", Some("Mod+S"), true), cmd("about", "About", "Help", None, true)];
         let mut b = a.clone();
         b[0].enabled = false;
-        assert!(same_structure(&layout(&a), &layout(&b)));
+        assert!(same_structure(&layout(&a, &[]), &layout(&b, &[])));
         b[1].title = "About KernTeX".into();
-        assert!(!same_structure(&layout(&a), &layout(&b)));
+        assert!(!same_structure(&layout(&a, &[]), &layout(&b, &[])));
         b.pop();
-        assert!(!same_structure(&layout(&a), &layout(&b)));
+        assert!(!same_structure(&layout(&a, &[]), &layout(&b, &[])));
     }
 
     #[test]
@@ -317,6 +393,7 @@ mod tests {
         )
         .unwrap();
         assert!(spec.visible);
+        assert!(spec.recent.is_empty());
         assert_eq!(spec.commands[1].shortcut, None);
         assert!(!spec.commands[1].enabled);
     }

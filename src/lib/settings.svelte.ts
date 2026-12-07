@@ -82,6 +82,11 @@ export function addRecent(root: string, name: string) {
   settings.recent = [{ root, name, openedAt: Date.now() }, ...settings.recent.filter((r) => r.root !== root)].slice(0, 12);
 }
 
+/** The projects "Open recent" lists: newest first, without the open one. */
+export function recentOthers(openRoot: string | undefined, max = 6): RecentProject[] {
+  return settings.recent.filter((r) => r.root !== openRoot).slice(0, max);
+}
+
 export function removeRecent(root: string) {
   settings.recent = settings.recent.filter((r) => r.root !== root);
 }
