@@ -24,6 +24,12 @@ updates:
     groups:
       cargo:
         update-types: [minor, patch]
+    ignore:
+      # ureq 2 is in the tree anyway through typst-kit's package downloader;
+      # ureq 3 would be a second HTTP client next to it. Remove once Typst
+      # has moved to ureq 3.
+      - dependency-name: ureq
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
