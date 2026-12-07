@@ -866,6 +866,20 @@ pub fn typst_hint(msg: &str) -> Option<String> {
     Some(h.to_string())
 }
 
+const VARIABLE_FONT: &str = "The usual cause is a variable font — one file with all weights, like Roboto on newer Android versions or many Google Fonts — which XeTeX can't embed. Use a font with separate files per weight instead (e.g. \\setmainfont{Noto Serif}, or put a static font's .ttf/.otf files into the project and load them with \\setmainfont{name.ttf}[Path=./]).";
+
+/// What to tell the user when the engine died from a signal instead of reporting an error.
+/// `console` is its output up to then: the last program Tectonic started tells where it happened.
+pub fn crash_hint(console: &str) -> String {
+    let last = console.lines().rev().find(|l| l.trim_start().starts_with("note: Running "));
+    if last.is_some_and(|l| l.contains("xdvipdfmx")) {
+        // Seen on Android: xdvipdfmx sometimes crashes on a variable font instead of rejecting it.
+        format!("The engine crashed while writing the PDF (xdvipdfmx). {VARIABLE_FONT}")
+    } else {
+        "The engine ended unexpectedly instead of reporting an error. Try again; if it keeps happening, open “Raw log” at the bottom of the Problems panel to see how far it got.".to_string()
+    }
+}
+
 /// Plain-language explanations for the most common problems.
 pub fn hint_for(msg: &str) -> Option<String> {
     let m = msg;
@@ -882,8 +896,7 @@ pub fn hint_for(msg: &str) -> Option<String> {
     } else if m.starts_with(BLOCKED) {
         "KernTeX runs the TeX engine in a sandbox that can only write into the build folder. Use a plain file name in \\openout (e.g. notes.txt, without ../ or C:/); it ends up in .kerntex/out.".to_string()
     } else if m.contains("Invalid font") {
-        "The PDF writer (xdvipdfmx) couldn't embed a font. The usual cause is a variable font — one file with all weights, like Roboto on newer Android versions or many Google Fonts — which XeTeX can't embed. Use a font with separate files per weight instead (e.g. \\setmainfont{Noto Serif}, or put a static font's .ttf/.otf files into the project and load them with \\setmainfont{name.ttf}[Path=./])."
-            .to_string()
+        format!("The PDF writer (xdvipdfmx) couldn't embed a font. {VARIABLE_FONT}")
     } else if m.contains("Undefined control sequence") {
         "This command isn't defined. Check its spelling, or load the package that provides it with \\usepackage{…} in the preamble."
             .to_string()
@@ -1524,5 +1537,12 @@ mod tests {
     fn explains_variable_fonts() {
         let h = hint_for("the xdvipdfmx engine had an unrecoverable error: Invalid font: -1 (0)").unwrap();
         assert!(h.contains("variable font"));
+    }
+
+    #[test]
+    fn a_crash_in_the_pdf_writer_points_to_variable_fonts() {
+        assert!(crash_hint("note: Running TeX ...\nnote: Running xdvipdfmx ...\n").contains("variable font"));
+        assert!(!crash_hint("note: Running xdvipdfmx ...\nnote: Running TeX ...\n").contains("variable font"));
+        assert!(!crash_hint("").contains("variable font"));
     }
 }

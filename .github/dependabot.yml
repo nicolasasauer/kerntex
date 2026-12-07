@@ -10,6 +10,11 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+    ignore:
+      # svelte-check doesn't accept TypeScript 7 yet (its peer range ends at 6),
+      # so `npm ci` fails. Remove once a svelte-check release allows it.
+      - dependency-name: typescript
+        versions: [">=7"]
 
   - package-ecosystem: cargo
     directory: /src-tauri

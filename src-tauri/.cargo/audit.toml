@@ -1,0 +1,12 @@
+# Advisories `cargo audit` (the Audit workflow) may pass over. Each needs a
+# reason and goes away again once the fixed version can be used.
+[advisories]
+ignore = [
+  # quick-xml 0.38 (fixed in 0.41) comes with Typst 0.15 through citationberg,
+  # which only uses it to read citation styles (.csl): the built-in ones and
+  # those a project brings itself. The worst case is a slow or memory-hungry
+  # build of a project with a hostile .csl file, which the user can cancel.
+  # Remove with the first Typst release on quick-xml >= 0.41.
+  "RUSTSEC-2026-0194",
+  "RUSTSEC-2026-0195",
+]
