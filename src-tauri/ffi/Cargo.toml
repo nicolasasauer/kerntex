@@ -1,6 +1,6 @@
 [package]
 name = "kerntex-ffi"
-version = "0.4.4"
+version = "0.5.0"
 description = "KernTeX's core as a C library, for the Flutter shell"
 authors = ["Nicolas Sauer"]
 license = "MIT"
