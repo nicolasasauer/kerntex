@@ -84,7 +84,10 @@ async fn lists_the_tools_without_starting_kerntex() {
     assert!(info.instructions.as_ref().unwrap().contains("edit_file"));
     let tools = client.list_all_tools().await.unwrap();
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
-    assert_eq!(names, ["cancel_compile", "compile", "create_file", "edit_file", "get_diagnostics", "list_files", "read_file", "search"]);
+    assert_eq!(
+        names,
+        ["cancel_compile", "compile", "create_file", "edit_file", "get_diagnostics", "list_files", "new_project", "read_file", "search"]
+    );
     assert_eq!(app.connects.load(Ordering::SeqCst), 0, "KernTeX was reached before any tool was used");
 }
 
@@ -133,7 +136,7 @@ async fn stateless_requests_need_no_replayed_handshake() {
     write_line(&mut to_proxy, &list.to_string()).await.unwrap();
     let answer: Value = serde_json::from_str(&read_message(&mut from_proxy).await.unwrap()).unwrap();
     assert_eq!(answer["id"], 1);
-    assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 9);
     assert_eq!(app.connects.load(Ordering::SeqCst), 0);
 
     let call = serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "search", "_meta": meta } });

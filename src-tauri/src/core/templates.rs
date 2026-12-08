@@ -68,7 +68,7 @@ pub(crate) fn gitignore() -> String {
     format!("{BUILD_DIR}/out/\n")
 }
 
-fn check_name(name: &str) -> Result<&str> {
+pub(crate) fn check_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
         return Err(AppError::new(ErrorSource::App, "Invalid project name")

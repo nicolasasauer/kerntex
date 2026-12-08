@@ -162,7 +162,7 @@ export const api = {
     call<string>("export_for_share", { root, mainFile, kind }),
 
   // MCP server: AI agents working on the open project (src-tauri/src/mcp).
-  mcpConfigure: (config: { enabled: boolean; allowEdits: boolean; root: string | null; name: string | null; mainFile: string | null }) =>
+  mcpConfigure: (config: { enabled: boolean; allowEdits: boolean; root: string | null; name: string | null; mainFile: string | null; projectsDir: string | null }) =>
     call<void>("mcp_configure", { config }),
   mcpRespond: (id: number, ok: boolean, value: unknown, error: string | null) => call<void>("mcp_respond", { id, ok, value: value ?? null, error }),
   mcpClients: () => call<McpClient[]>("mcp_clients"),
@@ -220,10 +220,10 @@ export async function pickSavePath(title: string, defaultPath: string, ext: stri
   return (await save({ title, defaultPath, filters: [{ name: label, extensions: [ext] }] })) ?? null;
 }
 
-export async function confirmDialog(message: string, title = "KernTeX"): Promise<boolean> {
+export async function confirmDialog(message: string, title = "KernTeX", labels?: { ok: string; cancel: string }): Promise<boolean> {
   if (!isTauri) return window.confirm(message);
   const { ask } = await import("@tauri-apps/plugin-dialog");
-  return ask(message, { title, kind: "warning" });
+  return ask(message, { title, kind: "warning", okLabel: labels?.ok, cancelLabel: labels?.cancel });
 }
 
 export async function revealInFolder(path: string) {

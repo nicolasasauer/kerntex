@@ -562,6 +562,8 @@ pub struct McpConfig {
     pub root: Option<String>,
     pub name: Option<String>,
     pub main_file: Option<String>,
+    /// Where new projects go by default (for the `new_project` tool).
+    pub projects_dir: Option<String>,
 }
 
 /// The UI reports what the user allows and which project is open.
@@ -572,7 +574,8 @@ pub fn mcp_configure(hub: State<'_, Arc<Hub>>, config: McpConfig) {
         name: config.name.unwrap_or_default(),
         main_file: config.main_file,
     });
-    hub.configure(mcp::Config { enabled: config.enabled, allow_edits: config.allow_edits, project });
+    let projects_dir = config.projects_dir.filter(|d| !d.is_empty()).map(PathBuf::from);
+    hub.configure(mcp::Config { enabled: config.enabled, allow_edits: config.allow_edits, project, projects_dir });
 }
 
 /// The UI's answer to an `mcp://request` event.

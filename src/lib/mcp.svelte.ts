@@ -3,7 +3,7 @@
 // the user allows, and keeps the list of connected agents and their actions.
 // The protocol itself lives in src-tauri/src/mcp.
 
-import { api, toAppError } from "./api";
+import { api, confirmDialog, toAppError } from "./api";
 import { settings } from "./settings.svelte";
 import { toast } from "./toasts.svelte";
 import { ws } from "./workspace.svelte";
@@ -30,6 +30,7 @@ const toolLabels: Record<string, string> = {
   compile: "Compiled",
   cancel_compile: "Stopped the build",
   get_diagnostics: "Checked the problems",
+  new_project: "Created the project",
 };
 
 export function describeActivity(a: McpActivity): string {
@@ -70,21 +71,26 @@ export function agentSessions(): string {
 
 let started = false;
 
+function currentConfig() {
+  const p = ws.project;
+  return {
+    enabled: settings.mcpEnabled,
+    allowEdits: settings.mcpAllowEdits,
+    root: p?.root ?? null,
+    name: p?.name ?? null,
+    mainFile: ws.mainFile,
+    // `new_project` puts projects here; agents can't choose a folder.
+    projectsDir: ws.defaultProjectsDir() || null,
+  };
+}
+
 export async function initMcp() {
   if (started) return;
   started = true;
   // Tell the backend what the user allows and which project is open, whenever that changes.
   $effect.root(() => {
     $effect(() => {
-      const p = ws.project;
-      const config = {
-        enabled: settings.mcpEnabled,
-        allowEdits: settings.mcpAllowEdits,
-        root: p?.root ?? null,
-        name: p?.name ?? null,
-        mainFile: ws.mainFile,
-      };
-      api.mcpConfigure(config).catch(() => {});
+      api.mcpConfigure(currentConfig()).catch(() => {});
     });
   });
   await Promise.all([
@@ -173,6 +179,32 @@ async function answer(r: McpRequest): Promise<unknown> {
       while (ws.status.state === "running") await new Promise((res) => setTimeout(res, 100));
       const result = await ws.compile();
       return result ? {} : { message: "KernTeX didn't compile. See the problems panel in KernTeX." };
+    }
+
+    // `new_project`: the user decides; nothing is created before they agree.
+    case "confirm_new_project": {
+      const a = r.args as { client: string; name: string; template: string; folder: string };
+      const replaces = ws.project ? `
+
+“${ws.project.name}” will be closed.` : "";
+      const confirmed = await confirmDialog(
+        `${a.client} wants to create a new project “${a.name}” (${a.template}) and open it in KernTeX.
+
+Folder: ${a.folder}${replaces}`,
+        "Create a new project?",
+        { ok: "Create and open", cancel: "Don't create" },
+      );
+      return { confirmed };
+    }
+
+    // Open the project the user just agreed to create, then tell the backend
+    // right away, so the agent's next call already works on it.
+    case "open_project": {
+      const root = String(r.args.root);
+      await ws.openProject(root);
+      if (ws.project?.root !== root) throw new Error("The project wasn't opened (the user kept the current project open, or it couldn't be read).");
+      await api.mcpConfigure(currentConfig());
+      return {};
     }
   }
   throw new Error(`Unknown request ${(r as McpRequest).op}`);
