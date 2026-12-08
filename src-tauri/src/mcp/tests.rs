@@ -66,6 +66,12 @@ struct Harness {
     client: RunningService<RoleClient, ()>,
     buffers: Buffers,
     root: PathBuf,
+    /// Where `new_project` creates projects.
+    projects: PathBuf,
+    /// The fake user's answer to "create this project?".
+    confirm: Arc<AtomicBool>,
+    /// The `mcp://request` ops the fake UI answered, in order.
+    ops: Arc<Mutex<Vec<String>>>,
     events: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
@@ -84,8 +90,11 @@ fn temp_project(name: &str) -> PathBuf {
 }
 
 /// Answers `mcp://request` events like the web UI does.
-fn handle(hub: &Hub, buffers: &Buffers, root: &Path, op: &str, args: &Value) -> Result<Value, String> {
+fn handle(hub: &Hub, buffers: &Buffers, root: &Path, confirm: bool, op: &str, args: &Value) -> Result<Value, String> {
     let path = args.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+    // The project that is open now (`new_project` opens another one).
+    let open_root = hub.config().project.map(|p| p.root).unwrap_or_else(|| root.to_path_buf());
+    let root = open_root.as_path();
     match op {
         "read" => Ok(match buffers.lock().unwrap().get(&path) {
             Some(t) => json!({ "text": t, "dirty": true }),
@@ -107,6 +116,16 @@ fn handle(hub: &Hub, buffers: &Buffers, root: &Path, op: &str, args: &Value) -> 
         }
         "buffers" => Ok(json!({ "buffers": *buffers.lock().unwrap() })),
         "created" => Ok(json!({})),
+        "confirm_new_project" => Ok(json!({ "confirmed": confirm })),
+        "open_project" => {
+            // Like the UI: open it, then report it to the hub before answering.
+            let root = PathBuf::from(args["root"].as_str().unwrap());
+            let info = crate::core::project::open(&root).map_err(|e| e.title)?;
+            let config = hub.config();
+            hub.configure(Config { project: Some(Project { root, name: info.name, main_file: info.main_file }), ..config });
+            buffers.lock().unwrap().clear();
+            Ok(json!({}))
+        }
         "compile" => {
             hub.record_compile(&Ok(CompileResult {
                 ok: false,
@@ -151,21 +170,29 @@ async fn harness(name: &str, enabled: bool, allow_edits: bool) -> Harness {
     let root = temp_project(name);
     let (tx, mut rx) = mpsc::unbounded_channel();
     let hub = Hub::new(FakeFrontend(tx));
+    let projects = root.with_file_name(format!("kerntex-mcp-{name}-projects-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&projects);
+    std::fs::create_dir_all(&projects).unwrap();
     hub.configure(Config {
         enabled,
         allow_edits,
         project: Some(Project { root: root.clone(), name: "thesis".into(), main_file: Some("main.tex".into()) }),
+        projects_dir: Some(projects.clone()),
     });
+    let confirm = Arc::new(AtomicBool::new(true));
+    let ops: Arc<Mutex<Vec<String>>> = Arc::default();
     let buffers: Buffers = Arc::default();
     let events: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     let build: Arc<FakeBuild> = Arc::default();
     hub.set_compile_control(FakeControl(build.clone()));
     {
         let (hub, buffers, root, events, build) = (hub.clone(), buffers.clone(), root.clone(), events.clone(), build.clone());
+        let (confirm, ops) = (confirm.clone(), ops.clone());
         tokio::spawn(async move {
             while let Some((event, payload)) = rx.recv().await {
                 if event == "mcp://request" {
                     let id = payload["id"].as_u64().unwrap();
+                    ops.lock().unwrap().push(payload["op"].as_str().unwrap().to_string());
                     if payload["op"] == "compile" && build.hang.load(Ordering::SeqCst) {
                         // Like an endless TeX loop: only a cancel ends it.
                         build.running.store(true, Ordering::SeqCst);
@@ -177,7 +204,8 @@ async fn harness(name: &str, enabled: bool, allow_edits: bool) -> Harness {
                         });
                         continue;
                     }
-                    let result = handle(&hub, &buffers, &root, payload["op"].as_str().unwrap(), &payload["args"]);
+                    let confirm = confirm.load(Ordering::SeqCst);
+                    let result = handle(&hub, &buffers, &root, confirm, payload["op"].as_str().unwrap(), &payload["args"]);
                     hub.respond(id, result);
                 } else {
                     events.lock().unwrap().push((event, payload));
@@ -188,7 +216,7 @@ async fn harness(name: &str, enabled: bool, allow_edits: bool) -> Harness {
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);
     tokio::spawn(hub.clone().serve_connection(server_io));
     let client = ().serve(client_io).await.expect("client connects");
-    Harness { hub, build, client, buffers, root, events }
+    Harness { hub, build, client, buffers, root, projects, confirm, ops, events }
 }
 
 impl Harness {
@@ -213,6 +241,7 @@ impl Harness {
 impl Drop for Harness {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(&self.projects);
     }
 }
 
@@ -221,7 +250,10 @@ async fn lists_all_tools_with_schemas_and_hints() {
     let h = harness("tools", true, true).await;
     let tools = h.client.list_all_tools().await.unwrap();
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
-    assert_eq!(names, ["cancel_compile", "compile", "create_file", "edit_file", "get_diagnostics", "list_files", "read_file", "search"]);
+    assert_eq!(
+        names,
+        ["cancel_compile", "compile", "create_file", "edit_file", "get_diagnostics", "list_files", "new_project", "read_file", "search"]
+    );
     for t in &tools {
         assert!(t.description.as_ref().is_some_and(|d| !d.is_empty()), "{} has no description", t.name);
         assert!(t.output_schema.is_some(), "{} has no output schema", t.name);
@@ -482,9 +514,8 @@ async fn refuses_edits_after_the_user_opens_another_project() {
     // The user opens another project that also has a main.tex.
     let other = temp_project("switch-other");
     h.hub.configure(Config {
-        enabled: true,
-        allow_edits: true,
         project: Some(Project { root: other.clone(), name: "sudoku".into(), main_file: Some("main.tex".into()) }),
+        ..h.hub.config()
     });
     let edit = json!({ "path": "main.tex", "edits": [{ "old_text": "Hello world.", "new_text": "Changed." }] });
     let msg = h.err("edit_file", edit.clone()).await;
@@ -562,4 +593,85 @@ async fn generated_files_stale_pdf_and_stale_diagnostics() {
     assert_eq!(h.ok("get_diagnostics", json!({})).await["stale"], false);
     h.buffers.lock().unwrap().insert("main.tex".into(), "changed\n".into());
     assert_eq!(h.ok("get_diagnostics", json!({})).await["stale"], true);
+}
+
+#[tokio::test]
+async fn new_project_is_created_and_opened_after_the_user_confirms() {
+    let h = harness("newproject", true, true).await;
+    // The agent worked in the old project before.
+    h.ok("read_file", json!({ "path": "main.tex" })).await;
+
+    let out = h.ok("new_project", json!({ "name": "Lab report", "template": "typst_article" })).await;
+    let root = h.projects.join("Lab report");
+    assert_eq!(out["project"], "Lab report");
+    assert_eq!(out["main_file"], "main.typ");
+    assert_eq!(out["folder"], root.display().to_string());
+    assert!(out["files"].as_array().unwrap().iter().any(|f| f == "main.typ"), "{out}");
+    assert!(root.join("main.typ").is_file());
+    assert_eq!(*h.ops.lock().unwrap(), ["read", "confirm_new_project", "open_project"]);
+    assert_eq!(h.hub.config().project.unwrap().root, root);
+
+    // The agent's next calls work on the new project, edits included.
+    let read = h.ok("read_file", json!({ "path": "main.typ" })).await;
+    assert_eq!(read["project"], "Lab report");
+    let first = read["text"].as_str().unwrap().lines().find(|l| !l.trim().is_empty()).unwrap().to_string();
+    let edit = h.ok("edit_file", json!({ "path": "main.typ", "edits": [{ "old_text": first, "new_text": "// edited" }] })).await;
+    assert_eq!(edit["project"], "Lab report");
+    // Even without reading first: creating the project told the agent which one is open.
+    let out = h.ok("new_project", json!({ "name": "Second", "template": "article" })).await;
+    assert_eq!(out["main_file"], "main.tex");
+    h.ok("create_file", json!({ "path": "notes.tex", "content": "x" })).await;
+    assert!(h.projects.join("Second/notes.tex").is_file());
+
+    // Never over an existing folder: refused before the user is asked.
+    let asked = h.ops.lock().unwrap().len();
+    let msg = h.err("new_project", json!({ "name": "Lab report", "template": "blank" })).await;
+    assert!(msg.contains("already exists"), "{msg}");
+    assert_eq!(h.ops.lock().unwrap().len(), asked, "no dialog for a refused name");
+
+    let activity = h.events.lock().unwrap().iter().filter(|(e, p)| e == "mcp://activity" && p["tool"] == "new_project").count();
+    assert_eq!(activity, 3);
+}
+
+#[tokio::test]
+async fn new_project_creates_nothing_when_the_user_declines() {
+    let h = harness("newproject-decline", true, true).await;
+    h.confirm.store(false, Ordering::SeqCst);
+    let msg = h.err("new_project", json!({ "name": "Thesis", "template": "report" })).await;
+    assert!(msg.contains("declined"), "{msg}");
+    assert!(!h.projects.join("Thesis").exists());
+    assert_eq!(*h.ops.lock().unwrap(), ["confirm_new_project"], "not opened");
+    assert_eq!(h.hub.config().project.unwrap().root, h.root, "the open project stays");
+}
+
+#[tokio::test]
+async fn new_project_refuses_paths_bad_names_and_read_only_mode() {
+    let h = harness("newproject-names", true, true).await;
+    for name in ["../escape", "a/b", "a\\b", "..", ".", "", "  ", ".hidden", "trailing.", "CON", "lpt1.tex", "C:evil", "tab\tname"] {
+        let msg = h.err("new_project", json!({ "name": name, "template": "blank" })).await;
+        assert!(msg.contains("can't be a project name"), "{name:?}: {msg}");
+    }
+    let long = "x".repeat(server::MAX_PROJECT_NAME + 1);
+    assert!(h.err("new_project", json!({ "name": long, "template": "blank" })).await.contains("longer than"));
+    // Only the templates KernTeX offers.
+    let params = CallToolRequestParams::new("new_project")
+        .with_arguments(json!({ "name": "Ok", "template": "../../etc" }).as_object().cloned().unwrap());
+    let refused = match h.client.call_tool(params).await {
+        Ok(r) => r.is_error == Some(true),
+        Err(_) => true, // invalid params
+    };
+    assert!(refused, "unknown template accepted");
+    assert!(h.ops.lock().unwrap().is_empty(), "the user was never asked");
+    assert_eq!(std::fs::read_dir(&h.projects).unwrap().count(), 0, "nothing was created");
+    assert!(!h.root.parent().unwrap().join("escape").exists());
+
+    // Without a projects folder there is nowhere to create it.
+    h.hub.configure(Config { projects_dir: None, ..h.hub.config() });
+    assert!(h.err("new_project", json!({ "name": "Ok", "template": "blank" })).await.contains("doesn't know where"));
+
+    let ro = harness("newproject-readonly", true, false).await;
+    assert!(ro.err("new_project", json!({ "name": "Ok", "template": "blank" })).await.contains("read-only"));
+    let off = harness("newproject-off", false, true).await;
+    assert!(off.err("new_project", json!({ "name": "Ok", "template": "blank" })).await.contains("turned off"));
+    assert_eq!(std::fs::read_dir(&ro.projects).unwrap().count() + std::fs::read_dir(&off.projects).unwrap().count(), 0);
 }

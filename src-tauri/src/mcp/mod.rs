@@ -71,6 +71,9 @@ pub struct Config {
     /// When false the agent may read and compile, but not change files.
     pub allow_edits: bool,
     pub project: Option<Project>,
+    /// Where `new_project` puts new projects, chosen by KernTeX like the
+    /// "New project" dialog does — never by the agent.
+    pub projects_dir: Option<PathBuf>,
 }
 
 /// A connected agent, as shown in the UI.

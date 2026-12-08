@@ -4,7 +4,7 @@
   import { ui } from "../lib/commands.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { settings } from "../lib/settings.svelte";
-  import { pickFolder, parentDir } from "../lib/api";
+  import { pickFolder } from "../lib/api";
   import { platform } from "../lib/platform.svelte";
   import type { Template } from "../lib/types";
 
@@ -39,7 +39,8 @@
   }
   let name = $state("My document");
   // Android: projects always live in the app's projects folder.
-  let parent = $state(platform.mobile ? platform.projectsDir : settings.recent[0] ? parentDir(settings.recent[0].root) : "");
+  // Desktop without a recent project: ask, rather than guess a folder.
+  let parent = $state(platform.mobile || settings.recent[0] ? ws.defaultProjectsDir() : "");
   let creating = $state(false);
 
   async function choose() {

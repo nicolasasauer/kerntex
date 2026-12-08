@@ -295,7 +295,7 @@ export interface McpSetup {
 /** A request from the MCP server that needs the editor. */
 export interface McpRequest {
   id: number;
-  op: "read" | "apply" | "buffers" | "created" | "compile";
+  op: "read" | "apply" | "buffers" | "created" | "compile" | "confirm_new_project" | "open_project";
   args: Record<string, unknown>;
 }
 

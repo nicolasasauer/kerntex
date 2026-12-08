@@ -247,6 +247,12 @@ class Workspace {
     }
   }
 
+  /** Where new projects go unless the user picks another folder: next to the last project, else Documents (Android: the app's projects folder). */
+  defaultProjectsDir(): string {
+    if (platform.mobile) return platform.projectsDir;
+    return settings.recent[0] ? parentDir(settings.recent[0].root) : platform.projectsDir;
+  }
+
   async createProject(parent: string, name: string, template: Template) {
     try {
       const root = await api.newProject(parent, name, template);
