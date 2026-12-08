@@ -675,3 +675,22 @@ async fn new_project_refuses_paths_bad_names_and_read_only_mode() {
     assert!(off.err("new_project", json!({ "name": "Ok", "template": "blank" })).await.contains("turned off"));
     assert_eq!(std::fs::read_dir(&ro.projects).unwrap().count() + std::fs::read_dir(&off.projects).unwrap().count(), 0);
 }
+
+/// `kerntex-mcp` lists the tools itself until KernTeX is started, from a copy
+/// in `mcp-proxy/src/offline.json`. Run with `KERNTEX_UPDATE_OFFLINE=1` to
+/// rewrite that copy after changing a tool.
+#[test]
+fn proxy_offline_copy_of_the_tools_is_current() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mcp-proxy/src/offline.json");
+    let current = server::offline_snapshot();
+    if std::env::var_os("KERNTEX_UPDATE_OFFLINE").is_some() {
+        std::fs::write(&path, serde_json::to_string_pretty(&current).unwrap() + "\n").unwrap();
+        return;
+    }
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(
+        stored == current,
+        "{} is out of date. Run `KERNTEX_UPDATE_OFFLINE=1 cargo test proxy_offline` in src-tauri to update it.",
+        path.display()
+    );
+}

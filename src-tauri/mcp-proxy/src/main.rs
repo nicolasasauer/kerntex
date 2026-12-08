@@ -1,13 +1,18 @@
 //! `kerntex-mcp`: the command AI agents start to talk to KernTeX.
 //!
-//! It speaks MCP over stdio by forwarding bytes between stdin/stdout and the
-//! running KernTeX app (see `lib.rs` for where the app listens). All MCP logic
-//! lives in the app; this program only connects, and starts KernTeX if it
-//! isn't running yet. Log messages go to stderr, as MCP requires.
+//! It speaks MCP over stdio and forwards messages to the running KernTeX app
+//! (see `lib.rs` for where the app listens). All MCP logic lives in the app.
+//! Until the agent first calls a tool, this program answers the requests about
+//! the server itself (see `offline.rs`), so starting the agent doesn't open
+//! KernTeX; the first tool call starts it if it isn't running (`proxy.rs`).
+//! Log messages go to stderr, as MCP requires.
 
-use interprocess::local_socket::{prelude::*, Stream};
+mod offline;
+mod proxy;
+
+use interprocess::local_socket::tokio::{prelude::*, Stream};
 use kerntex_mcp::{Endpoint, APP_PATH_FILE};
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -19,6 +24,9 @@ Usage: kerntex-mcp [--no-launch]
 Add this command as a local (stdio) MCP server in your AI assistant, e.g.
   claude mcp add --scope user kerntex -- kerntex-mcp
 KernTeX → Command palette → “AI assistants” shows the exact setup for your system.
+
+KernTeX is started when the assistant first uses one of its tools, not when
+the assistant starts.
 
 Options:
   --no-launch   Don't start KernTeX if it isn't running
@@ -44,12 +52,22 @@ fn main() -> ExitCode {
         Ok(e) => e,
         Err(e) => return fail(&format!("Couldn't determine where KernTeX listens: {e}")),
     };
-    let stream = match connect(&endpoint, launch) {
-        Ok(s) => s,
-        Err(msg) => return fail(&msg),
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(r) => r,
+        Err(e) => return fail(&format!("Couldn't start: {e}")),
     };
-    pipe(stream);
-    ExitCode::SUCCESS
+    let result = runtime.block_on(async {
+        let (stdin, stdout) = (tokio::io::stdin(), tokio::io::stdout());
+        match try_connect(&endpoint).await {
+            Ok(app) => proxy::forward(stdin, stdout, app).await,
+            Err(_) => proxy::run(stdin, stdout, async || connect(&endpoint, launch).await).await,
+        }
+    });
+    if let Err(e) = result {
+        eprintln!("kerntex-mcp: {e}");
+    }
+    // Reading stdin blocks a thread that would keep the runtime from shutting down.
+    std::process::exit(0)
 }
 
 fn fail(msg: &str) -> ExitCode {
@@ -57,12 +75,13 @@ fn fail(msg: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn try_connect(endpoint: &Endpoint) -> io::Result<Stream> {
-    Stream::connect(endpoint.name()?)
+async fn try_connect(endpoint: &Endpoint) -> io::Result<Stream> {
+    Stream::connect(endpoint.name()?).await
 }
 
-fn connect(endpoint: &Endpoint, launch: bool) -> Result<Stream, String> {
-    if let Ok(s) = try_connect(endpoint) {
+/// Connects to KernTeX, starting it first if it isn't running and `launch` is set.
+async fn connect(endpoint: &Endpoint, launch: bool) -> Result<Stream, String> {
+    if let Ok(s) = try_connect(endpoint).await {
         return Ok(s);
     }
     let not_running = "KernTeX isn't running. Open KernTeX, then try again.";
@@ -78,8 +97,8 @@ fn connect(endpoint: &Endpoint, launch: bool) -> Result<Stream, String> {
     }
     let deadline = Instant::now() + LAUNCH_WAIT;
     while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(300));
-        if let Ok(s) = try_connect(endpoint) {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if let Ok(s) = try_connect(endpoint).await {
             return Ok(s);
         }
     }
@@ -120,33 +139,4 @@ fn start_detached(app: &PathBuf) -> io::Result<()> {
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
     cmd.spawn().map(|_| ())
-}
-
-/// Copies stdin → app and app → stdout until either side closes.
-fn pipe(stream: Stream) {
-    // `&Stream` reads and writes independently, so both directions can share it.
-    let stream = std::sync::Arc::new(stream);
-    let to_app = stream.clone();
-    std::thread::spawn(move || {
-        let _ = copy_flushing(&mut io::stdin().lock(), &mut &*to_app);
-        // The agent closed stdin: it's done with us.
-        std::process::exit(0);
-    });
-    let _ = copy_flushing(&mut &*stream, &mut io::stdout().lock());
-    // KernTeX closed the connection (quit, or the user disconnected the agent).
-}
-
-/// Like `io::copy`, but flushes after every read so messages aren't held back.
-fn copy_flushing(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = match from.read(&mut buf) {
-            Ok(0) => return Ok(()),
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        to.write_all(&buf[..n])?;
-        to.flush()?;
-    }
 }

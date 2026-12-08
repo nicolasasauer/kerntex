@@ -1009,11 +1009,26 @@ impl KernTexServer {
 #[tool_handler]
 impl ServerHandler for KernTexServer {
     fn get_info(&self) -> ServerConfig {
-        let mut info = Implementation::new("kerntex", env!("CARGO_PKG_VERSION"));
-        info.title = Some("KernTeX".into());
-        info.website_url = Some("https://kerntex.nicolas-iot.eu".into());
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(info).with_instructions(INSTRUCTIONS)
+        server_config()
     }
+}
+
+fn server_config() -> ServerConfig {
+    let mut info = Implementation::new("kerntex", env!("CARGO_PKG_VERSION"));
+    info.title = Some("KernTeX".into());
+    info.website_url = Some("https://kerntex.nicolas-iot.eu".into());
+    ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(info).with_instructions(INSTRUCTIONS)
+}
+
+/// What `kerntex-mcp` answers while KernTeX isn't running yet: the server
+/// info (without its version, which the proxy fills in) and the tools.
+/// Kept in `mcp-proxy/src/offline.json`; a test checks that it is current.
+#[cfg(test)]
+pub(super) fn offline_snapshot() -> Value {
+    let mut config = serde_json::to_value(server_config()).expect("server info serializes");
+    config["serverInfo"]["version"] = Value::String(String::new());
+    let tools = serde_json::to_value(KernTexServer::tool_router().list_all()).expect("tools serialize");
+    json!({ "server": config, "tools": tools })
 }
 
 impl KernTexServer {
