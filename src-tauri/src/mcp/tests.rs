@@ -563,3 +563,22 @@ async fn generated_files_stale_pdf_and_stale_diagnostics() {
     h.buffers.lock().unwrap().insert("main.tex".into(), "changed\n".into());
     assert_eq!(h.ok("get_diagnostics", json!({})).await["stale"], true);
 }
+
+/// `kerntex-mcp` lists the tools itself until KernTeX is started, from a copy
+/// in `mcp-proxy/src/offline.json`. Run with `KERNTEX_UPDATE_OFFLINE=1` to
+/// rewrite that copy after changing a tool.
+#[test]
+fn proxy_offline_copy_of_the_tools_is_current() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mcp-proxy/src/offline.json");
+    let current = server::offline_snapshot();
+    if std::env::var_os("KERNTEX_UPDATE_OFFLINE").is_some() {
+        std::fs::write(&path, serde_json::to_string_pretty(&current).unwrap() + "\n").unwrap();
+        return;
+    }
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(
+        stored == current,
+        "{} is out of date. Run `KERNTEX_UPDATE_OFFLINE=1 cargo test proxy_offline` in src-tauri to update it.",
+        path.display()
+    );
+}

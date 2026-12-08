@@ -16,4 +16,11 @@ name = "kerntex-mcp"
 path = "src/main.rs"
 
 [dependencies]
-interprocess = "2.4"
+interprocess = { version = "2.4", features = ["tokio"] }
+rmcp = { version = "3.11", default-features = false, features = ["server"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "io-util", "io-std", "macros", "time", "net"] }
+
+[dev-dependencies]
+rmcp = { version = "3.11", default-features = false, features = ["client", "server"] }
