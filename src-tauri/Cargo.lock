@@ -2811,6 +2811,10 @@ name = "kerntex-mcp"
 version = "0.5.0"
 dependencies = [
  "interprocess",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

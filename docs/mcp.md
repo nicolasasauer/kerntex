@@ -23,7 +23,8 @@ Agent ──stdio──▶ kerntex-mcp ──named pipe / Unix socket──▶ K
                                                              └─ web UI: editor, undo, compile
 ```
 
-- **`kerntex-mcp`** (`src-tauri/mcp-proxy`) is a tiny program installed next to KernTeX. Agents start it as a local (stdio) MCP server. It only forwards bytes to the running app, and starts KernTeX if it isn't running.
+- **`kerntex-mcp`** (`src-tauri/mcp-proxy`) is a small program installed next to KernTeX. Agents start it as a local (stdio) MCP server. It forwards messages to the running app unchanged.
+  - **KernTeX starts on the first tool call, not with the agent.** Agents such as Claude Desktop start their MCP servers when they start and ask for the server's info and tools right away. While KernTeX isn't running, `kerntex-mcp` answers those requests (`initialize`, `ping`, `tools/list`, `server/discover`) itself from a copy of what the app would say (`mcp-proxy/src/offline.json`). The first other request starts KernTeX (or only connects with `--no-launch`); a session that began with `initialize` is opened in the app by replaying the agent's `initialize`. If KernTeX can't be reached, the tool call answers with the reason, and the next call tries again.
   - Its path stays stable across updates: next to the app (Windows installer, `.deb`), as the `kerntex-mcp.exe` execution alias (Microsoft Store), or copied to the app's data folder (AppImage).
 - **The app** (`src-tauri/src/mcp`) listens on a named pipe (`\\.\pipe\kerntex-mcp-<user>`) or a Unix socket in `$XDG_RUNTIME_DIR` — no network port.
   - Each connection is served by the official Rust SDK, [`rmcp`](https://github.com/modelcontextprotocol/rust-sdk). It speaks both the stateless MCP spec 2026-07-28 and 2025-11-25, which still uses a handshake.
@@ -63,7 +64,7 @@ Agent ──stdio──▶ kerntex-mcp ──named pipe / Unix socket──▶ K
 
 ## Building from source
 
-`cargo build --workspace` (in `src-tauri`) builds the app and `kerntex-mcp` next to each other, which is enough for development. Release builds bundle it via `npm run build:mcp`, which puts it at `src-tauri/binaries/kerntex-mcp-<triple>` for Tauri's `externalBin`.
+`cargo build --workspace` (in `src-tauri`) builds the app and `kerntex-mcp` next to each other, which is enough for development. After changing a tool, its description or the server instructions, update `kerntex-mcp`'s copy with `KERNTEX_UPDATE_OFFLINE=1 cargo test proxy_offline` (a test fails until you do). Release builds bundle it via `npm run build:mcp`, which puts it at `src-tauri/binaries/kerntex-mcp-<triple>` for Tauri's `externalBin`.
 
 ## Later
 
