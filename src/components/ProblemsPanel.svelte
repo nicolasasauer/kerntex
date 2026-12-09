@@ -6,6 +6,7 @@
   import Package from "@lucide/svelte/icons/package";
   import Copy from "@lucide/svelte/icons/copy";
   import ExternalLink from "@lucide/svelte/icons/external-link";
+  import Wrench from "@lucide/svelte/icons/wrench";
   import { ws } from "../lib/workspace.svelte";
   import { settings } from "../lib/settings.svelte";
   import { ui, fmt } from "../lib/commands.svelte";
@@ -109,6 +110,19 @@
                   <span class="src">{d.source}</span>
                   {#if d.file}<span class="loc">{d.file}{#if d.line}:{d.line}{/if}</span>{/if}
                 </button>
+                {#if d.fixes?.length}
+                  <div class="fix-actions">
+                    {#each d.fixes as fix, k (k)}
+                      <button
+                        class="btn"
+                        class:primary={k === 0}
+                        onclick={() => ws.applyFix(fix)}
+                        disabled={fix.kind === "useEngine" && fix.engine === "latexmk" && ws.engines != null && !ws.engines.latexmk}
+                        title={fix.kind === "useEngine" && fix.engine === "latexmk" && ws.engines != null && !ws.engines.latexmk ? "Needs TeX Live or MiKTeX" : undefined}
+                      ><Wrench size={13} /> {fix.label}</button>
+                    {/each}
+                  </div>
+                {/if}
                 {#if d.message.startsWith("Tectonic wasn't found") && ws.engines?.latexmk}
                   <div class="pkg-card">
                     <p>latexmk from your TeX distribution is available.</p>
@@ -343,6 +357,17 @@
     font-size: 12px;
     color: var(--accent);
     white-space: nowrap;
+  }
+  .fix-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 8px 8px 33px;
+  }
+  .fix-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .pkg-card {
     margin: 0 8px 8px 33px;

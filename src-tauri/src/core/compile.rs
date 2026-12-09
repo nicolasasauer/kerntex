@@ -1,6 +1,7 @@
 //! Running the TeX engine with live progress, cancellation and parsed results.
 
 use super::buildinfo::{self, BuildDetails};
+use super::causes;
 use super::diagnostics::{self, Diagnostic, Severity};
 use super::error::{AppError, ErrorSource, Result};
 use super::project::{self, BUILD_DIR};
@@ -414,6 +415,18 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
         }
     }
 
+    // Where in the project each problem comes from, why, and how to fix it.
+    if !tex_log.is_empty() {
+        let trace = diagnostics::trace_log(&tex_log, Some(&root));
+        let engine = match (req.engine, req.flavor) {
+            (Engine::Tectonic, _) | (Engine::Latexmk, TexFlavor::Xelatex) => causes::TexEngine::XeTex,
+            (Engine::Latexmk, TexFlavor::Pdflatex) => causes::TexEngine::PdfTex,
+            (Engine::Latexmk, TexFlavor::Lualatex) => causes::TexEngine::LuaTex,
+        };
+        let build = causes::Build { trace: &trace, engine, engine_label: &label, main_file: &req.main_file };
+        causes::explain(&mut diags, &build, |f| project::read_text(&root, f).ok());
+    }
+
     // Tectonic names the bundle's package files (`fmtcount.sty:22: …`) like project files.
     // Files LaTeX writes (thesis.bbl …) are in the output folder: those are the document's own.
     diagnostics::mark_foreign_files(&mut diags, |f| root.join(f).is_file() || out_dir.join(f).is_file());
@@ -432,6 +445,7 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
             end_column: None,
             message: format!("The TeX engine ran without its sandbox: {reason}"),
             hint: Some("Without the sandbox a document can read and write files outside the project. Usually the project is on a drive without file permissions (FAT, exFAT, some network drives): move it to an NTFS drive.".into()),
+            fixes: vec![],
         });
     }
 
@@ -455,6 +469,7 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
                 Some(_) => "KernTeX couldn't find a specific error message. Open “Raw log” at the bottom of the Problems panel to see the engine's full output.".into(),
                 None => diagnostics::crash_hint(&log),
             }),
+            fixes: vec![],
         });
     }
 
