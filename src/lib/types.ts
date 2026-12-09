@@ -95,7 +95,25 @@ export interface Diagnostic {
   endColumn?: number;
   message: string;
   hint: string | null;
+  /** One-click fixes the build worked out, best first. */
+  fixes?: Fix[];
 }
+
+/** Replace `old` between two positions (1-based lines, 1-based UTF-16 columns). */
+export interface TextEdit {
+  file: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  old: string;
+  new: string;
+}
+
+export type Fix =
+  | { kind: "edit"; label: string; edits: TextEdit[] }
+  | { kind: "addPackage"; label: string; package: string }
+  | { kind: "useEngine"; label: string; engine: Engine; flavor?: TexFlavor };
 
 export interface CompileRequest {
   root: string;

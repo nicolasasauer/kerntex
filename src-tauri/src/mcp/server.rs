@@ -283,6 +283,9 @@ pub struct McpDiagnostic {
     pub message: String,
     /// How to fix it, in plain language.
     pub hint: Option<String>,
+    /// Concrete fixes KernTeX worked out (the user sees them as buttons), e.g. an exact text change.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -366,6 +369,7 @@ impl CompileReport {
                     column: None,
                     message: [Some(e.title.clone()), e.detail.clone()].into_iter().flatten().collect::<Vec<_>>().join(": "),
                     hint: e.hint.clone(),
+                    fixes: vec![],
                 }],
                 diagnostics_truncated: false,
                 pdf: None,
@@ -501,7 +505,22 @@ impl From<&Diagnostic> for McpDiagnostic {
             column: d.column,
             message: d.message.clone(),
             hint: d.hint.clone(),
+            fixes: d.fixes.iter().map(describe_fix).collect(),
         }
+    }
+}
+
+/// A fix in words an agent can act on with edit_file.
+fn describe_fix(f: &crate::core::diagnostics::Fix) -> String {
+    use crate::core::diagnostics::Fix;
+    match f {
+        Fix::Edit { label, edits } => {
+            let changes: Vec<String> =
+                edits.iter().map(|e| format!("in {} line {}: replace “{}” with “{}”", e.file, e.line, e.old, e.new)).collect();
+            format!("{label}: {}", changes.join("; "))
+        }
+        Fix::AddPackage { package, .. } => format!("Add \\usepackage{{{package}}} to the preamble of the main file"),
+        Fix::UseEngine { label, .. } => format!("{label} (a project setting the user changes in KernTeX)"),
     }
 }
 
@@ -1095,6 +1114,7 @@ impl KernTexServer {
                 format!("The build made no progress for {secs} s, and KernTeX couldn't stop it. Ask the user to stop it with the Stop button.")
             },
             hint: Some("TeX is probably stuck in an endless loop, e.g. a macro that calls itself (\\def\\x{\\x}\\x) or a loop that never ends. Look at what changed last. If the document is just slow to build, call compile again with a higher timeout_seconds.".into()),
+            fixes: vec![],
         });
         report
     }
@@ -1278,6 +1298,7 @@ mod describe_tests {
             end_column: None,
             message,
             hint: None,
+            fixes: vec![],
         };
         let mut diags: Vec<Diagnostic> =
             (1..=300).map(|n| d(Severity::Warning, n, format!("Overfull \\hbox ({n}.5pt too wide)"))).collect();

@@ -142,6 +142,7 @@ fn handle(hub: &Hub, buffers: &Buffers, root: &Path, confirm: bool, op: &str, ar
                         end_column: None,
                         message: "Overfull \\hbox".into(),
                         hint: None,
+                        fixes: vec![],
                     },
                     Diagnostic {
                         severity: Severity::Error,
@@ -153,6 +154,7 @@ fn handle(hub: &Hub, buffers: &Buffers, root: &Path, confirm: bool, op: &str, ar
                         end_column: None,
                         message: "Undefined control sequence".into(),
                         hint: Some("Check the spelling of the command.".into()),
+                        fixes: vec![],
                     },
                 ],
                 duration_ms: 1234,

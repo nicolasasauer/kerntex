@@ -119,6 +119,13 @@
                   "null"
                 ]
               },
+              "fixes": {
+                "description": "Concrete fixes KernTeX worked out (the user sees them as buttons), e.g. an exact text change.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "hint": {
                 "description": "How to fix it, in plain language.",
                 "type": [
@@ -443,6 +450,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "fixes": {
+                "description": "Concrete fixes KernTeX worked out (the user sees them as buttons), e.g. an exact text change.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "hint": {
                 "description": "How to fix it, in plain language.",

@@ -10,7 +10,7 @@ import { usepackageInsertPos } from "./latex/packages";
 import type { EditorController } from "./latex/editor";
 import type {
   CompileResult, Diagnostic, EngineStatus, FileNode, FsChange, ProjectInfo, ProjectRefs, ProjectSettings, Progress, Template, TexFlavor, Engine,
-  PdfSpot, AppError,
+  PdfSpot, AppError, Fix, TextEdit,
 } from "./types";
 
 export interface Tab {
@@ -1030,12 +1030,71 @@ class Workspace {
     }
   }
 
+  /** Applies a one-click fix from the Problems panel and compiles again. */
+  async applyFix(fix: Fix) {
+    if (!this.project) return;
+    if (fix.kind === "addPackage") {
+      await this.addPackage(fix.package);
+      await this.save({ compile: true, quiet: true });
+      return;
+    }
+    if (fix.kind === "useEngine") {
+      if (fix.engine === "latexmk" && this.engines && !this.engines.latexmk) {
+        toast({ kind: "info", source: "KernTeX", title: "latexmk isn't installed", body: "This needs a TeX distribution: install TeX Live or MiKTeX, then restart KernTeX and try again." });
+        return;
+      }
+      await this.updateProjectSettings({ engine: fix.engine, ...(fix.flavor ? { flavor: fix.flavor } : {}) });
+      toast({ kind: "success", source: "KernTeX", title: fix.label, body: "Changed for this project. You can switch back in the project settings." }, 3500);
+      this.compile();
+      return;
+    }
+    // Text edits: check all of them against the current text first, so a fix is applied whole or not at all.
+    const byFile = new Map<string, TextEdit[]>();
+    for (const e of fix.edits) byFile.set(e.file, [...(byFile.get(e.file) ?? []), e]);
+    const results: [string, string][] = [];
+    for (const [file, edits] of byFile) {
+      await this.openInBackground(file);
+      const text = this.editor?.text(file);
+      const next = text == null ? null : applyEdits(text, edits);
+      if (next == null) {
+        toast({ kind: "info", source: "KernTeX", title: "The file changed since the last build", body: `Compile again to get a fix that fits “${file}” as it is now.` });
+        return;
+      }
+      results.push([file, next]);
+    }
+    for (const [file, next] of results) {
+      this.editor?.applyText(file, next);
+      const tab = this.tabs.find((t) => t.path === file);
+      if (tab) tab.dirty = true;
+    }
+    const first = fix.edits[0];
+    if (first) await this.openFile(first.file, first.line);
+    toast({ kind: "success", source: "KernTeX", title: fix.label, body: "Undo with Ctrl+Z in that file." }, 3500);
+    await this.save({ compile: true, quiet: true });
+  }
+
   async gotoDiagnostic(d: Diagnostic) {
     if (!d.file) return;
     // Select the exact range when it's on one line (e.g. a missing package's name).
     const sameLine = !d.endLine || d.endLine === d.line;
     await this.openFile(d.file, d.line ?? undefined, d.column, sameLine ? d.endColumn : undefined);
   }
+}
+
+/** `text` with the edits applied, or null if one of them no longer matches. */
+export function applyEdits(text: string, edits: TextEdit[]): string | null {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
+  const offset = (line: number, column: number) => (line - 1 < starts.length ? starts[line - 1] + column - 1 : -1);
+  const spans = edits
+    .map((e) => ({ e, from: offset(e.line, e.column), to: offset(e.endLine, e.endColumn) }))
+    .sort((a, b) => b.from - a.from);
+  let out = text;
+  for (const { e, from, to } of spans) {
+    if (from < 0 || to < from || out.slice(from, to) !== e.old) return null;
+    out = out.slice(0, from) + e.new + out.slice(to);
+  }
+  return out;
 }
 
 export const ws = new Workspace();

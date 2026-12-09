@@ -36,6 +36,40 @@ pub struct Diagnostic {
     pub message: String,
     /// Plain-language explanation and fix.
     pub hint: Option<String>,
+    /// Ways to fix it with one click, best first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<Fix>,
+}
+
+/// A fix the editor can apply for the user.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Fix {
+    /// Change the project's text: every edit is applied, as one undoable step per file.
+    Edit { label: String, edits: Vec<TextEdit> },
+    /// Load a package in the main file's preamble.
+    AddPackage { label: String, package: String },
+    /// Compile this project with another engine.
+    UseEngine {
+        label: String,
+        engine: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        flavor: Option<String>,
+    },
+}
+
+/// Replace `old` (which must still be there) between two positions of a project
+/// file. Lines are 1-based, columns 1-based in UTF-16 units, as the editor counts.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TextEdit {
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+    pub end_line: u32,
+    pub end_column: u32,
+    pub old: String,
+    pub new: String,
 }
 
 /// Tectonic console output (stderr + stdout).
@@ -306,7 +340,7 @@ fn missing_file_name(msg: &str) -> Option<(&str, &str)> {
 /// Finds `name` in the braced list of the first matching load command
 /// (`\usepackage[opts]{a, name, b}`), ignoring comments. Returns the 1-based
 /// line and the start/end columns (UTF-16, as the editor counts them).
-fn find_loaded_name(text: &str, commands: &[&str], name: &str) -> Option<(u32, u32, u32)> {
+pub(crate) fn find_loaded_name(text: &str, commands: &[&str], name: &str) -> Option<(u32, u32, u32)> {
     // Blank out comments so `% \usepackage{x}` doesn't count; byte positions stay.
     let mut code = text.as_bytes().to_vec();
     let mut i = 0;
@@ -520,7 +554,13 @@ pub fn mark_foreign_files(diags: &mut Vec<Diagnostic>, in_project: impl Fn(&str)
         if d.severity == Severity::Warning {
             d.severity = Severity::Info;
         }
-        d.hint = Some("This comes from a file of a TeX package, not from your project, so you can't change it. Usually harmless.".into());
+        d.hint = Some(if d.severity == Severity::Error {
+            // An error stops the build: never call it harmless. Usually the cause is in the project
+            // (a package's options, the order of packages, or code for another TeX engine).
+            "TeX stopped inside a TeX package's file. The package itself is rarely broken: usually it's loaded with an option that doesn't fit, after a package it clashes with, or it needs another TeX engine. Look at the packages your document loads and their options; “Raw log” shows which package was loading when it stopped.".into()
+        } else {
+            "This comes from a file of a TeX package, not from your project, so you can't change it. Usually harmless.".into()
+        });
         let key = |x: &Diagnostic| (x.severity, x.source.clone(), without_digits(&x.message));
         match out.iter_mut().find(|(g, files)| !files.is_empty() && key(g) == key(&d)) {
             Some((_, files)) => {
@@ -547,7 +587,7 @@ pub fn mark_foreign_files(diags: &mut Vec<Diagnostic>, in_project: impl Fn(&str)
 fn push(out: &mut Vec<Diagnostic>, severity: Severity, source: String, file: Option<String>, line: Option<u32>, message: String) {
     let file = file.map(|f| normalize_file(&f));
     let hint = hint_for(&message);
-    let d = Diagnostic { severity, source, file, line, column: None, end_line: None, end_column: None, message, hint };
+    let d = Diagnostic { severity, source, file, line, column: None, end_line: None, end_column: None, message, hint, fixes: vec![] };
     if !out.contains(&d) {
         out.push(d);
     }
@@ -635,6 +675,79 @@ fn group_key(msg: &str) -> String {
 
 fn without_digits(s: &str) -> String {
     s.chars().filter(|c| !c.is_ascii_digit()).collect()
+}
+
+/// What the log tells about the build beyond its messages: where TeX was, file
+/// by file, when it stopped at each error, and which project files it read.
+#[derive(Debug, Clone, Default)]
+pub struct LogTrace {
+    pub errors: Vec<ErrorSite>,
+    /// Project files TeX read, as project-relative paths, in the order it opened them.
+    pub project_files: Vec<String>,
+}
+
+/// One `! …` error of the log.
+#[derive(Debug, Clone)]
+pub struct ErrorSite {
+    pub message: String,
+    /// TeX's `l.N`: the line of the innermost file.
+    pub line: Option<u32>,
+    /// For `Undefined control sequence`: the command that isn't defined.
+    pub undefined: Option<String>,
+    /// The files open at the error, outermost first: (name as the log gives it, project file).
+    pub chain: Vec<(String, Option<String>)>,
+}
+
+impl ErrorSite {
+    /// The file TeX was reading, as the log names it.
+    pub fn innermost(&self) -> Option<&str> {
+        self.chain.last().map(|(raw, _)| raw.as_str())
+    }
+}
+
+/// Reads [`LogTrace`] from a TeX log (Tectonic's or a classic one).
+pub fn trace_log(log: &str, root: Option<&Path>) -> LogTrace {
+    let mut trace = LogTrace::default();
+    let mut files = FileStack { stack: vec![], root };
+    let lines: Vec<&str> = log.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let message = match (line.strip_prefix("! "), split_file_line(line)) {
+            (Some(m), _) => Some(m.to_string()),
+            (None, Some((_, _, m))) => Some(m.to_string()),
+            _ => None,
+        };
+        if let Some(message) = message {
+            let after = &lines[i + 1..lines.len().min(i + 14)];
+            let line_no = after.iter().find_map(|l| l.strip_prefix("l.").and_then(|r| r.split_whitespace().next()?.parse().ok()));
+            let message = message.trim_end_matches('.').to_string();
+            let undefined =
+                if message.starts_with("Undefined control sequence") { after.first().and_then(|l| last_command(l)) } else { None };
+            let chain = files.stack.iter().map(|f| (f.raw.clone(), f.project.as_deref().map(normalize_file))).collect();
+            trace.errors.push(ErrorSite { message, line: line_no, undefined, chain });
+            continue;
+        }
+        let before = files.stack.len();
+        files.scan(line);
+        for f in files.stack.iter().skip(before) {
+            if let Some(p) = &f.project {
+                let p = normalize_file(p);
+                if !trace.project_files.contains(&p) {
+                    trace.project_files.push(p);
+                }
+            }
+        }
+    }
+    trace
+}
+
+/// TeX shows an undefined command as the last token of the first context line:
+/// `\macro@name ->\pdfobj ` or `l.12 \foo`.
+fn last_command(line: &str) -> Option<String> {
+    let t = line.trim_end();
+    let at = t.rfind('\\')?;
+    let name = &t[at..];
+    let ok = name.len() > 1 && (name[1..].chars().all(|c| c.is_ascii_alphabetic() || c == '@') || name.chars().count() == 2);
+    ok.then(|| name.to_string())
 }
 
 /// Tectonic's console misses most TeX warnings (undefined references and
@@ -947,6 +1060,8 @@ pub fn hint_for(msg: &str) -> Option<String> {
             .to_string()
     } else if m.starts_with("Object @") && m.contains("already defined") {
         "Usually harmless: hyperref created the same internal link target twice, often because figure or table numbers restart (e.g. per chapter or in the appendix). If links jump to the wrong place, add \\hypersetup{hypertexnames=false} after loading hyperref.".to_string()
+    } else if m.contains("ignored with utf8 based engines") {
+        "Harmless: XeTeX and LuaTeX (and so Tectonic) read UTF-8 by themselves, so this package has nothing to do. You can remove the line that loads it.".to_string()
     } else if m.contains("Font expansion does not work with xetex") {
         "Tectonic is based on XeTeX, which can't do microtype's font expansion. Load it as \\usepackage[expansion=false]{microtype} (protrusion still works), or switch the engine to latexmk with pdfLaTeX in Settings if TeX Live or MiKTeX is installed.".to_string()
     } else if m.contains("Option clash") {
@@ -983,14 +1098,21 @@ pub fn hint_for(msg: &str) -> Option<String> {
 /// `(./chapter.tex ... )` nesting in the log. Good enough to attribute
 /// warnings that only say "on input line N".
 struct FileStack<'a> {
-    stack: Vec<Option<String>>,
+    stack: Vec<Frame>,
     /// Project folder, to recognise files named without `./`.
     root: Option<&'a Path>,
 }
 
+/// A file TeX has open: the name the log gives, and the project file it is, if one.
+#[derive(Debug, Clone)]
+struct Frame {
+    raw: String,
+    project: Option<String>,
+}
+
 impl FileStack<'_> {
     fn current(&self) -> Option<String> {
-        self.stack.iter().rev().find_map(|f| f.clone())
+        self.stack.iter().rev().find_map(|f| f.project.clone())
     }
 
     /// The project file `name` stands for, if it is one.
@@ -1044,12 +1166,12 @@ impl FileStack<'_> {
                     let after: String = chars[i + 1..].iter().take_while(|c| **c != '(' && **c != ')').collect();
                     if let Some(name) = self.spaced_file(&after) {
                         i += 1 + name.chars().count();
-                        self.stack.push(Some(name));
+                        self.stack.push(Frame { raw: name.clone(), project: Some(name) });
                         continue;
                     }
                     let rest: String = chars[i + 1..].iter().take_while(|c| !c.is_whitespace() && **c != '(' && **c != ')').collect();
-                    let file = self.user_file(&rest);
-                    self.stack.push(file);
+                    let project = self.user_file(&rest);
+                    self.stack.push(Frame { raw: rest.clone(), project });
                     i += 1 + rest.chars().count();
                     continue;
                 }

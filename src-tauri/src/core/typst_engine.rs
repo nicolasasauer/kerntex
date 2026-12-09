@@ -314,7 +314,7 @@ fn convert(world: &KernWorld, d: &SourceDiagnostic) -> Diagnostic {
     if hint.is_none() {
         hint = super::diagnostics::typst_hint(&d.message);
     }
-    Diagnostic { severity, source, file, line, column, end_line, end_column, message: d.message.to_string(), hint }
+    Diagnostic { severity, source, file, line, column, end_line, end_column, message: d.message.to_string(), hint, fixes: vec![] }
 }
 
 impl CancelHandle {

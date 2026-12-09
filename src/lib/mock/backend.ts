@@ -118,6 +118,20 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
       if (m) diagnostics.push({ severity: "error", source: "LaTeX", file: path, line: i + 1, message: `Undefined control sequence — near “\\${m[1]}”`, hint: "This command isn't defined. Check its spelling, or load the package that provides it with \\usepackage{…} in the preamble." });
       const pkg = line.match(/\\usepackage\{(nonexistentpkg)\}/);
       if (pkg) diagnostics.push({ severity: "error", source: "LaTeX", file: path, line: i + 1, message: `LaTeX Error: File \`${pkg[1]}.sty' not found`, hint: `LaTeX can't find “${pkg[1]}.sty”.` });
+      // Like core/causes.rs: a driver option for pdfTeX while compiling with Tectonic (XeTeX).
+      const drv = line.match(/\\usepackage\[pdftex\]\{(\w+)\}/);
+      if (drv) {
+        const column = line.indexOf("pdftex") + 1;
+        diagnostics.push({
+          severity: "error", source: "LaTeX", file: path, line: i + 1, column, endLine: i + 1, endColumn: column + 6,
+          message: "Undefined control sequence \\pdfobj (inside the package tikz: pgfsys-pdftex.def, line 385)",
+          hint: `This project is compiled with XeTeX (Tectonic), but the option “pdftex” here makes ${drv[1]} use the driver for pdfTeX, and \\pdfobj exists only in pdfTeX, so TeX stops. Remove the option: packages pick the right driver for the engine by themselves.`,
+          fixes: [
+            { kind: "edit", label: "Remove the option “pdftex”", edits: [{ file: path, line: i + 1, column: column - 1, endLine: i + 1, endColumn: column + 7, old: "[pdftex]", new: "" }] },
+            { kind: "useEngine", label: "Compile with latexmk (pdfLaTeX)", engine: "latexmk", flavor: "pdflatex" },
+          ],
+        });
+      }
     });
   }
   // `?demo=problems` adds made-up entries for working on the problems panel.
