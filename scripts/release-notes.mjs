@@ -22,11 +22,27 @@ export const HEADING = "## What's new";
 /** The Store's limit for "What's new in this version". */
 export const STORE_LIMIT = 1500;
 
+/**
+ * Commit subjects that mean nothing to someone using the app: merges, releases,
+ * dependency updates and work on the build, CI, Store or the experimental cores.
+ * The notes end up in the GitHub release and the Store's "What's new".
+ */
+const NOISE = [
+  /^Merge (pull request|branch|remote-tracking)/i,
+  /^Release v?\d+\.\d+\.\d+/i,
+  /^Bump /i, // Dependabot
+  /^Update \S+ to v?\d/i, // "Update pdf.js to 6.5", "Update Tauri to 2.13 …"
+  /^[\w.-]+ v?\d+(\.\d+)+\b/, // "serde_json 1.0.157 (…)", "windows-sys 0.101: …"
+  /\b(RUSTSEC|GHSA)-/i,
+  /\b(rustfmt|clippy|cargo fmt)\b/i,
+  /^(core|ffi|mobile|ci|release|store( listing)?|project|dependabot|deps|build|chore|tests?|docs?)\s*:/i,
+];
+
 /** Commit subjects → markdown bullets, without merges, version bumps and noise. */
 export function notesFromSubjects(subjects) {
   const keep = subjects
     .map((s) => s.trim())
-    .filter((s) => s && !/^Merge (pull request|branch|remote-tracking)/i.test(s) && !/^Release v?\d+\.\d+\.\d+/i.test(s));
+    .filter((s) => s && !NOISE.some((re) => re.test(s)));
   return [...new Set(keep)].map((s) => `- ${s}`).join("\n");
 }
 

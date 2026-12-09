@@ -16,6 +16,34 @@ test("commit subjects become bullets without merges, version bumps or duplicates
   assert.equal(notes, "- Icons for the Files and Git tabs\n- Calmer auto-compile");
 });
 
+test("dependency updates and internal work stay out of the notes", () => {
+  const notes = notesFromSubjects([
+    "Bump zip from 2.6.1 to 9.9.0 in /src-tauri",
+    "Bump the actions group with 8 updates",
+    "Dependabot: leave ureq 3 alone while Typst brings ureq 2",
+    "serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650)",
+    "windows-sys 0.101: enable Win32_System_SystemServices for the sandbox",
+    "Update Tauri to 2.13 with its npm packages; fix the audit",
+    "Update pdf.js to 6.5 (advisory GHSA-hq66-cqwq-w95j)",
+    "ffi: version 0.5.0, git_resolve_conflict takes a resolution as on main",
+    "Core: build without Tauri and offer the commands as a C library",
+    "Mobile: an experimental Flutter shell around the core",
+    "Release: make the draft once, before the parallel builds",
+    "Store listing: drop 'Overleaf' search term (Store policy 10.1.3)",
+    "Project: security policy, issue and PR templates, dependency updates",
+    "Format the Resolution enum with rustfmt",
+    "File menu: recent projects in the menu bar, one File menu at a time",
+    "Zotero: live search in citation completion and .bib sync",
+    "Problems: trace errors to the project and offer one-click fixes",
+  ]);
+  assert.equal(
+    notes,
+    "- File menu: recent projects in the menu bar, one File menu at a time\n" +
+      "- Zotero: live search in citation completion and .bib sync\n" +
+      "- Problems: trace errors to the project and offer one-click fixes",
+  );
+});
+
 test("the What's new section is read up to the next heading", () => {
   const body = "## What's new\n\n- One\n- Two\n\n## Download\n\nGet it below.";
   assert.equal(whatsNewSection(body), "- One\n- Two");
