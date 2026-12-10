@@ -136,8 +136,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 8px 12px;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
     background: var(--surface);
     flex-wrap: wrap;
@@ -145,7 +145,7 @@
   .meta {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-0_5);
     min-width: 0;
   }
   .meta b {
@@ -154,16 +154,16 @@
     white-space: nowrap;
   }
   .meta span {
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   code {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .stage {
     flex: 1;
@@ -171,7 +171,7 @@
     overflow: auto;
     display: grid;
     place-items: center;
-    padding: 24px;
+    padding: var(--space-6);
     /* Checkerboard so transparent areas are visible. */
     background-color: var(--surface-2);
     background-image: linear-gradient(45deg, var(--hover) 25%, transparent 25%), linear-gradient(-45deg, var(--hover) 25%, transparent 25%),
@@ -216,6 +216,6 @@
     color: var(--text-muted);
   }
   .msg p {
-    margin: 4px 0 0;
+    margin: var(--space-1) 0 0;
   }
 </style>

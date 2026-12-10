@@ -47,7 +47,7 @@ cargo test             # end-to-end tests run where latexmk / Tectonic are avail
 Set `KERNTEX_TECTONIC=/path/to/tectonic` to run the Tectonic end-to-end test locally.
 
 - Follow [DESIGN.md](DESIGN.md) — especially feedback within 100 ms, clear error messages, and both themes.
-- For UI changes, check the result in light and dark mode (a screenshot in the PR helps).
+- For UI changes, check the result in light and dark mode (a screenshot in the PR helps), go through the relevant parts of [docs/ui-quality-checklist.md](docs/ui-quality-checklist.md), and run `npm run test:ui` (needs Playwright, see *Screenshots*; it also runs in CI).
 - New dependencies only when they clearly save work; justify each one in the PR description.
 - Log-parser changes need a test with a real log excerpt.
 

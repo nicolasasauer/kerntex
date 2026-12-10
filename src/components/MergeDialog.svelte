@@ -225,15 +225,15 @@
   .intro {
     display: flex;
     align-items: baseline;
-    gap: 10px;
-    padding: 0 20px 10px;
-    font-size: 13px;
+    gap: var(--space-2);
+    padding: 0 var(--space-5) var(--space-3);
+    font-size: var(--text-md);
     color: var(--text-muted);
   }
   .more {
     margin-left: auto;
     flex: none;
-    font-size: 12px;
+    font-size: var(--text-sm);
     color: var(--warning);
   }
   .body {
@@ -241,41 +241,41 @@
     min-height: 120px;
     max-height: 66vh;
     overflow: auto;
-    padding: 12px 20px;
+    padding: var(--space-3) var(--space-5);
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-3);
   }
   .msg {
     margin: 0;
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     align-items: center;
   }
   .label {
     margin: 0;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     color: var(--text-muted);
   }
   .whole {
     margin: 0;
-    padding: 10px 12px;
+    padding: var(--space-3) var(--space-3);
     max-height: 40vh;
     overflow: auto;
     background: var(--editor-bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     white-space: pre-wrap;
   }
   .spot {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding-bottom: 14px;
+    gap: var(--space-2);
+    padding-bottom: var(--space-4);
     border-bottom: 1px dashed var(--border);
   }
   .spot:last-child {
@@ -285,34 +285,34 @@
   .spot-head {
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-size: 12px;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
   }
   .num {
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .chosen {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
     color: var(--success);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .sides {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .side {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-1_5);
     min-width: 0;
-    padding: 8px 10px;
+    padding: var(--space-2) var(--space-3);
     border: 1.5px solid var(--border);
     border-radius: var(--radius);
     background: var(--surface-2);
@@ -331,13 +331,13 @@
   .side-title {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    font-weight: 600;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
   }
   .use {
     margin-left: auto;
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     color: var(--accent);
   }
   .picked .use {
@@ -348,13 +348,13 @@
     display: flex;
     flex-direction: column;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.5;
   }
   .line {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    padding: 0 4px;
+    padding: 0 var(--space-1);
     border-radius: 3px;
   }
   .line.differs {
@@ -374,27 +374,27 @@
     justify-content: center;
   }
   .btn.small {
-    padding: 0 9px;
-    font-size: 12px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-sm);
   }
   .btn.on {
     color: var(--success);
     background: var(--success-soft);
   }
   .preview {
-    padding: 6px 8px;
+    padding: var(--space-1_5) var(--space-2);
     border-radius: var(--radius);
     background: var(--editor-bg);
     border: 1px solid var(--border);
   }
   .preview-title {
     font-family: var(--font-ui);
-    font-size: 11px;
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--text-faint);
-    margin-bottom: 2px;
+    margin-bottom: var(--space-0_5);
   }
   .line.ctx {
     color: var(--text-faint);
@@ -406,8 +406,8 @@
   .actions {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 12px 20px;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-5);
   }
   .grow {
     flex: 1;

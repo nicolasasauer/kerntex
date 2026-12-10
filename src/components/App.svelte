@@ -341,6 +341,9 @@
     background: var(--surface);
     border-right: 1px solid var(--border);
     min-width: 0;
+    /* SideTabs shows its labels only when the sidebar is wide enough — the same
+       for every tab, so switching tabs never changes the tab strip. */
+    container: sidebar / inline-size;
     animation: slide-in var(--dur) var(--ease);
   }
   .workspace.overlay-tree {
@@ -400,7 +403,7 @@
   .pane.shown {
     visibility: visible;
     pointer-events: auto;
-    animation: fade-in 150ms var(--ease);
+    animation: fade-in var(--dur-fast) var(--ease);
   }
   .pane > :global(*) {
     min-height: 0;
@@ -419,19 +422,19 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 2px;
-    padding: 7px 0 8px;
+    gap: var(--space-0_5);
+    padding: var(--space-2) 0 var(--space-2);
     border: none;
     background: transparent;
     color: var(--text-muted);
     font: inherit;
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     cursor: pointer;
     touch-action: manipulation;
   }
   .tab.on {
     color: var(--accent);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .tab:active {
     background: var(--pressed);
@@ -442,7 +445,7 @@
     place-items: center;
     width: 52px;
     height: 28px;
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
   }
   .tab.on .ti {
     background: var(--accent-soft);
@@ -453,12 +456,12 @@
     right: 6px;
     min-width: 17px;
     height: 17px;
-    padding: 0 4px;
+    padding: 0 var(--space-1);
     border-radius: 9px;
     background: var(--danger);
     color: #fff;
     font-size: 10.5px;
-    font-weight: 700;
+    font-weight: var(--weight-semibold);
     display: grid;
     place-items: center;
   }
@@ -483,10 +486,10 @@
   .dropzone div {
     padding: 28px 40px;
     border: 2px dashed var(--accent);
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
-    font-size: 16px;
-    font-weight: 600;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
     color: var(--accent);
   }
   .busy {
@@ -495,12 +498,12 @@
     top: 60px;
     transform: translateX(-50%);
     display: flex;
-    gap: 10px;
+    gap: var(--space-2);
     align-items: center;
-    padding: 8px 14px;
+    padding: var(--space-2) var(--space-4);
     background: var(--surface-raised);
     border: 1px solid var(--border);
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     box-shadow: var(--shadow-lg);
     z-index: 40;
     animation: fade-in var(--dur) var(--ease);

@@ -75,29 +75,29 @@
   .q {
     width: 100%;
     height: 48px;
-    padding: 0 18px;
+    padding: 0 var(--space-4);
     border: none;
     border-bottom: 1px solid var(--border);
     background: transparent;
-    font-size: 15px;
+    font-size: var(--text-lg);
     outline: none;
   }
   ul {
     list-style: none;
     margin: 0;
-    padding: 6px;
+    padding: var(--space-1_5);
     max-height: 50vh;
     overflow: auto;
   }
   button {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-2);
     width: 100%;
     height: 34px;
-    padding: 0 10px;
+    padding: 0 var(--space-3);
     border: none;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -110,7 +110,7 @@
   }
   .group {
     width: 86px;
-    font-size: 11px;
+    font-size: var(--text-xs);
     color: var(--text-faint);
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -120,6 +120,6 @@
     flex: 1;
   }
   .none {
-    padding: 12px;
+    padding: var(--space-3);
   }
 </style>

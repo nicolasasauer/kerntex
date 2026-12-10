@@ -54,25 +54,28 @@
 <style>
   .tabs {
     display: flex;
-    gap: 2px;
+    gap: var(--space-0_5);
     height: 100%;
     align-items: stretch;
   }
   .tab {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 0 6px;
+    gap: var(--space-1_5);
+    min-width: var(--control-h);
+    justify-content: center;
+    padding: 0 var(--space-1_5);
     border: none;
+    border-top: 2px solid transparent; /* balances the indicator, so the label sits in the middle */
     border-bottom: 2px solid transparent;
     background: transparent;
     color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     text-transform: uppercase;
     letter-spacing: 0.06em;
     cursor: pointer;
-    transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+    transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
   }
   .tab:hover {
     color: var(--text);
@@ -88,12 +91,10 @@
   .tab :global(svg) {
     flex: none;
   }
-  /* A sidebar header with many tools (the file tree's) and too little room:
-     icons only, so the tools aren't cut off. The names stay for screen readers. */
-  @container sidebar-head (max-width: 289px) {
-    .tab {
-      padding: 0 7px;
-    }
+  /* A narrow sidebar: icons only, so the tools next to the tabs aren't cut off.
+     Decided by the sidebar's width, not by what the current tab puts beside the
+     tabs, so the strip looks the same on every tab. The names stay for screen readers. */
+  @container sidebar (max-width: 299px) {
     .label {
       position: absolute;
       width: 1px;
@@ -149,14 +150,15 @@
   .badge {
     min-width: 16px;
     height: 16px;
-    padding: 0 4px;
-    border-radius: 999px;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-full);
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 10px;
     line-height: 16px;
     text-align: center;
     letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
   }
   .badge.incoming {
     background: var(--accent);

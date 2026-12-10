@@ -53,11 +53,11 @@
 </script>
 
 <div class="keybar" role="toolbar" aria-label="Extra keys">
-  <button class="k icon" onpointerdown={keep} onclick={() => run(undo)} aria-label="Undo"><Undo2 size={17} /></button>
-  <button class="k icon" onpointerdown={keep} onclick={() => run(redo)} aria-label="Redo"><Redo2 size={17} /></button>
+  <button class="k icon" onpointerdown={keep} onclick={() => run(undo)} aria-label="Undo"><Undo2 size={16} /></button>
+  <button class="k icon" onpointerdown={keep} onclick={() => run(redo)} aria-label="Redo"><Redo2 size={16} /></button>
   <button class="k" onpointerdown={keep} onclick={() => run(tab)} aria-label="Accept suggestion or indent">⇥</button>
-  <button class="k icon" onpointerdown={keep} onclick={() => move(-1)} aria-label="Cursor left"><ArrowLeft size={17} /></button>
-  <button class="k icon" onpointerdown={keep} onclick={() => move(1)} aria-label="Cursor right"><ArrowRight size={17} /></button>
+  <button class="k icon" onpointerdown={keep} onclick={() => move(-1)} aria-label="Cursor left"><ArrowLeft size={16} /></button>
+  <button class="k icon" onpointerdown={keep} onclick={() => move(1)} aria-label="Cursor right"><ArrowRight size={16} /></button>
   <span class="sep" aria-hidden="true"></span>
   {#each keys as k}
     <button class="k mono" onpointerdown={keep} onclick={() => insert(k)} aria-label="Insert {k.replace('|', '')}">{k.replace("|", "")}</button>
@@ -69,8 +69,8 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 5px 6px;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-1_5);
     overflow-x: auto;
     scrollbar-width: none;
     background: var(--surface-2);
@@ -83,20 +83,19 @@
     flex: none;
     min-width: 40px;
     height: 38px;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     display: grid;
     place-items: center;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius);
     background: var(--surface);
     color: var(--text);
-    font-size: 16px;
+    font-size: var(--text-lg);
     cursor: pointer;
     touch-action: manipulation;
   }
   .k:active {
     background: var(--pressed);
-    transform: scale(0.96);
   }
   .mono {
     font-family: var(--font-mono, monospace);
@@ -106,6 +105,6 @@
     width: 1px;
     height: 24px;
     background: var(--border-strong);
-    margin: 0 2px;
+    margin: 0 var(--space-0_5);
   }
 </style>

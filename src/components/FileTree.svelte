@@ -91,26 +91,26 @@
   <div class="head">
     {#if isCompact()}<span class="ptitle">Files</span>{:else}<SideTabs />{/if}
     <div class="tools">
-      <button class="icon-btn" title="New file" aria-label="New file" onclick={() => (ui.treeCreate = { dir: "", kind: "file" })}><FilePlus size={15} /></button>
-      <button class="icon-btn" title="New folder" aria-label="New folder" onclick={() => (ui.treeCreate = { dir: "", kind: "folder" })}><FolderPlus size={15} /></button>
-      <button class="icon-btn" title="Add files (images, .bib, …) — or drag them here" aria-label="Add files" onclick={() => ws.addFiles("")}><FileUp size={15} /></button>
+      <button class="icon-btn" title="New file" aria-label="New file" onclick={() => (ui.treeCreate = { dir: "", kind: "file" })}><FilePlus size={16} /></button>
+      <button class="icon-btn" title="New folder" aria-label="New folder" onclick={() => (ui.treeCreate = { dir: "", kind: "folder" })}><FolderPlus size={16} /></button>
+      <button class="icon-btn" title="Add files (images, .bib, …) — or drag them here" aria-label="Add files" onclick={() => ws.addFiles("")}><FileUp size={16} /></button>
       <button
         class="icon-btn"
-        class:on={settings.showGenerated}
+        aria-pressed={settings.showGenerated}
         title={settings.showGenerated ? "Hide generated files (.aux, .log …)" : "Show generated files (.aux, .log …)"}
         aria-label="Toggle generated files"
         onclick={() => (settings.showGenerated = !settings.showGenerated)}
       >
-        {#if settings.showGenerated}<Eye size={15} />{:else}<EyeOff size={15} />{/if}
+        {#if settings.showGenerated}<Eye size={16} />{:else}<EyeOff size={16} />{/if}
       </button>
-      <button class="icon-btn" class:spin={spinning} title="Refresh file tree" aria-label="Refresh file tree" onclick={refresh}><RefreshCw size={15} /></button>
+      <button class="icon-btn" class:spin={spinning} title="Refresh file tree" aria-label="Refresh file tree" onclick={refresh}><RefreshCw size={16} /></button>
     </div>
   </div>
   <div class="list" role="tree" data-dir="">
     {#if ui.treeCreate && ui.treeCreate.dir === ""}
       {@const kind = ui.treeCreate.kind}
       <div class="row-new">
-        {#if kind === "folder"}<Folder size={15} />{:else}<FileText size={15} />{/if}
+        {#if kind === "folder"}<Folder size={14} />{:else}<FileText size={14} />{/if}
         <InlineInput
           value={kind === "file" ? ".tex" : ""}
           placeholder={kind === "file" ? "name.tex" : "folder name"}
@@ -124,7 +124,7 @@
       <TreeNode {node} depth={0} {expanded} {renaming} onMenu={openMenu} onToggle={toggle} onRenameDone={() => (renaming = null)} />
     {/each}
     {#if platform.mobile}
-      <button class="drop-hint add" onclick={() => ws.addFiles("")}><FileUp size={15} /> Add images, .bib or other files from your device</button>
+      <button class="drop-hint add" onclick={() => ws.addFiles("")}><FileUp size={14} /> Add images, .bib or other files from your device</button>
     {:else}
       <p class="drop-hint">Drag images or other files here to add them</p>
     {/if}
@@ -137,18 +137,18 @@
 
 <style>
   .ptitle {
-    font-size: 11.5px;
-    font-weight: 700;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    padding: 0 10px;
+    padding: 0 var(--space-3);
     color: var(--text-muted);
   }
   .drop-hint.add {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: var(--space-1_5);
     width: calc(100% - 20px);
     font: inherit;
     color: var(--accent);
@@ -164,33 +164,32 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 36px;
-    padding: 0 6px 0 6px;
+    height: var(--panel-head-h);
+    padding: 0 var(--space-1_5);
     border-bottom: 1px solid var(--border);
-    /* SideTabs drops its labels when this gets narrow. */
-    container: sidebar-head / inline-size;
   }
   .tools {
     display: flex;
     flex: none;
+    gap: var(--space-0_5);
   }
   .tools .icon-btn {
-    width: 26px;
-    height: var(--row-h, 26px);
+    width: var(--row-h);
+    height: var(--row-h);
   }
   .filetree.drop-root .list {
     background: var(--accent-soft);
     outline: 2px dashed var(--accent);
     outline-offset: -4px;
-    border-radius: 8px;
+    border-radius: var(--radius);
   }
   .drop-hint {
-    margin: 10px 8px;
-    padding: 10px;
+    margin: var(--space-3) var(--space-2);
+    padding: var(--space-3);
     border: 1px dashed var(--border-strong);
-    border-radius: 8px;
+    border-radius: var(--radius);
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--text-sm);
     text-align: center;
   }
   .spin :global(svg) {
@@ -199,12 +198,12 @@
   .list {
     flex: 1;
     overflow: auto;
-    padding: 6px;
+    padding: var(--space-1_5);
   }
   .row-new {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-1);
     height: var(--row-h, 26px);
     padding-left: 27px;
     color: var(--text-muted);

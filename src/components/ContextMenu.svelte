@@ -45,7 +45,7 @@
       <div class="heading" role="presentation">{item.heading}</div>
     {:else}
       <button role="menuitem" title={item.title} class:danger={item.danger} disabled={item.disabled} onclick={() => { onClose(); item.run(); }}>
-        <span class="icon">{#if item.icon}<item.icon size={15} />{/if}</span>
+        <span class="icon">{#if item.icon}<item.icon size={14} />{/if}</span>
         <span class="label">{item.label}</span>
         {#if item.shortcut}<span class="sc">{item.shortcut}</span>{/if}
       </button>
@@ -66,22 +66,22 @@
     max-width: 340px;
     max-height: calc(100vh - 16px);
     overflow-y: auto;
-    padding: 5px;
+    padding: var(--space-1);
     background: var(--surface-raised);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: var(--shadow-lg);
-    animation: pop-in 120ms var(--ease);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-md);
+    animation: pop-in var(--dur-fast) var(--ease);
   }
   button {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
     width: 100%;
     height: 30px;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -118,20 +118,20 @@
     white-space: nowrap;
   }
   .heading {
-    padding: 4px 8px 2px;
+    padding: var(--space-1) var(--space-2) var(--space-0_5);
     color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     text-transform: uppercase;
     letter-spacing: 0.06em;
   }
   .sc {
     color: var(--text-faint);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .sep {
     height: 1px;
-    margin: 4px 6px;
+    margin: var(--space-1) var(--space-1_5);
     background: var(--border);
   }
 </style>

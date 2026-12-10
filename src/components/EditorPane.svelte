@@ -213,7 +213,7 @@
   .tabs {
     flex: none;
     display: flex;
-    height: 36px;
+    height: var(--panel-head-h);
     overflow-x: auto;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
@@ -243,9 +243,9 @@
   .tab-label {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1_5);
     height: 100%;
-    padding: 0 4px 0 12px;
+    padding: 0 var(--space-1) 0 var(--space-3);
     border: none;
     background: transparent;
     cursor: pointer;
@@ -254,25 +254,30 @@
   .tab:not(.active):hover {
     background: var(--hover);
   }
+  .tab-label:active {
+    background: var(--pressed);
+  }
   .main-tag {
     font-size: 10px;
-    padding: 0 5px;
-    border-radius: 4px;
+    line-height: 16px;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-xs);
     background: var(--accent-soft);
     color: var(--accent);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .close {
     display: grid;
     place-items: center;
-    width: 22px;
-    height: 22px;
-    margin-right: 6px;
+    width: var(--control-h-sm);
+    height: var(--control-h-sm);
+    margin-right: var(--space-1);
     border: none;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--text-faint);
+    color: var(--text-muted);
     cursor: pointer;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
   }
   .close > :global(*) {
     grid-area: 1 / 1;
@@ -311,12 +316,12 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 12px;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
     background: var(--warning-soft);
     border-bottom: 1px solid var(--border);
     color: var(--text);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   .conflict > :global(svg) {
     flex: none;
@@ -330,12 +335,12 @@
   .conflict-actions {
     flex: none;
     display: flex;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   .btn.small {
     height: 26px;
-    padding: 0 9px;
-    font-size: 12px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-sm);
   }
   .host {
     flex: 1;
@@ -351,11 +356,11 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: var(--space-1);
     color: var(--text-faint);
   }
   .empty p {
-    margin: 4px 0 0;
+    margin: var(--space-1) 0 0;
     color: var(--text-muted);
   }
 </style>

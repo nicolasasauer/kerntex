@@ -68,4 +68,8 @@
     background: var(--accent);
     outline: none;
   }
+  /* Keyboard focus: a 3 px bar, not just the 1 px line, so it can be seen. */
+  .splitter:focus-visible {
+    box-shadow: 0 0 0 1px var(--accent);
+  }
 </style>

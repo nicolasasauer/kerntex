@@ -107,13 +107,13 @@
     {#if isCompact()}<span class="ptitle">Git</span>{:else}<SideTabs />{/if}
     <div class="tools">
       {#if platform.managesGitLogins}
-        <button class="icon-btn" title="Git sign-ins (access tokens)" aria-label="Git sign-ins" onclick={() => (ui.gitAccounts = true)}><KeyRound size={15} /></button>
+        <button class="icon-btn" title="Git sign-ins (access tokens)" aria-label="Git sign-ins" onclick={() => (ui.gitAccounts = true)}><KeyRound size={16} /></button>
       {/if}
       {#if st?.repo}
-        <button class="icon-btn" title={st.upstream ? `Pull: get changes from ${st.upstream}` : "Pull (available after the first push)"} aria-label="Pull" disabled={!st.upstream || !!git.op} onclick={() => git.pull()}><ArrowDownToLine size={15} /></button>
-        <button class="icon-btn" title={st.remote ? `Push to ${st.remote}` : "Push (add a remote first)"} aria-label="Push" disabled={!st.remote || !st.hasCommits || !!git.op} onclick={() => git.push()}><ArrowUpFromLine size={15} /></button>
+        <button class="icon-btn" title={st.upstream ? `Pull: get changes from ${st.upstream}` : "Pull (available after the first push)"} aria-label="Pull" disabled={!st.upstream || !!git.op} onclick={() => git.pull()}><ArrowDownToLine size={16} /></button>
+        <button class="icon-btn" title={st.remote ? `Push to ${st.remote}` : "Push (add a remote first)"} aria-label="Push" disabled={!st.remote || !st.hasCommits || !!git.op} onclick={() => git.push()}><ArrowUpFromLine size={16} /></button>
       {/if}
-      <button class="icon-btn" class:spin={spinning || git.loading} title="Refresh the Git status and check the remote for new commits" aria-label="Refresh Git status" onclick={refresh}><RefreshCw size={15} /></button>
+      <button class="icon-btn" class:spin={spinning || git.loading} title="Refresh the Git status and check the remote for new commits" aria-label="Refresh Git status" onclick={refresh}><RefreshCw size={16} /></button>
     </div>
   </div>
 
@@ -134,7 +134,7 @@
         <GitBranch size={24} />
         <p class="title">Git isn't installed</p>
         <p class="muted">KernTeX uses the Git on your computer. On Windows, install “Git for Windows” — it also signs you in to GitHub through your browser.</p>
-        <button class="btn primary" onclick={() => openUrl("https://git-scm.com/downloads")}><Download size={15} />Download Git</button>
+        <button class="btn primary" onclick={() => openUrl("https://git-scm.com/downloads")}><Download size={14} />Download Git</button>
         <button class="btn ghost" onclick={refresh}>I installed it — check again</button>
       </div>
     {:else if !st.repo}
@@ -142,7 +142,7 @@
         <GitBranch size={24} />
         <p class="title">Keep every version of your project</p>
         <p class="muted">Git saves snapshots (commits) of your project and syncs them with GitHub, GitLab or Overleaf.</p>
-        <button class="btn primary" disabled={!!git.op} onclick={() => git.setUp()}><GitBranch size={15} />Set up Git for this project</button>
+        <button class="btn primary" disabled={!!git.op} onclick={() => git.setUp()}><GitBranch size={14} />Set up Git for this project</button>
       </div>
     {:else}
       <div class="branch" title={st.remoteUrl ?? "No remote"}>
@@ -180,7 +180,7 @@
             {#if st.changes.length}Pull to get {st.behind === 1 ? "it" : "them"}. Your uncommitted changes stay; if Git can't combine them, it stops before changing anything.
             {:else}Pull to get {st.behind === 1 ? "it" : "them"} into your files.{/if}
           </p>
-          <div class="row"><button class="btn primary" disabled={!!git.op} onclick={() => git.pull()}><ArrowDownToLine size={15} />Pull</button></div>
+          <div class="row"><button class="btn primary" disabled={!!git.op} onclick={() => git.pull()}><ArrowDownToLine size={14} />Pull</button></div>
         </div>
       {/if}
 
@@ -192,7 +192,7 @@
           <input class="input" placeholder="https://github.com/you/thesis.git" bind:value={remoteUrl} autofocus={editingRemote} spellcheck="false" aria-label="Remote URL" />
           <div class="row">
             <button class="btn primary" type="submit" disabled={!remoteUrl.trim() || !!git.op}>
-              {#if !st.remote && st.hasCommits}<CloudUpload size={15} />Save & Push{:else}Save{/if}
+              {#if !st.remote && st.hasCommits}<CloudUpload size={14} />Save & Push{:else}Save{/if}
             </button>
             {#if editingRemote}<button class="btn ghost" type="button" onclick={() => (editingRemote = false)}>Cancel</button>{/if}
           </div>
@@ -249,16 +249,16 @@
         <div class="actions">
           {#if git.canPush}
             <button class="btn primary grow" title="Upload your commits to {st.remote} (Ctrl+Enter)" onclick={() => git.push()}>
-              <CloudUpload size={15} />{st.upstream ? `Push ${st.ahead} commit${st.ahead === 1 ? "" : "s"}` : `Push to ${st.remote}`}
+              <CloudUpload size={14} />{st.upstream ? `Push ${st.ahead} commit${st.ahead === 1 ? "" : "s"}` : `Push to ${st.remote}`}
             </button>
           {:else if st.remote}
             <button class="btn primary grow" disabled={!git.canCommit} title="Commit all changes, get the latest from {st.remote}, then push (Ctrl+Enter)" onclick={() => git.commit(true)}>
-              <CloudUpload size={15} />Commit & Push
+              <CloudUpload size={14} />Commit & Push
             </button>
             <button class="btn small" disabled={!git.canCommit} title="Commit locally without pushing" onclick={() => git.commit(false)}>Commit</button>
           {:else}
             <button class="btn primary grow" disabled={!git.canCommit} title="Commit all changes (Ctrl+Enter)" onclick={() => git.commit(false)}>
-              <GitCommit size={15} />Commit
+              <GitCommit size={14} />Commit
             </button>
           {/if}
         </div>
@@ -311,11 +311,11 @@
 
 <style>
   .ptitle {
-    font-size: 11.5px;
-    font-weight: 700;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    padding: 0 10px;
+    padding: 0 var(--space-3);
     color: var(--text-muted);
   }
   .git {
@@ -327,12 +327,13 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 36px;
-    padding: 0 6px;
+    height: var(--panel-head-h);
+    padding: 0 var(--space-1_5);
     border-bottom: 1px solid var(--border);
   }
   .tools {
     display: flex;
+    gap: var(--space-0_5);
   }
   .tools .icon-btn {
     width: 26px;
@@ -350,51 +351,51 @@
   .body {
     flex: 1;
     overflow: auto;
-    padding: 8px;
+    padding: var(--space-2);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .loading {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     align-items: center;
-    padding: 12px 6px;
+    padding: var(--space-3) var(--space-1_5);
   }
   .empty {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
-    padding: 24px 10px;
+    gap: var(--space-2);
+    padding: var(--space-6) var(--space-3);
     text-align: center;
     color: var(--text-muted);
   }
   .empty p {
     margin: 0;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   .empty .title {
     color: var(--text);
-    font-weight: 600;
-    font-size: 13px;
+    font-weight: var(--weight-semibold);
+    font-size: var(--text-md);
   }
   .branch {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 2px 4px;
+    gap: var(--space-1_5);
+    padding: var(--space-0_5) var(--space-1);
     color: var(--text-muted);
     min-width: 0;
   }
   .branch .name {
     color: var(--text);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .sync {
-    font-size: 11.5px;
-    padding: 0 5px;
-    border-radius: 999px;
+    font-size: var(--text-xs);
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-full);
     background: var(--accent-soft);
     color: var(--accent);
     white-space: nowrap;
@@ -412,8 +413,8 @@
     border: none;
     background: transparent;
     color: var(--text-faint);
-    font-size: 11.5px;
-    padding: 2px 4px;
+    font-size: var(--text-xs);
+    padding: var(--space-0_5) var(--space-1);
     border-radius: var(--radius-sm);
     cursor: pointer;
   }
@@ -424,8 +425,8 @@
   .card {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 10px;
+    gap: var(--space-1_5);
+    padding: var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--surface-2);
@@ -440,29 +441,29 @@
   .card-title {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-weight: 600;
+    gap: var(--space-1_5);
+    font-weight: var(--weight-semibold);
   }
   .small {
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .row {
     display: flex;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   .conflict {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1_5);
     border: none;
     background: transparent;
     color: var(--text);
-    padding: 3px 4px;
+    padding: var(--space-1) var(--space-1);
     border-radius: var(--radius-sm);
     text-align: left;
     cursor: pointer;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .conflict:hover {
     background: var(--hover);
@@ -475,9 +476,9 @@
   .check {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 0 4px;
-    font-size: 11.5px;
+    gap: var(--space-1_5);
+    padding: 0 var(--space-1);
+    font-size: var(--text-xs);
     color: var(--text-muted);
     min-height: 18px;
   }
@@ -494,8 +495,8 @@
     background: transparent;
     color: var(--accent);
     font: inherit;
-    font-weight: 600;
-    padding: 0 2px;
+    font-weight: var(--weight-semibold);
+    padding: 0 var(--space-0_5);
     cursor: pointer;
   }
   .link:hover {
@@ -512,7 +513,7 @@
   .compose {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   .msg {
     position: relative;
@@ -543,21 +544,21 @@
   }
   .actions {
     display: flex;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   .grow {
     flex: 1;
     justify-content: center;
   }
   .btn.small {
-    padding: 0 9px;
-    font-size: 12px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-sm);
   }
   .op {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 8px;
+    gap: var(--space-2);
+    padding: var(--space-1_5) var(--space-2);
     border-radius: var(--radius-sm);
     background: var(--accent-soft);
     animation: fade-in var(--dur) var(--ease);
@@ -567,10 +568,10 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .op-line {
-    font-size: 11px;
+    font-size: var(--text-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -578,18 +579,18 @@
   .section {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-top: 4px;
-    padding: 0 4px;
-    font-size: 11px;
-    font-weight: 600;
+    gap: var(--space-1_5);
+    margin-top: var(--space-1);
+    padding: 0 var(--space-1);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-muted);
   }
   .count {
-    padding: 0 5px;
-    border-radius: 999px;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-full);
     background: var(--surface-2);
     letter-spacing: 0;
   }
@@ -601,10 +602,10 @@
   .change {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1_5);
     width: 100%;
     height: 26px;
-    padding: 0 6px;
+    padding: 0 var(--space-1_5);
     border: none;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -632,15 +633,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text-faint);
-    font-size: 11.5px;
+    font-size: var(--text-xs);
   }
   .kind {
     margin-left: auto;
     width: 16px;
     text-align: center;
     font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
   }
   .kind.mod {
     color: var(--warning);
@@ -656,17 +657,17 @@
   }
   .none {
     margin: 0;
-    padding: 2px 6px;
-    font-size: 12px;
+    padding: var(--space-0_5) var(--space-1_5);
+    font-size: var(--text-sm);
   }
   .last {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1_5);
     margin-top: auto;
-    padding: 6px 4px 0;
+    padding: var(--space-1_5) var(--space-1) 0;
     border-top: 1px solid var(--border);
-    font-size: 11.5px;
+    font-size: var(--text-xs);
   }
   .subj {
     flex: 1;
