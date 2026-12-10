@@ -421,8 +421,22 @@ pub fn status(root: &Path) -> Result<GitStatus> {
     };
     st.repo = true;
 
-    let raw =
-        run(root, "read the status", &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--", ".", EXCLUDE_BUILD])?;
+    let raw = run(
+        root,
+        "read the status",
+        &[
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=all",
+            // Edits inside a submodule can't be committed here (only a moved submodule commit can).
+            "--ignore-submodules=dirty",
+            "--",
+            ".",
+            EXCLUDE_BUILD,
+        ],
+    )?;
     parse_status(&raw, &prefix, &mut st);
     // Git calls a file conflicted until it's staged. Once the user removed the
     // markers by hand and saved, it's resolved: `commit` stages it.
@@ -479,11 +493,12 @@ fn identity(root: &Path) -> Option<Identity> {
 fn parse_remotes(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
-        let mut it = line.split_whitespace();
-        if let (Some(name), Some(url)) = (it.next(), it.next()) {
-            if !out.iter().any(|(n, _)| n == name) {
-                out.push((name.into(), url.into()));
-            }
+        // Tab-separated: a local path may contain spaces (`/home/u/My Drive/thesis.git`).
+        let Some((name, rest)) = line.split_once('\t') else { continue };
+        let url = rest.strip_suffix(" (fetch)").or_else(|| rest.strip_suffix(" (push)")).unwrap_or(rest);
+        let (name, url) = (name.trim(), url.trim());
+        if !name.is_empty() && !url.is_empty() && !out.iter().any(|(n, _)| n == name) {
+            out.push((name.into(), url.into()));
         }
     }
     out
@@ -492,6 +507,7 @@ fn parse_remotes(text: &str) -> Vec<(String, String)> {
 /// Parses `git status --porcelain=v2 -z --branch`.
 fn parse_status(raw: &str, prefix: &str, st: &mut GitStatus) {
     let mut entries = raw.split('\0').filter(|s| !s.is_empty());
+    let mut ab_seen = false;
     while let Some(e) = entries.next() {
         if let Some(h) = e.strip_prefix("# ") {
             if let Some(v) = h.strip_prefix("branch.oid ") {
@@ -501,6 +517,7 @@ fn parse_status(raw: &str, prefix: &str, st: &mut GitStatus) {
             } else if let Some(v) = h.strip_prefix("branch.upstream ") {
                 st.upstream = Some(v.to_string());
             } else if let Some(v) = h.strip_prefix("branch.ab ") {
+                ab_seen = true;
                 for part in v.split_whitespace() {
                     if let Some(n) = part.strip_prefix('+') {
                         st.ahead = n.parse().unwrap_or(0);
@@ -547,11 +564,33 @@ fn parse_status(raw: &str, prefix: &str, st: &mut GitStatus) {
                     st.changes.push(GitChange { path: strip(prefix, f[9]), old_path: None, kind: ChangeKind::Conflicted, deleted_by });
                 }
             }
-            "?" => st.changes.push(GitChange { path: strip(prefix, rest), old_path: None, kind: ChangeKind::Untracked, deleted_by: None }),
+            // Exactly one space after `?`: a file name may start with a space.
+            "?" => st.changes.push(GitChange {
+                path: strip(prefix, e.strip_prefix("? ").unwrap_or(rest)),
+                old_path: None,
+                kind: ChangeKind::Untracked,
+                deleted_by: None,
+            }),
             _ => {}
         }
     }
-    st.changes.sort_by_key(|c| c.path.to_lowercase());
+    // The upstream branch was deleted or renamed on the remote: Git names it
+    // but can't compare. Pulling from it fails, so treat it like no upstream
+    // (the next push publishes the branch again).
+    if st.upstream.is_some() && !ab_seen {
+        st.upstream = None;
+    }
+    // `git rm --cached f` lists `f` twice: deleted from Git, untracked on disk.
+    // One entry per path (the panel keys its list by path). Committing stages
+    // the file on disk again, so to the user it's a modified file.
+    st.changes.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()).then_with(|| a.path.cmp(&b.path)));
+    st.changes.dedup_by(|later, kept| {
+        let same = later.path == kept.path;
+        if same && kept.kind != later.kind && kept.kind != ChangeKind::Conflicted {
+            kept.kind = ChangeKind::Modified;
+        }
+        same
+    });
 }
 
 fn kind_of(xy: &str) -> ChangeKind {
@@ -694,7 +733,9 @@ pub fn commit(root: &Path, message: &str) -> Result<CommitInfo> {
     // In a subfolder of a larger repository, commit only the project folder.
     // (Not possible while a merge is in progress: Git commits it as a whole.)
     if !prefix.is_empty() && !merging {
-        args.extend(["--", "."]);
+        // `commit -- .` takes files as they are on disk, so leave out build output
+        // even if it was committed once.
+        args.extend(["--", ".", EXCLUDE_BUILD]);
     }
     run(root, "commit", &args)?;
     let log = run(root, "read the new commit", &["log", "-1", "--format=%h%x00%s%x00%ct"])?;
@@ -751,8 +792,14 @@ pub fn push(root: &Path, cancel: &GitCancel, progress: impl FnMut(GitProgress), 
         return Err(AppError::new(ErrorSource::Git, "No branch is checked out")
             .hint("The repository is in “detached HEAD” state. Check out a branch in a terminal (`git switch main`), then push."));
     }
-    if st.upstream.is_some() {
-        run_network(root, "push", &["push", "--progress"], cancel, progress, ask)
+    if let Some(upstream) = &st.upstream {
+        // Name the target: plain `git push` refuses when the upstream has another
+        // name (`thesis` tracking `origin/main`), while pull merges from it.
+        let target = upstream.strip_prefix(&format!("{remote}/")).map(|b| format!("HEAD:refs/heads/{b}"));
+        match &target {
+            Some(t) => run_network(root, "push", &["push", "--progress", &remote, t], cancel, progress, ask),
+            None => run_network(root, "push", &["push", "--progress"], cancel, progress, ask),
+        }
     } else {
         run_network(root, "push", &["push", "--progress", "--set-upstream", &remote, "HEAD"], cancel, progress, ask)
     }
@@ -1430,6 +1477,79 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         assert_eq!(deleted_by("main.tex"), None);
         assert!(has_conflict_markers("a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> origin/main\nb"));
         assert!(!has_conflict_markers("a\n=======\nb\n>>>>>>> x"));
+    }
+
+    #[test]
+    fn parses_odd_status_entries() {
+        // `git rm --cached f.pdf`, a name starting with a space, an upstream deleted on the remote.
+        let raw = "# branch.oid abc\0# branch.head thesis\0# branch.upstream origin/master\0\
+1 D. N... 100644 000000 000000 a b f.pdf\0? f.pdf\0?  lead.tex\0";
+        let mut st = GitStatus::default();
+        parse_status(raw, "", &mut st);
+        let paths: Vec<_> = st.changes.iter().map(|c| (c.path.as_str(), c.kind)).collect();
+        assert_eq!(paths, vec![(" lead.tex", ChangeKind::Untracked), ("f.pdf", ChangeKind::Modified)]);
+        assert_eq!(st.upstream, None, "a gone upstream can't be pulled from");
+        assert_eq!(
+            parse_remotes("origin\t/home/u/My Drive/thesis.git (fetch)\norigin\t/home/u/My Drive/thesis.git (push)\n"),
+            vec![("origin".to_string(), "/home/u/My Drive/thesis.git".to_string())]
+        );
+    }
+
+    /// Edits inside a submodule used to show up as a change that “Commit”
+    /// could never commit (“Nothing to commit”, again and again).
+    #[test]
+    fn dirty_submodules_are_not_a_change() {
+        if version().is_none() {
+            return;
+        }
+        let base = tmp();
+        let lib = base.join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        git(&lib, &["init", "-q"]);
+        local_identity(&lib);
+        fs::write(lib.join("style.sty"), "% v1\n").unwrap();
+        git(&lib, &["add", "."]);
+        git(&lib, &["commit", "-qm", "lib"]);
+        let root = base.join("thesis");
+        fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-q"]);
+        local_identity(&root);
+        fs::write(root.join("main.tex"), "x\n").unwrap();
+        git(&root, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "lib"]);
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "init"]);
+        fs::write(root.join("lib/style.sty"), "% edited\n").unwrap();
+        fs::write(root.join("lib/new.sty"), "\n").unwrap();
+        let st = status(&root).unwrap();
+        assert!(st.changes.is_empty(), "{:?}", st.changes);
+        fs::remove_dir_all(base).ok();
+    }
+
+    /// `thesis` tracking `origin/main`: plain `git push` refused (push.default=simple).
+    #[test]
+    fn pushes_to_an_upstream_with_another_name() {
+        if version().is_none() {
+            return;
+        }
+        let base = tmp();
+        git(&base, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+        git(&base, &["clone", "-q", "remote.git", "seed"]);
+        let seed = base.join("seed");
+        local_identity(&seed);
+        fs::write(seed.join("main.tex"), "x\n").unwrap();
+        git(&seed, &["add", "."]);
+        git(&seed, &["commit", "-qm", "seed"]);
+        git(&seed, &["push", "-q", "origin", "HEAD:main"]);
+        git(&base, &["clone", "-q", "remote.git", "thesis"]);
+        let root = base.join("thesis");
+        local_identity(&root);
+        git(&root, &["checkout", "-q", "-b", "thesis", "origin/main"]);
+        fs::write(root.join("main.tex"), "y\n").unwrap();
+        commit(&root, "Edit").unwrap();
+        assert_eq!(status(&root).unwrap().ahead, 1);
+        push(&root, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
+        assert_eq!(status(&root).unwrap().ahead, 0);
+        fs::remove_dir_all(base).ok();
     }
 
     #[test]
