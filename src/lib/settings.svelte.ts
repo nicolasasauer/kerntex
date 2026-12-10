@@ -41,6 +41,10 @@ const defaults = {
   zoteroAutoBib: true,
   /** Ask the Git remote for new commits in the background (fetch only, never changes files). */
   autoFetch: true,
+  /** Project folders whose documents may run programs while compiling with
+   *  latexmk (`-shell-escape`). Kept on this computer, not in the project, so a
+   *  downloaded project can't allow it for itself. */
+  shellEscapeProjects: [] as string[],
   /** Native menu bar (File / Edit / View …) in the desktop app. */
   menuBar: true,
   layout: { tree: 240, pdf: 0.45, problems: 200, treeOpen: true, pdfOpen: true, problemsOpen: false, side: "files" as "files" | "git" },

@@ -39,6 +39,16 @@
   function setProjectFlavor(v: string) {
     ws.updateProjectSettings({ flavor: v === "default" ? undefined : (v as TexFlavor) });
   }
+  async function setShellEscape(input: HTMLInputElement) {
+    if (input.checked) {
+      // Unchecked again until the user confirms the warning.
+      input.checked = false;
+      input.checked = await ws.allowShellEscape();
+    } else {
+      ws.disallowShellEscape();
+    }
+    ws.compile();
+  }
   function setSpellLanguage(v: string) {
     ws.updateProjectSettings({ spellLanguage: v === "default" ? undefined : (v as ProjectSettings["spellLanguage"]) });
   }
@@ -231,6 +241,10 @@
               <option value="xelatex">XeLaTeX</option>
               <option value="lualatex">LuaLaTeX</option>
             </select>
+          </div>
+          <div class="row">
+            <label for="pshell">Allow shell escape <small>Lets documents run programs while compiling (minted needs it). Only for documents you trust; on this computer only.</small></label>
+            <input id="pshell" type="checkbox" class="switch" checked={ws.shellEscapeAllowed} onchange={(e) => setShellEscape(e.currentTarget)} />
           </div>
         {/if}
         <div class="row">

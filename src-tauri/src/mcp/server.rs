@@ -521,6 +521,8 @@ fn describe_fix(f: &crate::core::diagnostics::Fix) -> String {
         }
         Fix::AddPackage { package, .. } => format!("Add \\usepackage{{{package}}} to the preamble of the main file"),
         Fix::UseEngine { label, .. } => format!("{label} (a project setting the user changes in KernTeX)"),
+        // Agents can't turn this on: only the user, in KernTeX, after a warning.
+        Fix::AllowShellEscape { label } => format!("{label} (only the user can allow this, in KernTeX's project settings)"),
     }
 }
 

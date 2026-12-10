@@ -118,6 +118,17 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
       if (m) diagnostics.push({ severity: "error", source: "LaTeX", file: path, line: i + 1, message: `Undefined control sequence — near “\\${m[1]}”`, hint: "This command isn't defined. Check its spelling, or load the package that provides it with \\usepackage{…} in the preamble." });
       const pkg = line.match(/\\usepackage\{(nonexistentpkg)\}/);
       if (pkg) diagnostics.push({ severity: "error", source: "LaTeX", file: path, line: i + 1, message: `LaTeX Error: File \`${pkg[1]}.sty' not found`, hint: `LaTeX can't find “${pkg[1]}.sty”.` });
+      // Like core/causes.rs: minted without shell escape (only latexmk gets it, when allowed).
+      if (/\\usepackage\{minted\}/.test(line) && !(req.engine === "latexmk" && req.shellEscape)) {
+        const column = line.indexOf("minted") + 1;
+        const tectonic = req.engine === "tectonic";
+        diagnostics.push({
+          severity: "error", source: "minted", file: path, line: i + 1, column, endLine: i + 1, endColumn: column + 6,
+          message: "minted needs shell escape, which is off for this project",
+          hint: "minted colours code with Pygments, a Python program it runs while compiling (“shell escape”). KernTeX compiles without shell escape, because with it a document can run any program on your computer and read or change your files. The package listings colours code within TeX and needs nothing of that.",
+          fixes: [{ kind: "allowShellEscape", label: tectonic ? "Allow shell escape (compile with latexmk)" : "Allow shell escape for this project" }],
+        });
+      }
       // Like core/causes.rs: a driver option for pdfTeX while compiling with Tectonic (XeTeX).
       const drv = line.match(/\\usepackage\[pdftex\]\{(\w+)\}/);
       if (drv) {

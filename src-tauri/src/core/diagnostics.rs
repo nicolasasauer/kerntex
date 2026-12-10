@@ -56,6 +56,9 @@ pub enum Fix {
         #[serde(skip_serializing_if = "Option::is_none")]
         flavor: Option<String>,
     },
+    /// Let this project's documents run programs (latexmk's `-shell-escape`),
+    /// after the user confirms; compiles with latexmk if it doesn't already.
+    AllowShellEscape { label: String },
 }
 
 /// Replace `old` (which must still be there) between two positions of a project
@@ -1082,6 +1085,8 @@ pub fn hint_for(msg: &str) -> Option<String> {
         "KernTeX runs the TeX engine in a sandbox that can only read the project, TeX's packages and system fonts, so documents can't reach your other files. Copy the file into the project and use a relative path such as images/logo.png.".to_string()
     } else if m.starts_with(BLOCKED) {
         "KernTeX runs the TeX engine in a sandbox that can only write into the build folder. Use a plain file name in \\openout (e.g. notes.txt, without ../ or C:/); it ends up in .kerntex/out.".to_string()
+    } else if m.contains("pygmentize") || m.contains("Pygments") && m.contains("installed") {
+        "minted runs Pygments, a Python program, to colour code, and it isn't installed (or not on your PATH). Install Python, then run “pip install Pygments” in a terminal, restart KernTeX and compile again.".to_string()
     } else if m.starts_with(SHELL_ESCAPE_REFUSED) {
         SHELL_ESCAPE_HINT.to_string()
     } else if m.contains("Invalid font") {

@@ -217,6 +217,8 @@ pub struct Build<'a> {
     /// How KernTeX ran it, e.g. "Tectonic" or "latexmk (pdfLaTeX)".
     pub engine_label: &'a str,
     pub main_file: &'a str,
+    /// The user allowed shell escape for this project and the engine got it (latexmk).
+    pub shell_escape: bool,
 }
 
 /// Re-locates, explains and adds fixes to the LaTeX diagnostics of a build.
@@ -303,16 +305,19 @@ fn locate_package_error(d: &mut Diagnostic, sources: &mut Sources) {
 }
 
 /// minted runs Pygments (a Python program) for its colours, which needs shell
-/// escape. KernTeX doesn't allow that; listings highlights code within TeX.
+/// escape. listings highlights code within TeX; or the user allows shell escape
+/// for the project, which only latexmk gets (Tectonic stays in its sandbox).
 fn explain_minted(d: &mut Diagnostic, build: &Build, sources: &mut Sources) {
-    d.message = "minted needs shell escape, which KernTeX doesn't allow".into();
-    let sandbox = if build.engine_label.starts_with("Tectonic") {
-        " Tectonic also runs in a sandbox that keeps documents inside the project."
-    } else {
-        ""
-    };
+    if build.shell_escape {
+        // Allowed, and TeX still refused: something outside KernTeX turns it off.
+        d.hint = Some("Shell escape is allowed for this project, but TeX still didn't run Pygments. A latexmkrc in the project or your TeX distribution's settings may turn it off (MiKTeX: Console → Settings), or switch to listings, which needs no shell escape.".into());
+        return;
+    }
+    d.message = "minted needs shell escape, which is off for this project".into();
+    let tectonic = build.engine_label.starts_with("Tectonic");
+    let sandbox = if tectonic { " Tectonic also runs in a sandbox that keeps documents inside the project." } else { "" };
     let mut hint = format!(
-        "minted colours code with Pygments, a Python program it runs while compiling (“shell escape”). KernTeX compiles without shell escape, because with it a document could run any program on your computer and read or change your files.{sandbox} The package listings colours code within TeX and needs nothing of that."
+        "minted colours code with Pygments, a Python program it runs while compiling (“shell escape”). KernTeX compiles without shell escape, because with it a document can run any program on your computer and read or change your files.{sandbox} The package listings colours code within TeX and needs nothing of that."
     );
     let usage = minted_usage(sources);
     let fix = match &usage {
@@ -336,8 +341,13 @@ fn explain_minted(d: &mut Diagnostic, build: &Build, sources: &mut Sources) {
             None
         }
     };
+    let with = if tectonic { ", compiled with latexmk (needs TeX Live or MiKTeX)" } else { "" };
+    hint.push_str(&format!(
+        " To keep minted, allow shell escape for this project{with}, and only for documents you trust: Python and Pygments must be installed."
+    ));
+    let label = if tectonic { "Allow shell escape (compile with latexmk)" } else { "Allow shell escape for this project" };
     d.hint = Some(hint);
-    d.fixes = fix.into_iter().collect();
+    d.fixes = fix.into_iter().chain([Fix::AllowShellEscape { label: label.into() }]).collect();
 }
 
 enum Usage {
@@ -1145,7 +1155,7 @@ mod tests {
         let mut d = parse_tectonic(console);
         merge_tex_log(&mut d, log, Some(root));
         let trace = trace_log(log, Some(root));
-        let build = Build { trace: &trace, engine, engine_label: label, main_file: "thesis.tex" };
+        let build = Build { trace: &trace, engine, engine_label: label, main_file: "thesis.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         d
     }
@@ -1212,7 +1222,8 @@ mod tests {
         let log = LOG;
         merge_tex_log(&mut d, log, Some(&root));
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "thesis.tex" };
+        let build =
+            Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "thesis.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         let w = d.iter().find(|x| x.message.contains("inputenc package ignored")).unwrap_or_else(|| panic!("{d:#?}"));
@@ -1235,7 +1246,7 @@ mod tests {
         );
         let mut d = parse_tectonic("error: foo-core.tex:12: Missing number, treated as zero\n");
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex" };
+        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         assert_eq!((d[0].file.as_deref(), d[0].line, d[0].column), (Some("mypkgs.sty"), Some(2), Some(22)), "{:#?}", d[0]);
@@ -1249,7 +1260,7 @@ mod tests {
         let root = project("addpkg", &[("main.tex", "\\documentclass{article}\n\\begin{document}\n\\includegraphics{x.png}\n")]);
         let mut d = parse_tectonic("error: main.tex:3: Undefined control sequence\n");
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex" };
+        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         assert!(d[0].message.starts_with("Undefined control sequence \\includegraphics"), "{}", d[0].message);
@@ -1262,7 +1273,7 @@ mod tests {
         let root = project("primitive", &[("main.tex", "\\documentclass{article}\n\\pdfoutput=1\n")]);
         let mut d = parse_tectonic("error: main.tex:2: Undefined control sequence\n");
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex" };
+        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         assert_eq!((d[0].file.as_deref(), d[0].line), (Some("main.tex"), Some(2)));
@@ -1277,7 +1288,13 @@ mod tests {
         let mut d =
             parse_tectonic("error: fontspec-xetex.sty:40: Package fontspec Error: The fontspec package requires either XeTeX or LuaTeX\n");
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::PdfTex, engine_label: "latexmk (pdfLaTeX)", main_file: "main.tex" };
+        let build = Build {
+            trace: &trace,
+            engine: TexEngine::PdfTex,
+            engine_label: "latexmk (pdfLaTeX)",
+            main_file: "main.tex",
+            shell_escape: false,
+        };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         assert_eq!((d[0].file.as_deref(), d[0].line), (Some("main.tex"), Some(2)), "{:#?}", d[0]);
@@ -1290,7 +1307,7 @@ mod tests {
         let mut d = parse_tectonic(console);
         merge_tex_log(&mut d, log, Some(root));
         let trace = trace_log(log, Some(root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex" };
+        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         mark_foreign_files(&mut d, |f| root.join(f).is_file());
         mark_follow_ups(&mut d);
@@ -1320,6 +1337,7 @@ mod tests {
         let Fix::Edit { label, edits } = &e.fixes[0] else { panic!("{:?}", e.fixes) };
         assert_eq!(label, "Remove \\usepackage{minted}");
         assert_eq!(apply(tex, edits), tex.replace("\\usepackage{minted}\n", ""));
+        assert!(matches!(&e.fixes[1], Fix::AllowShellEscape { label } if label.contains("latexmk")), "{:?}", e.fixes);
     }
 
     /// minted's error as Tectonic reports it when TeX had read up to `line`: (console, log).
@@ -1356,7 +1374,7 @@ mod tests {
     }
 
     #[test]
-    fn minted_features_without_a_listings_counterpart_get_no_fix() {
+    fn minted_features_without_a_listings_counterpart_only_offer_shell_escape() {
         let tex = "\\documentclass{article}\n\\usepackage{minted}\n\\setminted{fontsize=\\small}\n\\begin{document}\n\\end{document}\n";
         let root = project("minted-blocked", &[("main.tex", tex)]);
         let (console, log) = minted_error(3);
@@ -1364,8 +1382,40 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
         assert_eq!(d.len(), 1, "{d:#?}");
         assert_eq!(d[0].line, Some(2), "{:#?}", d[0]);
-        assert!(d[0].fixes.is_empty(), "{:?}", d[0].fixes);
+        assert!(matches!(&d[0].fixes[..], [Fix::AllowShellEscape { label }] if label.contains("latexmk")), "{:?}", d[0].fixes);
         assert!(d[0].hint.as_deref().unwrap().contains("\\setminted"), "{:?}", d[0].hint);
+    }
+
+    /// minted's error after a latexmk build: with shell escape off, and allowed.
+    fn minted_with_latexmk(shell_escape: bool) -> Diagnostic {
+        let tex = "\\documentclass{article}\n\\usepackage{minted}\n\\begin{document}\n\\end{document}\n";
+        let root = project(&format!("minted-latexmk-{shell_escape}"), &[("main.tex", tex)]);
+        let log = "(./main.tex (minted.sty)\n./main.tex:3: Package minted Error: You must invoke LaTeX with the -shell-escape flag.\n\nl.3 \\begin\n";
+        let mut d = crate::core::diagnostics::parse_tex_log(log);
+        let trace = trace_log(log, Some(&root));
+        let build =
+            Build { trace: &trace, engine: TexEngine::PdfTex, engine_label: "latexmk (pdfLaTeX)", main_file: "main.tex", shell_escape };
+        explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(d.len(), 1, "{d:#?}");
+        d.remove(0)
+    }
+
+    #[test]
+    fn minted_with_latexmk_offers_shell_escape_until_it_is_allowed() {
+        let off = minted_with_latexmk(false);
+        assert_eq!(off.line, Some(2), "{off:#?}");
+        let hint = off.hint.as_deref().unwrap();
+        assert!(!hint.contains("sandbox") && hint.contains("documents you trust"), "{hint}");
+        assert!(
+            matches!(&off.fixes[..], [Fix::Edit { .. }, Fix::AllowShellEscape { label }] if label == "Allow shell escape for this project"),
+            "{:?}",
+            off.fixes
+        );
+        // Allowed and still refused: no offer to allow it again.
+        let on = minted_with_latexmk(true);
+        assert!(on.fixes.is_empty(), "{on:#?}");
+        assert!(on.hint.as_deref().unwrap().contains("latexmkrc"), "{on:#?}");
     }
 
     #[test]

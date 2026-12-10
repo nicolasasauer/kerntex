@@ -38,6 +38,11 @@ pub struct CompileRequest {
     pub engine: Engine,
     /// Only used by latexmk (Tectonic is always XeTeX-based).
     pub flavor: TexFlavor,
+    /// Let the document run programs (`-shell-escape`, for minted and the like).
+    /// Only latexmk gets it: Tectonic stays in its sandbox. The user allows it
+    /// per project on this computer; the project's own files can't turn it on.
+    #[serde(default)]
+    pub shell_escape: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -423,7 +428,8 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
             (Engine::Latexmk, TexFlavor::Pdflatex) => causes::TexEngine::PdfTex,
             (Engine::Latexmk, TexFlavor::Lualatex) => causes::TexEngine::LuaTex,
         };
-        let build = causes::Build { trace: &trace, engine, engine_label: &label, main_file: &req.main_file };
+        let shell_escape = req.shell_escape && req.engine == Engine::Latexmk;
+        let build = causes::Build { trace: &trace, engine, engine_label: &label, main_file: &req.main_file, shell_escape };
         causes::explain(&mut diags, &build, |f| project::read_text(&root, f).ok());
     }
 
@@ -570,19 +576,37 @@ fn build_command(req: &CompileRequest, _root: &Path, out_dir: &Path) -> Result<(
         Engine::Latexmk => {
             let bin = find_in_path("latexmk")
                 .ok_or_else(|| AppError::new(ErrorSource::Engine, "latexmk wasn't found").hint(missing_engine_hint(Engine::Latexmk)))?;
-            let (flag, name) = match req.flavor {
-                TexFlavor::Pdflatex => ("-pdf", "pdfLaTeX"),
-                TexFlavor::Xelatex => ("-xelatex", "XeLaTeX"),
-                TexFlavor::Lualatex => ("-lualatex", "LuaLaTeX"),
-            };
             let mut c = Command::new(bin);
-            c.args([flag, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-f"])
-                .arg(format!("-outdir={}", out_dir.display()))
-                .arg(&req.main_file);
+            c.args(latexmk_args(req, out_dir));
             hide_window(&mut c);
-            Ok((c, format!("latexmk ({name})")))
+            Ok((c, format!("latexmk ({})", flavor_name(req.flavor))))
         }
     }
+}
+
+fn flavor_name(flavor: TexFlavor) -> &'static str {
+    match flavor {
+        TexFlavor::Pdflatex => "pdfLaTeX",
+        TexFlavor::Xelatex => "XeLaTeX",
+        TexFlavor::Lualatex => "LuaLaTeX",
+    }
+}
+
+/// latexmk's arguments; `-shell-escape` only when the user allowed it for the project.
+fn latexmk_args(req: &CompileRequest, out_dir: &Path) -> Vec<std::ffi::OsString> {
+    let flag = match req.flavor {
+        TexFlavor::Pdflatex => "-pdf",
+        TexFlavor::Xelatex => "-xelatex",
+        TexFlavor::Lualatex => "-lualatex",
+    };
+    let mut args: Vec<std::ffi::OsString> =
+        [flag, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-f"].iter().map(Into::into).collect();
+    if req.shell_escape {
+        args.push("-shell-escape".into());
+    }
+    args.push(format!("-outdir={}", out_dir.display()).into());
+    args.push((&req.main_file).into());
+    args
 }
 
 /// No console window on Windows; on Unix the engine gets its own process
@@ -765,6 +789,7 @@ mod tests {
             main_file: "main.tex".into(),
             engine: Engine::Latexmk,
             flavor: TexFlavor::Pdflatex,
+            shell_escape: false,
         };
         let mut stages = vec![];
         let res = compile(&req, &CancelHandle::default(), |p| stages.push(p.stage)).unwrap();
@@ -800,6 +825,7 @@ mod tests {
                 main_file: "main.tex".into(),
                 engine: Engine::Latexmk,
                 flavor: TexFlavor::Pdflatex,
+                shell_escape: false,
             };
             let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
             let errors: Vec<_> = res.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
@@ -831,6 +857,7 @@ mod tests {
             main_file: "main.tex".into(),
             engine: Engine::Latexmk,
             flavor: TexFlavor::Pdflatex,
+            shell_escape: false,
         };
         let handle = CancelHandle::default();
         let h2 = handle.clone();
@@ -880,6 +907,7 @@ mod tests {
             main_file: "main.tex".into(),
             engine: Engine::Tectonic,
             flavor: TexFlavor::Xelatex,
+            shell_escape: false,
         };
         let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
         let tex_log = std::fs::read_to_string(root.join(BUILD_DIR).join("out/main.log")).unwrap_or_default();
@@ -908,6 +936,27 @@ mod tests {
 
     /// Tectonic's message when another engine was writing the same format
     /// (Windows, cold cache, two builds at once): the build is run again.
+    #[test]
+    fn shell_escape_only_when_allowed() {
+        let req = CompileRequest {
+            root: ".".into(),
+            main_file: "main.tex".into(),
+            engine: Engine::Latexmk,
+            flavor: TexFlavor::Xelatex,
+            shell_escape: false,
+        };
+        let has = |r: &CompileRequest| latexmk_args(r, Path::new("out")).iter().any(|a| a == "-shell-escape");
+        assert!(!has(&req));
+        let allowed = CompileRequest { shell_escape: true, ..req };
+        assert!(has(&allowed));
+        let args = latexmk_args(&allowed, Path::new("out"));
+        assert_eq!(args.first().unwrap(), "-xelatex");
+        assert_eq!(args.last().unwrap(), "main.tex");
+        // Older frontends don't send the field: off.
+        let json = r#"{"root":".","mainFile":"main.tex","engine":"latexmk","flavor":"pdflatex"}"#;
+        assert!(!serde_json::from_str::<CompileRequest>(json).unwrap().shell_escape);
+    }
+
     #[test]
     fn recognizes_a_lost_format_race() {
         let result = |ok: bool, canceled: bool, log: &str| CompileResult {
@@ -968,8 +1017,13 @@ mod tests {
             )
             .unwrap();
             project::write_text(&root, "chapters/appendix.tex", "\\section{Appendix}\nAppendix text.\n").unwrap();
-            let req =
-                CompileRequest { root: root.display().to_string(), main_file: "main.tex".into(), engine, flavor: TexFlavor::Pdflatex };
+            let req = CompileRequest {
+                root: root.display().to_string(),
+                main_file: "main.tex".into(),
+                engine,
+                flavor: TexFlavor::Pdflatex,
+                shell_escape: false,
+            };
             let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
             let errors: Vec<_> = res.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
             assert!(res.ok && res.pdf_path.is_some(), "{engine:?}: {errors:?}\n{}", &res.log[res.log.len().saturating_sub(3000)..]);
@@ -994,8 +1048,13 @@ mod tests {
             let root = std::env::temp_dir().join(format!("kerntex-e2e-landscape-{engine:?}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             project::write_text(&root, "main.tex", src).unwrap();
-            let req =
-                CompileRequest { root: root.display().to_string(), main_file: "main.tex".into(), engine, flavor: TexFlavor::Pdflatex };
+            let req = CompileRequest {
+                root: root.display().to_string(),
+                main_file: "main.tex".into(),
+                engine,
+                flavor: TexFlavor::Pdflatex,
+                shell_escape: false,
+            };
             let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
             assert!(res.ok, "{engine:?}: {:?}", res.diagnostics);
             let sync = super::super::synctex::load(&root, "main.tex").unwrap();
@@ -1031,6 +1090,7 @@ mod tests {
             main_file: "main.tex".into(),
             engine: Engine::Tectonic,
             flavor: TexFlavor::Pdflatex,
+            shell_escape: false,
         };
         let mut stages = vec![];
         let res = compile(&req, &CancelHandle::default(), |p| stages.push(p.stage)).unwrap();

@@ -14,7 +14,10 @@
   import { toast } from "../lib/toasts.svelte";
   import { PACKAGE_INFO } from "../lib/latex/packages";
   import BuildDetails from "./BuildDetails.svelte";
-  import type { Diagnostic, Severity } from "../lib/types";
+  import type { Diagnostic, Fix, Severity } from "../lib/types";
+
+  /** Fixes that only work with latexmk from a TeX distribution. */
+  const needsLatexmk = (fix: Fix) => (fix.kind === "useEngine" && fix.engine === "latexmk") || fix.kind === "allowShellEscape";
 
   /** fill: the phone layout's full-screen view (always open, takes all the room). */
   let { fill = false }: { fill?: boolean } = $props();
@@ -117,8 +120,8 @@
                         class="btn"
                         class:primary={k === 0}
                         onclick={() => ws.applyFix(fix)}
-                        disabled={fix.kind === "useEngine" && fix.engine === "latexmk" && ws.engines != null && !ws.engines.latexmk}
-                        title={fix.kind === "useEngine" && fix.engine === "latexmk" && ws.engines != null && !ws.engines.latexmk ? "Needs TeX Live or MiKTeX" : undefined}
+                        disabled={needsLatexmk(fix) && ws.engines != null && !ws.engines.latexmk}
+                        title={needsLatexmk(fix) && ws.engines != null && !ws.engines.latexmk ? "Needs TeX Live or MiKTeX" : undefined}
                       ><Wrench size={13} /> {fix.label}</button>
                     {/each}
                   </div>

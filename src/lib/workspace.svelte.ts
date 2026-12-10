@@ -152,6 +152,36 @@ class Workspace {
     return this.project?.settings.flavor ?? this.project?.hints.flavor ?? settings.flavor;
   }
 
+  /** Whether the user allowed shell escape for this project on this computer. */
+  get shellEscapeAllowed(): boolean {
+    return this.project != null && settings.shellEscapeProjects.includes(this.project.root);
+  }
+
+  /** Lets this project's documents run programs when compiled with latexmk, after a warning.
+   *  Resolves with whether it is allowed now. */
+  async allowShellEscape(): Promise<boolean> {
+    const p = this.project;
+    if (!p) return false;
+    if (this.shellEscapeAllowed) return true;
+    const ok = await confirmDialog(
+      `Allow shell escape for “${p.name}”?\n\n` +
+        "Documents in this project may then run any program on this computer while they compile, with your rights: read, change or delete your files, or install software. " +
+        "Packages like minted need it to run Pygments.\n\n" +
+        "Only allow it for documents you wrote or trust, including files you add later and changes an AI assistant makes. " +
+        "It applies to latexmk only (Tectonic never runs programs) and only on this computer. You can turn it off in Settings → This project.",
+      "Allow shell escape",
+      { ok: "Allow shell escape", cancel: "Cancel" },
+    );
+    if (!ok || this.project !== p) return false;
+    settings.shellEscapeProjects = [...settings.shellEscapeProjects.filter((r) => r !== p.root), p.root];
+    return true;
+  }
+
+  disallowShellEscape() {
+    const root = this.project?.root;
+    if (root) settings.shellEscapeProjects = settings.shellEscapeProjects.filter((r) => r !== root);
+  }
+
   get dirtyCount() {
     return this.tabs.filter((t) => t.dirty).length;
   }
@@ -942,7 +972,8 @@ class Workspace {
     const t0 = performance.now();
     this.status = { state: "running", stage: "Starting", detail: null, startedAt: t0, firstRun, lastChangeAt: t0 };
     try {
-      const result = await api.compile({ root: p.root, mainFile: main, engine: this.engine, flavor: this.flavor });
+      const shellEscape = this.engine === "latexmk" && this.shellEscapeAllowed;
+      const result = await api.compile({ root: p.root, mainFile: main, engine: this.engine, flavor: this.flavor, shellEscape });
       if (this.project !== p) return null;
       this.status = { state: "done", result };
       this.log = result.log;
@@ -1036,6 +1067,17 @@ class Workspace {
     if (fix.kind === "addPackage") {
       await this.addPackage(fix.package);
       await this.save({ compile: true, quiet: true });
+      return;
+    }
+    if (fix.kind === "allowShellEscape") {
+      if (this.engines && !this.engines.latexmk) {
+        toast({ kind: "info", source: "KernTeX", title: "latexmk isn't installed", body: "Shell escape needs a TeX distribution: install TeX Live or MiKTeX, then restart KernTeX and try again." });
+        return;
+      }
+      if (!(await this.allowShellEscape())) return;
+      if (this.engine !== "latexmk") await this.updateProjectSettings({ engine: "latexmk" });
+      toast({ kind: "success", source: "KernTeX", title: "Shell escape allowed for this project", body: "Compiles with latexmk. You can turn it off in Settings → This project." }, 3500);
+      this.compile();
       return;
     }
     if (fix.kind === "useEngine") {
