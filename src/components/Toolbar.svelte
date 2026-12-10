@@ -134,7 +134,7 @@
             <span class="stage muted">Stopped</span>
           {:else}
             <span class="glyph">
-              {#if counts.errors > 0}<CircleX size={15} color="var(--danger)" />{:else if counts.warnings > 0}<TriangleAlert size={15} color="var(--warning)" />{:else}<CircleCheck size={15} color="var(--success)" />{/if}
+              {#if counts.errors > 0}<CircleX size={14} color="var(--danger)" />{:else if counts.warnings > 0}<TriangleAlert size={14} color="var(--warning)" />{:else}<CircleCheck size={14} color="var(--success)" />{/if}
             </span>
             <span class="stage">
               {#if counts.errors > 0}{counts.errors} error{counts.errors === 1 ? "" : "s"}{:else if counts.warnings > 0}{counts.warnings} warning{counts.warnings === 1 ? "" : "s"}{:else}Compiled{/if}
@@ -148,7 +148,7 @@
     <div class="actions">
       {#if mcp.clients.length > 0 && !platform.mobile}
         <button class="agent" onclick={() => (mcp.dialog = true)} title="An AI assistant is connected to KernTeX — click to see what it did or to disconnect it">
-          <Bot size={15} /> <span>{agentName()}</span>
+          <Bot size={14} /> <span>{agentName()}</span>
         </button>
       {/if}
       {#if ws.project && platform.mobile}

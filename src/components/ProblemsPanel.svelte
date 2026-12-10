@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { radioKeys } from "../lib/radioKeys";
   import ChevronUp from "@lucide/svelte/icons/chevron-up";
   import CircleX from "@lucide/svelte/icons/circle-x";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -92,9 +93,9 @@
       <button role="tab" class="view" aria-selected={open && ui.bottomTab === "log"} onclick={() => show("log")}>Raw log</button>
     </div>
     {#if open && ui.bottomTab === "problems"}
-      <div class="seg filter" role="radiogroup" aria-label="Show">
+      <div class="seg filter" role="radiogroup" aria-label="Show" tabindex="-1" onkeydown={radioKeys}>
         {#each [["all", "All"], ["error", "Errors"], ["warning", "Warnings"], ["info", "Info"]] as [v, label]}
-          <button role="radio" aria-checked={filter === v} aria-label={label} title={label} onclick={() => (filter = v as Severity | "all")}>
+          <button role="radio" aria-checked={filter === v} tabindex={filter === v ? 0 : -1} aria-label={label} title={label} onclick={() => (filter = v as Severity | "all")}>
             {#if v === "error"}<CircleX size={13} />{:else if v === "warning"}<TriangleAlert size={13} />{:else if v === "info"}<Info size={13} />{/if}
             <span class="flabel" class:always={v === "all"}>{label}</span>
           </button>
@@ -121,7 +122,7 @@
               <li class={d.severity}>
                 <button class="item" onclick={() => ws.gotoDiagnostic(d)} disabled={!d.file} title={d.file ? `Go to ${d.file}${d.line ? `:${d.line}` : ""}` : undefined}>
                   <span class="sev">
-                    {#if d.severity === "error"}<CircleX size={15} />{:else if d.severity === "warning"}<TriangleAlert size={15} />{:else}<Info size={15} />{/if}
+                    {#if d.severity === "error"}<CircleX size={14} />{:else if d.severity === "warning"}<TriangleAlert size={14} />{:else}<Info size={14} />{/if}
                   </span>
                   <span class="main">
                     <span class="msg">{d.message}</span>
@@ -154,7 +155,7 @@
                 {/if}
                 {#if pkg}
                   <div class="pkg-card">
-                    <div class="pkg-head"><Package size={15} /> <b>{pkg.file}</b> is missing</div>
+                    <div class="pkg-head"><Package size={14} /> <b>{pkg.file}</b> is missing</div>
                     {#if PACKAGE_INFO[pkg.pkg]}<p class="muted">{PACKAGE_INFO[pkg.pkg]}</p>{/if}
                     {#if ws.engine === "latexmk"}
                       <p>Your TeX distribution doesn't have this package yet. Fix it one of these ways:</p>
@@ -251,7 +252,7 @@
   .count {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--space-1);
     font-variant-numeric: tabular-nums;
   }
   .count.err {
@@ -264,7 +265,7 @@
     color: var(--info-text);
   }
   .count.zero {
-    color: var(--text-faint);
+    color: var(--text-muted);
   }
   .filter {
     align-self: center;
@@ -289,8 +290,8 @@
     flex: none;
     flex-wrap: wrap;
     height: auto;
-    padding: 6px;
-    gap: 6px;
+    padding: var(--space-1_5);
+    gap: var(--space-1_5);
   }
   .problems.fill .views {
     width: 100%;
@@ -314,7 +315,7 @@
   ul {
     list-style: none;
     margin: 0;
-    padding: 4px;
+    padding: var(--space-1);
   }
   .item {
     display: grid;
@@ -355,12 +356,12 @@
   .main {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: var(--space-1);
     min-width: 0;
   }
   .msg {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     word-break: break-word;
   }
   .hint {
@@ -378,24 +379,24 @@
   }
   .loc {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     color: var(--accent);
     white-space: nowrap;
   }
   .fix-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--space-1_5);
     margin: 0 8px 8px 33px;
   }
   .fix-actions .btn {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-1);
   }
   .pkg-card {
     margin: 0 8px 8px 33px;
-    padding: 10px 12px;
+    padding: var(--space-3) var(--space-3);
     border: 1px solid var(--border);
     border-left: 3px solid var(--danger);
     border-radius: var(--radius);
@@ -404,40 +405,40 @@
   .pkg-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   .pkg-card p {
-    margin: 6px 0;
+    margin: var(--space-1_5) 0;
     line-height: 1.45;
   }
   .pkg-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin: 8px 0;
+    gap: var(--space-1_5);
+    margin: var(--space-2) 0;
   }
   code {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .small {
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .log {
     margin: 0;
-    padding: 10px 14px;
+    padding: var(--space-3) var(--space-4);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.5;
     white-space: pre-wrap;
     word-break: break-all;
     color: var(--text-muted);
   }
   .empty {
-    padding: 14px 16px;
+    padding: var(--space-4) var(--space-4);
     margin: 0;
   }
   .btn.link {
-    margin: 0 0 10px 12px;
+    margin: 0 0 var(--space-3) var(--space-3);
   }
 </style>

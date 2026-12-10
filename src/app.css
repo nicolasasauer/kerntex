@@ -314,7 +314,7 @@ button {
   align-items: center;
   gap: var(--space-0_5);
   height: var(--control-h);
-  padding: var(--space-0_5);
+  padding: 1px; /* 28 px outside, 24 px segments inside (WCAG 2.5.8) */
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);

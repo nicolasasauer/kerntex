@@ -163,7 +163,7 @@
             </p>
           {/if}
           <button type="button" class="btn primary wide" disabled={github.starting} onclick={() => ((copied = false), github.start())}>
-            {#if github.starting}<span class="spinner"></span>{:else}<KeyRound size={15} />{/if} Sign in with GitHub
+            {#if github.starting}<span class="spinner"></span>{:else}<KeyRound size={14} />{/if} Sign in with GitHub
           </button>
           <p class="muted small">No access token needed: you confirm a code on github.com.</p>
         {/if}
@@ -208,23 +208,23 @@
 
 <style>
   .body {
-    padding: 8px 20px 18px;
+    padding: var(--space-2) var(--space-5) var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-3);
   }
   ul {
     list-style: none;
     margin: 0;
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius);
   }
   li {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
   }
   li:last-child {
@@ -238,28 +238,28 @@
   form {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--space-2);
   }
   h3 {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--text-md);
   }
   label {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    font-size: 12.5px;
-    font-weight: 600;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
   }
   .small {
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     margin: 0;
     line-height: 1.5;
   }
   .link {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--space-1);
     border: none;
     background: none;
     padding: 0;
@@ -270,18 +270,18 @@
   .foot {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
+    gap: var(--space-2);
     flex-wrap: wrap;
   }
   .github {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .note {
-    padding: 8px 10px;
+    padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius);
     background: var(--surface-raised);
   }
   .err {
@@ -289,11 +289,11 @@
   }
   .other {
     align-self: flex-start;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     text-align: left;
   }
   form {
-    padding-top: 14px;
+    padding-top: var(--space-4);
     border-top: 1px solid var(--border);
   }
   .wide {
@@ -301,12 +301,12 @@
   }
   .code {
     align-self: center;
-    padding: 8px 16px;
+    padding: var(--space-2) var(--space-4);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius);
     font-family: var(--font-mono);
-    font-size: 24px;
-    font-weight: 600;
+    font-size: var(--text-xl);
+    font-weight: var(--weight-semibold);
     letter-spacing: 0.12em;
     user-select: all;
     -webkit-user-select: all;
@@ -314,6 +314,6 @@
   .waiting {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
   }
 </style>

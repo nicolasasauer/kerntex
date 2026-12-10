@@ -48,6 +48,6 @@
     flex: 1;
     height: 24px;
     min-width: 0;
-    padding: 0 6px;
+    padding: 0 var(--space-1_5);
   }
 </style>

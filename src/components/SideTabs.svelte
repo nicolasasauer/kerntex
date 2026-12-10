@@ -54,7 +54,7 @@
 <style>
   .tabs {
     display: flex;
-    gap: 2px;
+    gap: var(--space-0_5);
     height: 100%;
     align-items: stretch;
   }
@@ -150,8 +150,8 @@
   .badge {
     min-width: 16px;
     height: 16px;
-    padding: 0 4px;
-    border-radius: 999px;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-full);
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 10px;

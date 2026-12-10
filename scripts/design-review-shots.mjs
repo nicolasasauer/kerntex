@@ -35,12 +35,12 @@ async function startVite() {
   return vite;
 }
 
-async function open(browser, { theme = "light", width = 1280, height = 800, query = "?demo", settings = {} } = {}) {
+async function open(browser, { theme = "light", width = 1280, height = 800, query = "?demo", settings = {}, noBuild = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce", locale: "en-US", timezoneId: "Europe/Berlin" });
   await context.addInitScript((s) => localStorage.setItem("kerntex.settings.v1", JSON.stringify(s)), { theme, welcomed: true, ...settings });
   const page = await context.newPage();
   await page.goto(`${BASE}/${query}`);
-  if (query !== "?demo=firstrun") await waitForBuild(page);
+  if (query !== "?demo=firstrun" && !noBuild) await waitForBuild(page);
   await page.addStyleTag({ content: ".toasts { display: none !important; }" });
   return page;
 }
@@ -160,6 +160,68 @@ const SCENES = {
       await page.waitForTimeout(400);
       const box = await d.boundingBox();
       await writeFile(path.join(OUT, `${prefix}-dialog-${theme}.png`), await page.screenshot({ clip: { x: box.x - 16, y: box.y - 16, width: box.width + 32, height: Math.min(box.height + 32, 620) } }));
+      await page.context().close();
+    }
+  },
+  /** Start screen (no project). */
+  async start(browser, prefix) {
+    for (const theme of ["light", "dark"]) {
+      const page = await open(browser, { theme, query: "", noBuild: true });
+      await page.waitForTimeout(600);
+      await writeFile(path.join(OUT, `${prefix}-start-${theme}.png`), await page.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 640 } }));
+      await page.context().close();
+    }
+  },
+  /** Editor tab bar with two files open, and the context menu of the file tree. */
+  async editor(browser, prefix) {
+    for (const theme of ["light", "dark"]) {
+      const page = await open(browser, { theme });
+      await page.evaluate(() => window.__kerntex.openFile("references.bib"));
+      await page.waitForTimeout(300);
+      await page.locator(".tree button.row", { hasText: "main.tex" }).first().click({ button: "right" });
+      await page.waitForTimeout(400);
+      await writeFile(path.join(OUT, `${prefix}-editor-${theme}.png`), await page.screenshot({ clip: { x: 0, y: 46, width: 820, height: 380 } }));
+      await page.context().close();
+    }
+  },
+  /** New-project dialog, command palette and the AI assistants dialog. */
+  async dialogs(browser, prefix) {
+    for (const theme of ["light", "dark"]) {
+      const shots = [];
+      let page = await open(browser, { theme });
+      await page.keyboard.press("Control+Shift+N");
+      await page.getByRole("dialog").waitFor();
+      await page.waitForTimeout(500);
+      let box = await page.getByRole("dialog").boundingBox();
+      shots.push(await page.screenshot({ clip: { x: box.x - 12, y: box.y - 12, width: box.width + 24, height: Math.min(box.height + 24, 760 - box.y) } }));
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(300);
+      await page.keyboard.press("Control+k");
+      await page.keyboard.type("ex");
+      await page.waitForTimeout(400);
+      box = await page.getByRole("dialog").boundingBox();
+      shots.push(await page.screenshot({ clip: { x: box.x - 12, y: box.y - 12, width: box.width + 24, height: box.height + 24 } }));
+      await page.context().close();
+      page = await open(browser, { theme, query: "?demo=agent", settings: { mcpEnabled: true } });
+      await page.locator("button.agent").click();
+      await page.getByRole("dialog").waitFor();
+      await page.waitForTimeout(500);
+      box = await page.getByRole("dialog").boundingBox();
+      shots.push(await page.screenshot({ clip: { x: box.x - 12, y: Math.max(0, box.y - 12), width: box.width + 24, height: Math.min(box.height + 24, 780) } }));
+      await page.context().close();
+      await writeFile(path.join(OUT, `${prefix}-dialogs-${theme}.png`), await stack(browser, shots, { labels: ["New project", "Command palette", "AI assistants"], theme }));
+    }
+  },
+  /** The phone layout (Android UI in the browser mock). */
+  async phone(browser, prefix) {
+    for (const theme of ["light", "dark"]) {
+      const page = await open(browser, { theme, width: 400, height: 820, query: "?mobile&demo=problems" });
+      await page.waitForTimeout(600);
+      const a = await page.screenshot();
+      await page.getByRole("button", { name: /Problems/ }).last().click().catch(() => {});
+      await page.waitForTimeout(500);
+      const b = await page.screenshot();
+      await writeFile(path.join(OUT, `${prefix}-phone-${theme}.png`), await stack(browser, [a, b], { labels: ["Editor", "Problems"], dir: "row", theme }));
       await page.context().close();
     }
   },

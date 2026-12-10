@@ -181,62 +181,62 @@
   .mstart {
     flex: 1;
     overflow: auto;
-    padding: 18px 16px 28px;
+    padding: var(--space-4) var(--space-4) var(--space-8);
     max-width: 820px;
     width: 100%;
     margin: 0 auto;
-    animation: pop-in 250ms var(--ease);
+    animation: pop-in var(--dur-slow) var(--ease);
   }
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 18px;
+    margin-bottom: var(--space-4);
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-3);
   }
   h1 {
     margin: 0;
-    font-size: 24px;
+    font-size: var(--text-xl);
     letter-spacing: -0.02em;
   }
   .brand p {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--text-md);
   }
   .head-actions {
     display: flex;
-    gap: 4px;
+    gap: var(--space-1);
   }
   .actions {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
+    gap: var(--space-2);
   }
   .action {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: var(--space-1_5);
     min-height: 76px;
-    padding: 10px 6px;
+    padding: var(--space-3) var(--space-1_5);
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     color: var(--accent);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--text-md);
     cursor: pointer;
     box-shadow: var(--shadow-sm);
     touch-action: manipulation;
   }
   .action span {
     color: var(--text);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     text-align: center;
   }
   .action.primary {
@@ -248,11 +248,10 @@
     color: var(--on-accent);
   }
   .action:active {
-    transform: scale(0.97);
     background: var(--pressed);
   }
   section {
-    margin-top: 24px;
+    margin-top: var(--space-6);
   }
   .sec-head {
     display: flex;
@@ -260,18 +259,18 @@
     justify-content: space-between;
   }
   h2 {
-    font-size: 12px;
+    font-size: var(--text-sm);
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-muted);
-    margin: 0 0 8px;
+    margin: 0 0 var(--space-2);
   }
   ul {
     list-style: none;
     margin: 0;
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     overflow: hidden;
   }
@@ -279,7 +278,7 @@
     display: flex;
     align-items: center;
     border-bottom: 1px solid var(--border);
-    padding-right: 4px;
+    padding-right: var(--space-1);
   }
   li:last-child {
     border-bottom: none;
@@ -289,8 +288,8 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 12px;
+    gap: var(--space-3);
+    padding: var(--space-3);
     border: none;
     background: transparent;
     text-align: left;
@@ -305,7 +304,7 @@
     flex: none;
     width: 40px;
     height: 40px;
-    border-radius: 10px;
+    border-radius: var(--radius);
     display: grid;
     place-items: center;
     background: var(--accent-soft);
@@ -323,37 +322,37 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-0_5);
   }
   .name {
-    font-weight: 600;
-    font-size: 15px;
+    font-weight: var(--weight-semibold);
+    font-size: var(--text-lg);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .meta {
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--space-1);
     flex-wrap: wrap;
   }
   .empty {
-    padding: 18px;
+    padding: var(--space-4);
     border: 1px dashed var(--border-strong);
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
   }
   .empty p {
-    margin: 0 0 6px;
+    margin: 0 0 var(--space-1_5);
   }
   .pad {
-    padding: 8px 2px;
+    padding: var(--space-2) var(--space-0_5);
   }
   .learn {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .learn .action {
     flex-direction: row;
@@ -368,8 +367,8 @@
     animation: spin 0.8s linear infinite;
   }
   footer {
-    margin-top: 28px;
-    font-size: 12px;
+    margin-top: var(--space-8);
+    font-size: var(--text-sm);
     text-align: center;
   }
   .link {

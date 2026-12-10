@@ -48,7 +48,7 @@
 {#if renaming === node.path}
   <div class="row" style:padding-left="{8 + depth * 14}px">
     <span class="chev"></span>
-    <Icon size={15} />
+    <Icon size={14} />
     <InlineInput
       value={node.name}
       selectStem={!node.isDir}
@@ -70,7 +70,7 @@
     aria-expanded={node.isDir ? open : undefined}
   >
     <span class="chev" class:open>{#if node.isDir}<ChevronRight size={14} />{/if}</span>
-    <span class="icon" class:main={isMain}><Icon size={15} /></span>
+    <span class="icon" class:main={isMain}><Icon size={14} /></span>
     <span class="name">{node.name}</span>
     {#if dirty}<span class="dot" title="Unsaved changes"></span>{/if}
     {#if isMain}<span class="main-badge" title="Main file — this document is compiled"><Star size={12} fill="currentColor" /></span>{/if}
@@ -83,7 +83,7 @@
       {@const kind = ui.treeCreate.kind}
       <div class="row" style:padding-left="{8 + (depth + 1) * 14}px">
         <span class="chev"></span>
-        {#if kind === "folder"}<Folder size={15} />{:else}<FileText size={15} />{/if}
+        {#if kind === "folder"}<Folder size={14} />{:else}<FileText size={14} />{/if}
         <InlineInput
           value={kind === "file" ? ".tex" : ""}
           placeholder={kind === "file" ? "name.tex" : "folder name"}
@@ -103,12 +103,12 @@
   .row {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-1);
     width: 100%;
     height: var(--row-h, 26px);
-    padding-right: 8px;
+    padding-right: var(--space-2);
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text);
     text-align: left;

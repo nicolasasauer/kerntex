@@ -22,7 +22,7 @@
     }
     if (e.key === "Tab" && box) {
       // Keep focus inside the dialog.
-      const f = [...box.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.hasAttribute("disabled"));
+      const f = [...box.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.hasAttribute("disabled") && el.getAttribute("tabindex") !== "-1");
       if (f.length === 0) return;
       const i = f.indexOf(document.activeElement as HTMLElement);
       if (e.shiftKey && i <= 0) {

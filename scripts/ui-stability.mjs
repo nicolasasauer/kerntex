@@ -197,3 +197,99 @@ test("Settings: the theme switch keeps its segments in place", async () => {
   }
   await page.context().close();
 });
+
+/**
+ * Static checks on every screen: names, target sizes, contrast, truncation,
+ * horizontal scroll and script errors (docs/ui-quality-checklist.md §5, §8, §9, §12).
+ * Runs inside the page; returns a list of problems.
+ */
+function audit() {
+  const problems = [];
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+  };
+  const name = (el) => (el.getAttribute("aria-label") || el.textContent || el.title || "").trim().replace(/\s+/g, " ");
+  const describe = (el) => `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).filter((c) => !c.startsWith("svelte-")).join(".") : ""} "${name(el).slice(0, 30)}"`;
+  // Content, not chrome: the editor text, the PDF and its link overlays.
+  const content = (el) => el.closest(".cm-editor, .pdf .page, .pdflink, .textLayer, .annotationLayer");
+  const controls = [...document.querySelectorAll("button, a[href], input, select, textarea, [role=tab], [role=radio], [role=menuitem]")].filter((el) => visible(el) && !content(el));
+
+  for (const el of controls) {
+    if (!name(el) && !el.labels?.length && !el.getAttribute("aria-labelledby") && !el.getAttribute("placeholder")) problems.push(`no accessible name: ${describe(el)}`);
+    const r = el.getBoundingClientRect();
+    // WCAG 2.5.8: 24 × 24 px, except links inside a sentence and native switches.
+    const inline = getComputedStyle(el).display === "inline" || el.closest("p");
+    if ((r.width < 24 || r.height < 24) && !inline && !el.classList.contains("switch") && el.type !== "checkbox" && el.type !== "radio" && el.type !== "range")
+      problems.push(`target ${Math.round(r.width)}×${Math.round(r.height)} px: ${describe(el)}`);
+  }
+
+  // Truncated text needs a tooltip somewhere up the tree.
+  for (const el of document.querySelectorAll("body *")) {
+    if (el.children.length || !visible(el) || content(el)) continue;
+    const s = getComputedStyle(el);
+    if (s.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1 && !el.closest("[title]")) problems.push(`truncated without tooltip: ${describe(el)}`);
+  }
+
+  // Text contrast against the blended background behind it (WCAG 1.4.3).
+  const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
+  const lum = ([r, g, b]) => [r, g, b].map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const background = (el) => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) {
+      const c = rgb(getComputedStyle(e).backgroundColor);
+      if (c.length >= 3 && (c[3] ?? 1) > 0) {
+        layers.push(c);
+        if ((c[3] ?? 1) >= 1) break;
+      }
+    }
+    return layers.reverse().reduce((base, c) => base.map((v, i) => v * (1 - (c[3] ?? 1)) + c[i] * (c[3] ?? 1)), [255, 255, 255]);
+  };
+  for (const el of document.querySelectorAll("body *")) {
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || !visible(el) || content(el)) continue;
+    if (el.closest(":disabled, .generated, [aria-hidden=true], .cm-gutters")) continue;
+    let o = 1;
+    for (let e = el; e; e = e.parentElement) o *= +getComputedStyle(e).opacity;
+    if (o < 0.99) continue;
+    const s = getComputedStyle(el);
+    const bg = background(el);
+    const fg = rgb(s.color);
+    const a = fg[3] ?? 1;
+    const f = fg.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
+    const [l1, l2] = [lum(f), lum(bg)];
+    const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    const large = parseFloat(s.fontSize) >= 18.66 || (parseFloat(s.fontSize) >= 14 && +s.fontWeight >= 700);
+    if (ratio < (large ? 3 : 4.5) - 0.05) problems.push(`contrast ${ratio.toFixed(2)}:1: ${describe(el)}`);
+  }
+
+  if (document.documentElement.scrollWidth > innerWidth || document.body.scrollWidth > innerWidth) problems.push("horizontal page scroll");
+  return [...new Set(problems)];
+}
+
+test("Every screen: names, target sizes, contrast, truncation, no horizontal scroll, no script errors", async () => {
+  const failures = [];
+  const modes = [
+    { id: "start", query: "", noBuild: true },
+    { id: "demo", query: "?demo" },
+    { id: "problems", query: "?demo=problems", settings: { layout: { problemsOpen: true, problems: 220 } } },
+    { id: "typst", query: "?demo=typst" },
+    { id: "agent", query: "?demo=agent", settings: { mcpEnabled: true } },
+  ];
+  for (const mode of modes)
+    for (const theme of ["light", "dark"])
+      for (const width of [700, 1280]) {
+        const context = await browser.newContext({ viewport: { width, height: 760 }, colorScheme: theme, locale: "en-US", reducedMotion: "reduce" });
+        await context.addInitScript((s) => localStorage.setItem("kerntex.settings.v1", JSON.stringify(s)), { theme, welcomed: true, ...mode.settings });
+        const page = await context.newPage();
+        const errors = [];
+        page.on("pageerror", (e) => errors.push(`script error: ${e.message}`));
+        await page.goto(`${BASE}/${mode.query}`);
+        if (mode.noBuild) await page.waitForTimeout(800);
+        else await idle(page);
+        await page.addStyleTag({ content: ".toasts { display: none !important; }" });
+        for (const p of [...errors, ...(await page.evaluate(audit))]) failures.push(`${mode.id} ${theme} ${width}px — ${p}`);
+        await context.close();
+      }
+  assert.deepEqual(failures, [], `UI audit found ${failures.length} problem(s):\n  ${failures.join("\n  ")}`);
+});

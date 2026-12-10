@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { radioKeys } from "../lib/radioKeys";
   import Modal from "./Modal.svelte";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { ui } from "../lib/commands.svelte";
@@ -62,17 +63,17 @@
 
 <Modal title="New project" width={560} onClose={() => (ui.newProject = false)}>
   <form class="body" onsubmit={(e) => { e.preventDefault(); create(); }}>
-    <div class="format" role="radiogroup" aria-label="Document format">
-      <button type="button" role="radio" aria-checked={format === "latex"} class:on={format === "latex"} onclick={() => setFormat("latex")}>
+    <div class="format" role="radiogroup" aria-label="Document format" tabindex="-1" onkeydown={radioKeys}>
+      <button type="button" role="radio" aria-checked={format === "latex"} tabindex={format === "latex" ? 0 : -1} class:on={format === "latex"} onclick={() => setFormat("latex")}>
         <b>LaTeX</b><small>The classic. Works with Overleaf, journals and arXiv.</small>
       </button>
-      <button type="button" role="radio" aria-checked={format === "typst"} class:on={format === "typst"} onclick={() => setFormat("typst")}>
+      <button type="button" role="radio" aria-checked={format === "typst"} tabindex={format === "typst" ? 0 : -1} class:on={format === "typst"} onclick={() => setFormat("typst")}>
         <b>Typst</b><small>Modern and simpler, compiles instantly.</small>
       </button>
     </div>
-    <div class="grid" role="radiogroup" aria-label="Template">
+    <div class="grid" role="radiogroup" aria-label="Template" tabindex="-1" onkeydown={radioKeys}>
       {#each templates as t}
-        <button type="button" role="radio" aria-checked={template === t.id} class="tpl" class:on={template === t.id} onclick={() => (template = t.id)}>
+        <button type="button" role="radio" aria-checked={template === t.id} tabindex={template === t.id ? 0 : -1} class="tpl" class:on={template === t.id} onclick={() => (template = t.id)}>
           <b>{t.name}</b>
           <small>{t.desc}</small>
         </button>
@@ -102,27 +103,27 @@
 
 <style>
   .body {
-    padding: 8px 20px 18px;
+    padding: var(--space-2) var(--space-5) var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-3);
   }
   .format {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 2px;
-    padding: 3px;
+    gap: var(--space-0_5);
+    padding: var(--space-1);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius);
     background: var(--surface-2);
   }
   .format button {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 8px 12px;
+    gap: var(--space-0_5);
+    padding: var(--space-2) var(--space-3);
     border: none;
-    border-radius: 8px;
+    border-radius: var(--radius);
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -130,7 +131,7 @@
     transition: background var(--dur) var(--ease);
   }
   .format button:active {
-    transform: scale(0.99);
+    background: var(--pressed);
   }
   .format button.on {
     background: var(--surface-raised);
@@ -138,31 +139,31 @@
     box-shadow: var(--shadow-sm);
   }
   .format small {
-    font-size: 12px;
+    font-size: var(--text-sm);
     color: var(--text-muted);
   }
   .grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
+    gap: var(--space-2);
   }
   .tpl {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 10px 12px;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-3);
     text-align: left;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius);
     background: var(--surface);
     cursor: pointer;
-    transition: border-color var(--dur) var(--ease), transform 80ms ease;
+    transition: border-color var(--dur) var(--ease);
   }
   .tpl:hover {
     border-color: var(--border-strong);
   }
   .tpl:active {
-    transform: scale(0.98);
+    background: var(--pressed);
   }
   .tpl.on {
     border-color: var(--accent);
@@ -175,34 +176,34 @@
   .loc {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   label > span,
   .loc > span {
-    font-weight: 600;
-    font-size: 12px;
+    font-weight: var(--weight-semibold);
+    font-size: var(--text-sm);
   }
   .pick {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .path {
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding: 6px 10px;
+    padding: var(--space-1_5) var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--surface-2);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .foot {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    margin-top: 4px;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
   }
 </style>

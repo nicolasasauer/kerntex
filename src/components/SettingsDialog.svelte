@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { radioKeys } from "../lib/radioKeys";
   import Modal from "./Modal.svelte";
   import { settings } from "../lib/settings.svelte";
   import { ui } from "../lib/commands.svelte";
@@ -60,9 +61,9 @@
       <h3>Appearance</h3>
       <div class="row">
         <label for="theme">Theme</label>
-        <div class="seg" id="theme" role="radiogroup" aria-label="Theme">
+        <div class="seg" id="theme" role="radiogroup" aria-label="Theme" tabindex="-1" onkeydown={radioKeys}>
           {#each [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as [v, l]}
-            <button role="radio" aria-checked={settings.theme === v} class:on={settings.theme === v} onclick={() => (settings.theme = v as typeof settings.theme)}>{l}</button>
+            <button role="radio" aria-checked={settings.theme === v} tabindex={settings.theme === v ? 0 : -1} class:on={settings.theme === v} onclick={() => (settings.theme = v as typeof settings.theme)}>{l}</button>
           {/each}
         </div>
       </div>
@@ -289,12 +290,12 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: var(--space-4);
     min-height: 40px;
   }
   :global(html.mobile) .row {
     flex-wrap: wrap;
-    gap: 6px 16px;
+    gap: var(--space-1_5) var(--space-4);
   }
   :global(html.mobile) .row select {
     max-width: 100%;
@@ -314,27 +315,27 @@
   .num {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-2);
   }
   .num span {
     width: 36px;
     font-variant-numeric: tabular-nums;
   }
   .engines {
-    font-size: 12px;
-    margin: 8px 0 0;
+    font-size: var(--text-sm);
+    margin: var(--space-2) 0 0;
   }
   .zform {
-    padding: 4px 0 8px;
+    padding: var(--space-1) 0 var(--space-2);
   }
   .zform p {
-    margin: 0 0 8px;
-    font-size: 12px;
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-sm);
     line-height: 1.5;
   }
   .zrow {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .zrow input {
     flex: 1;
@@ -342,7 +343,7 @@
   }
   .zform .error {
     color: var(--danger);
-    margin: 8px 0 0;
+    margin: var(--space-2) 0 0;
   }
   .link {
     border: none;
@@ -356,7 +357,7 @@
     text-decoration: underline;
   }
   footer {
-    padding-top: 12px;
+    padding-top: var(--space-3);
     border-top: 1px solid var(--border);
   }
   .about {

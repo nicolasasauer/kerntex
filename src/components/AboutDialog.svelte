@@ -22,11 +22,11 @@
 
     <div class="actions">
       <button class="btn primary" onclick={() => openUrl(reportProblemUrl())}>
-        <Bug size={15} /> Report a problem
+        <Bug size={14} /> Report a problem
       </button>
-      <button class="btn" onclick={() => openUrl(LINKS.repo)}><CodeXml size={15} /> Source on GitHub</button>
-      <button class="btn" onclick={() => openUrl(LINKS.releases)}><Sparkles size={15} /> What's new</button>
-      <button class="btn" onclick={() => openUrl(LINKS.privacy)}><Shield size={15} /> Privacy</button>
+      <button class="btn" onclick={() => openUrl(LINKS.repo)}><CodeXml size={14} /> Source on GitHub</button>
+      <button class="btn" onclick={() => openUrl(LINKS.releases)}><Sparkles size={14} /> What's new</button>
+      <button class="btn" onclick={() => openUrl(LINKS.privacy)}><Shield size={14} /> Privacy</button>
     </div>
     <p class="note muted">“Report a problem” opens GitHub with your KernTeX version, system and engine already filled in — nothing is sent before you submit it.</p>
 
@@ -51,12 +51,12 @@
 
 <style>
   .body {
-    padding: 4px 22px 20px;
+    padding: var(--space-1) var(--space-6) var(--space-5);
     user-select: text;
   }
   header {
     display: flex;
-    gap: 16px;
+    gap: var(--space-4);
     align-items: center;
   }
   .logo {
@@ -70,40 +70,40 @@
   }
   h3 {
     margin: 0;
-    font-size: 20px;
+    font-size: var(--text-xl);
   }
   .ver {
-    font-size: 13px;
-    font-weight: 500;
+    font-size: var(--text-md);
+    font-weight: var(--weight-medium);
     color: var(--text-muted);
-    margin-left: 4px;
+    margin-left: var(--space-1);
   }
   header p {
-    margin: 4px 0 0;
+    margin: var(--space-1) 0 0;
     line-height: 1.45;
   }
   .actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-top: 18px;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
   }
   .actions .btn {
     justify-content: center;
   }
   .note {
-    font-size: 12px;
-    margin: 8px 0 0;
+    font-size: var(--text-sm);
+    margin: var(--space-2) 0 0;
     line-height: 1.45;
   }
   section {
-    margin-top: 16px;
-    padding-top: 12px;
+    margin-top: var(--space-4);
+    padding-top: var(--space-3);
     border-top: 1px solid var(--border);
   }
   h4 {
-    margin: 0 0 6px;
-    font-size: 12px;
+    margin: 0 0 var(--space-1_5);
+    font-size: var(--text-sm);
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-muted);
@@ -114,15 +114,15 @@
     padding: 0;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 4px 16px;
+    gap: var(--space-1) var(--space-4);
   }
   li {
     display: flex;
     flex-direction: column;
-    font-size: 13px;
+    font-size: var(--text-md);
   }
   li .muted {
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .link {
     border: none;
@@ -137,7 +137,7 @@
     text-decoration: underline;
   }
   footer {
-    margin-top: 16px;
-    font-size: 12px;
+    margin-top: var(--space-4);
+    font-size: var(--text-sm);
   }
 </style>

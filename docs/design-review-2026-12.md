@@ -18,19 +18,20 @@ Severity: **high** = visible in normal use and makes the app look unfinished; **
 | # | Finding | Checklist | Sev. | Status |
 |---|---|---|---|---|
 | 1 | **The Compile button jumps sideways while compiling.** It is centred together with the status next to it, so every status text change moves it. At 1280 px it took 3 positions in a normal build (up to 105 px apart); during a first-run build with downloads it took **15 different positions** in 9 seconds. The project name on the left was squeezed to "Welcome to KernT…" and back as the status grew. | §1 | high | ✅ |
-| 2 | **Buttons shrink when pressed** (`transform: scale(0.92–0.97)`): the icon buttons lose 2 px each way, Compile 3 px. In an editor, where people click the same button repeatedly, this reads as wobble. | §1, §3 | medium | ✅ (toolbar, panels, dialogs; rest in rollout) |
+| 2 | **Buttons shrink when pressed** (`transform: scale(0.92–0.97)`): the icon buttons lose 2 px each way, Compile 3 px. In an editor, where people click the same button repeatedly, this reads as wobble. | §1, §3 | medium | ✅ everywhere |
 | 3 | **The sidebar tabs change when you switch between Files and Git.** On the Files tab the strip shows icons only (its five tools leave too little room), on the Git tab it shows "FILES" and "GIT" labels. The Files tab grows from 28 to 64 px and the Git tab moves 36 px. | §1, §3 | medium | ✅ |
 | 4 | **Problems-panel chips jitter.** The selected chip turns bold, so it gets 1–2 px wider and pushes the chips next to it on every click. Switching to *Build details* also hides the filter chips; at 700 px this scrolled the whole window 22 px sideways (the toolbar's logo moved to x = −12). | §1 | medium | ✅ |
 | 5 | **"Problems" twice** — as the panel title and as the first view tab next to *Build details* / *Raw log* (also #110). | §8 | low | ✅ |
-| 6 | **Too many different values:** 9 border radii (2, 4, 5, 6, 8, 10, 12, 14 px, 999), 7 icon sizes (12, 13, 14, 15, 16, 17, 22), 9 gap sizes, four font weights (700 for some labels), controls 26, 28, 30 and 35 px high next to each other. There was no spacing or type scale, so every component picked its own. | §2 | medium | ✅ tokens; applied to 3 areas |
+| 6 | **Too many different values:** 9 border radii (2, 4, 5, 6, 8, 10, 12, 14 px, 999), 7 icon sizes (12, 13, 14, 15, 16, 17, 22), 9 gap sizes, four font weights (700 for some labels), controls 26, 28, 30 and 35 px high next to each other. There was no spacing or type scale, so every component picked its own. | §2 | medium | ✅ tokens, applied everywhere |
 | 7 | **Status colours as text were below 4.5:1** in light mode: warning count 2.9:1, the connected-AI pill "Claude Code" 3.1:1, info count 4.2:1. Faint text (zero counts, line numbers) 2.6:1 (*#110* raises `--text-faint`). | §9 | medium | ✅ `--*-text` tokens / *#110* |
 | 8 | **Dark mode: the selected segment of the theme switch was nearly invisible** — `--surface-raised` on `--surface-2` differ by 2 % lightness. | §15 | medium | ✅ |
 | 9 | **Settings opened with the focus ring on "System"** even when "Dark" was selected, so it looked like the current choice (also #110). | §4 | low | ✅ |
 | 10 | **The PDF toggle and file-tree toggle** used a `.on` class with no accessible state; screen readers didn't know whether the panel was shown. | §9 | low | ✅ `aria-pressed` |
-| 11 | **Narrow windows:** the status ran under the export icon at 700 px and "Page 1 / 4" wrapped (*#110*); toasts cover the bottom panel's header at 700 px. | §12 | medium | ✅ / *#110* / open |
-| 12 | **Editor tab close buttons are 22 × 22 px**, under the 24 px minimum (WCAG 2.5.8). | §5 | low | open |
-| 13 | **The splitters' focus state** is the same 1 px line in accent colour — hard to see. | §4 | low | open |
-| 14 | Several segmented groups (new-project format and template, theme switch) are one Tab stop *per option* and don't react to arrow keys (also #110). | §4 | low | open |
+| 11 | **Narrow windows:** the status ran under the export icon at 700 px and "Page 1 / 4" wrapped (*#110*); toasts covered the bottom panel's header. | §12 | medium | ✅ / *#110* |
+| 12 | **Targets under 24 × 24 px** (WCAG 2.5.8): editor tab close buttons (22 px), the start screen's footer links (15 px high), segmented options (22 px). | §5 | low | ✅ |
+| 13 | **The splitters' focus state** was the same 1 px line in accent colour — hard to see. Now a 3 px bar. | §4 | low | ✅ |
+| 14 | Radio groups (new-project format and template, theme switch, problems filter) were one Tab stop *per option* and didn't react to arrow keys (also #110). Now one Tab stop each, arrows/Home/End move and select (`src/lib/radioKeys.ts`). | §4 | low | ✅ |
+| 15 | Zero counts in the problems header ("⊗ 0") were `--text-faint`: 2.6:1 light, 3.2:1 dark. | §9 | low | ✅ `--text-muted` |
 
 **Good already:** every control has an accessible name; the Tab order is sensible; no JavaScript errors in any mode; no horizontal page scroll at any width (after #110); motion respects "reduce motion"; one icon set (Lucide) throughout, with a single inline exception for the animated Git branch; the first-run download status is honest (no fake percentage); dark mode is designed, not inverted.
 
@@ -74,6 +75,38 @@ One header row: collapse button, the panel's views as underline tabs (the same p
 
 Whole window: [before light](design-review/before-window-light.png) · [after light](design-review/after-window-light.png) · [before dark](design-review/before-window-dark.png) · [after dark](design-review/after-window-dark.png)
 
+### 4. Rollout: the rest of the UI
+
+The same tokens and rules applied to every other component. The changes are deliberately small: consistent spacing, radii and type sizes, 14/16 px icons, colour-only press states, menu and toast shadows from `--shadow-md`.
+
+**Editor tab bar and context menu** (24 px close targets, tab bar at `--panel-head-h`)
+
+| Before | After |
+|---|---|
+| ![](design-review/before-editor-light.png) | ![](design-review/after-editor-light.png) |
+| ![](design-review/before-editor-dark.png) | ![](design-review/after-editor-dark.png) |
+
+**Start screen**
+
+| Before | After |
+|---|---|
+| ![](design-review/before-start-light.png) | ![](design-review/after-start-light.png) |
+| ![](design-review/before-start-dark.png) | ![](design-review/after-start-dark.png) |
+
+**New project, command palette, AI assistants**
+
+| Before | After |
+|---|---|
+| ![](design-review/before-dialogs-light.png) | ![](design-review/after-dialogs-light.png) |
+| ![](design-review/before-dialogs-dark.png) | ![](design-review/after-dialogs-dark.png) |
+
+**Phone layout** (`?mobile`): the problems view uses the same tabs and filter as the desktop
+
+| Before | After |
+|---|---|
+| ![](design-review/before-phone-light.png) | ![](design-review/after-phone-light.png) |
+| ![](design-review/before-phone-dark.png) | ![](design-review/after-phone-dark.png) |
+
 ## Measured after the changes
 
 | Check | Before | After |
@@ -85,8 +118,11 @@ Whole window: [before light](design-review/before-window-light.png) · [after li
 | Problems controls moved by selecting a filter | 2–6 per click | 0 |
 | Horizontal window scroll on *Build details* at 700 px | 22 px | 0 |
 | Status-colour text below 4.5:1 (light, excluding `--text-faint`) | 3 | 0 |
+| Raw pixel values in component styles | 711 | 237 (borders, fixed widths and heights) |
+| Distinct icon sizes in the chrome | 7 | 14, 16 (+ 13 in 12 px text, 20–34 for empty states and the phone) |
+| Static audit problems (names, targets, contrast, truncation, scroll, script errors; 5 modes × 2 themes × 2 widths) | 67 (before the rollout fixes) | 0 |
 
-`npm run test:ui` checks the first four rows (plus the theme switch in Settings). On `main` the tests fail; with this pull request they pass.
+`npm run test:ui` checks the first four rows (plus the theme switch in Settings) and runs the static audit on every screen. On `main` the tests fail; with this pull request they pass.
 
 ## Design direction
 
@@ -121,17 +157,15 @@ The existing colour tokens stay. New, and documented in the checklist:
 
 No behaviour was changed: the same actions, commands and shortcuts. The view tabs of the problems panel now also open the panel when it is collapsed.
 
-## What a full rollout involves
+## Rollout
 
-The tokens and shared classes are in place; the remaining work is applying them everywhere and removing the local look-alikes. Size, measured by raw pixel values in component styles: **711 in 32 components** on `main`, 651 after this PR (the rest of the 3 sample areas are icon sizes, borders and one-off measurements that legitimately stay raw).
+Done in this pull request, after the owner approved the direction:
 
-| Step | What | Size |
-|---|---|---|
-| 1 | Replace raw spacing, radii, font sizes and durations with tokens in the remaining components: GitPanel (68 raw values), MobileStart (41), MergeDialog (40), StartScreen (35), App (33), McpDialog (31), BuildDetails (27), GitAccountsDialog (26), EditorPane (25), NewProjectDialog, AboutDialog, PdfView, Toasts, CloneDialog, ContextMenu, GitSignInDialog, FilePreview, KeyBar, CommandPalette, GitDiff, ConflictDialog, TreeNode, DiffTable. Mostly mechanical; each needs a light/dark look at 700 and 1280 px. | ~500 values, 2–3 days |
-| 2 | Remove the remaining press-scale effects (StartScreen cards, NewProjectDialog, MobileStart, KeyBar) — on Android replace them with a ripple-like fill (M3). | half a day |
-| 3 | Unify icon sizes to 14/16 px (today 12–22 px) and component-local segmented groups (NewProjectDialog format/template) onto `.seg` with roving tabindex and arrow keys (finding 14). | 1 day |
-| 4 | Editor tab bar: 24 px close targets (finding 12), `--panel-head-h`, the same tab component as sidebar and bottom panel. Context menu and command palette: `--shadow-md`, token spacing. | 1 day |
-| 5 | Open findings: toasts above the bottom panel in narrow windows (11), visible splitter focus (13), a screen-reader pass (NVDA, VoiceOver, Orca), 200 % zoom pass. | 1–2 days |
-| 6 | Extend `npm run test:ui` with the static audit used here (target size, names, contrast, truncation without tooltip, distinct token values per page) so regressions show up in CI. | 1 day |
+1. **Tokens everywhere.** Spacing, radii, font sizes, weights and durations in all 32 components come from the scales (raw pixel values 711 → 237; what is left are borders, fixed widths and heights, and the editor/PDF internals). Off-scale values were snapped to the nearest step (e.g. 10 px padding → 12, 5 px radius → 4).
+2. **No press scale anywhere** — start screen cards, new-project dialog, Android key bar and start screen now press with a fill, as on the desktop.
+3. **Icons** 14 px inline and 16 px on buttons (from 12–22 px).
+4. **Radio groups** with roving tabindex and arrow keys (new project, theme, problems filter); the dialog focus trap skips their inactive options.
+5. **Editor tab bar** at `--panel-head-h` with 24 px close targets; **context menu** and **toasts** on `--shadow-md`; toasts sit above the bottom panel's header; visible **splitter** focus.
+6. **`npm run test:ui`** now also runs the static audit (accessible names, 24 px targets, contrast, truncation without tooltip, horizontal scroll, script errors) on the start screen, the example project, the problems demo, Typst and the AI-assistant demo, in both themes at 700 and 1280 px.
 
-**In total about 7–9 working days**, best done area by area in small pull requests (each with before/after screenshots from `scripts/design-review-shots.mjs`), so it doesn't collide with feature work. Nothing in it touches application logic.
+Still open, for later pull requests: a screen-reader pass (NVDA, VoiceOver, Orca), a 200 % zoom pass, the platform-convention items of checklist §11 (native shells, not visible in the browser mock), and localisation readiness (§16, with the planned UI translations).

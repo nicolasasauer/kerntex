@@ -26,7 +26,7 @@
     border-collapse: collapse;
   }
   td {
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     vertical-align: top;
     line-height: 1.55;
   }
@@ -41,7 +41,7 @@
   .code {
     white-space: pre-wrap;
     word-break: break-word;
-    padding-left: 4px;
+    padding-left: var(--space-1);
   }
   .sign {
     display: inline-block;
@@ -64,7 +64,7 @@
   tr.hunk td {
     background: var(--surface-2);
     color: var(--text-muted);
-    padding-top: 2px;
-    padding-bottom: 2px;
+    padding-top: var(--space-0_5);
+    padding-bottom: var(--space-0_5);
   }
 </style>
