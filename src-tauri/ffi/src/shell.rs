@@ -234,13 +234,7 @@ impl Shell {
             // ---------- Compiling ----------
             "compile" => {
                 let request: CompileRequest = a.get("request")?;
-                // Only one build at a time: stop a running one and wait for it to wind down.
-                if self.compile.cancel() {
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                    while self.compile.is_running() && std::time::Instant::now() < deadline {
-                        std::thread::sleep(std::time::Duration::from_millis(20));
-                    }
-                }
+                // Stops a running build first and waits for it (one build at a time).
                 out(compile::compile(&request, &self.compile, self.emitter("compile://progress"))?)
             }
             "cancel_compile" => out(self.compile.cancel()),

@@ -22,27 +22,40 @@ pub fn import_zip(zip_path: &Path, dest_parent: &Path) -> Result<PathBuf> {
     let file = File::open(zip_path).map_err(|e| AppError::io("open", zip_path, e))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("read", zip_path, e))?;
 
-    let names: Vec<PathBuf> = (0..archive.len()).filter_map(|i| archive.by_index(i).ok()?.enclosed_name()).collect();
+    // The Finder adds `__MACOSX/…` next to the real top folder; it mustn't stop that folder from being unwrapped.
+    let names: Vec<PathBuf> =
+        (0..archive.len()).filter_map(|i| archive.by_index(i).ok()?.enclosed_name()).filter(|n| !is_mac_metadata(n)).collect();
     let strip = common_root(&names);
 
     let stem = zip_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
     let dest = unique_dir(dest_parent, &stem);
     fs::create_dir_all(&dest).map_err(|e| AppError::io("create", &dest, e))?;
+    // A failed import (damaged entry, disk full) leaves no half project behind.
+    extract(&mut archive, zip_path, &dest, strip.as_deref()).inspect_err(|_| {
+        let _ = fs::remove_dir_all(&dest);
+    })?;
+    Ok(dest)
+}
 
+fn is_mac_metadata(name: &Path) -> bool {
+    name.components().any(|c| c.as_os_str() == "__MACOSX") || name.file_name().is_some_and(|n| n == ".DS_Store")
+}
+
+fn extract(archive: &mut zip::ZipArchive<File>, zip_path: &Path, dest: &Path, strip: Option<&Path>) -> Result<()> {
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| zip_err("read", zip_path, e))?;
         // `enclosed_name` rejects absolute paths and `..` (zip-slip protection).
         let Some(name) = entry.enclosed_name() else { continue };
-        let rel = match &strip {
+        if is_mac_metadata(&name) {
+            continue;
+        }
+        let rel = match strip {
             Some(prefix) => match name.strip_prefix(prefix) {
                 Ok(r) if !r.as_os_str().is_empty() => r.to_path_buf(),
                 _ => continue,
             },
             None => name,
         };
-        if rel.components().any(|c| c.as_os_str() == "__MACOSX") {
-            continue;
-        }
         let out = dest.join(&rel);
         if entry.is_dir() {
             fs::create_dir_all(&out).map_err(|e| AppError::io("create", &out, e))?;
@@ -54,7 +67,7 @@ pub fn import_zip(zip_path: &Path, dest_parent: &Path) -> Result<PathBuf> {
             io::copy(&mut entry, &mut f).map_err(|e| AppError::io("write", &out, e))?;
         }
     }
-    Ok(dest)
+    Ok(())
 }
 
 fn common_root(names: &[PathBuf]) -> Option<PathBuf> {
@@ -149,6 +162,36 @@ mod tests {
         assert!(!dest.join("main.aux").exists());
         // Importing again must not overwrite.
         assert_eq!(import_zip(&z, &base).unwrap().file_name().unwrap(), "proj-2");
+        fs::remove_dir_all(base).ok();
+    }
+
+    /// A zip made with the macOS Finder: `proj/…` plus `__MACOSX/proj/._…`.
+    #[test]
+    fn finder_zip_is_unwrapped_and_failed_imports_leave_nothing() {
+        let base = std::env::temp_dir().join(format!("kerntex-zip-mac-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let z = base.join("thesis.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&z).unwrap());
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, body) in [("proj/main.tex", "QQQQ"), ("proj/.DS_Store", "x"), ("__MACOSX/proj/._main.tex", "x")] {
+            zip.start_file(name, opts).unwrap();
+            io::Write::write_all(&mut zip, body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let dest = import_zip(&z, &base).unwrap();
+        assert!(dest.join("main.tex").is_file(), "top folder not unwrapped");
+        assert!(!dest.join("__MACOSX").exists() && !dest.join(".DS_Store").exists());
+
+        // A damaged archive: the folder it started is removed again.
+        let bytes = fs::read(&z).unwrap();
+        let mut broken = bytes.clone();
+        let data = bytes.windows(4).position(|w| w == b"QQQQ").unwrap();
+        broken[data] = b'y'; // CRC mismatch while extracting
+        let bad = base.join("bad.zip");
+        fs::write(&bad, broken).unwrap();
+        assert!(import_zip(&bad, &base).is_err());
+        assert!(!base.join("bad").exists());
         fs::remove_dir_all(base).ok();
     }
 
