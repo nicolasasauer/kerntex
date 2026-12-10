@@ -6,6 +6,8 @@
 //   osascript -l JavaScript ax.js click <pid> <menu> <item>
 //   osascript -l JavaScript ax.js focused <pid>         focused element and its ancestors, as JSON
 //   osascript -l JavaScript ax.js window <pid>          {x, y, w, h} of the front window
+//   osascript -l JavaScript ax.js place <pid> <x> <y>   moves the front window
+//   osascript -l JavaScript ax.js find <pid> <role>     {x, y, w, h} of the first element with that role
 //
 // Needs Accessibility access for the calling process (System Settings →
 // Privacy & Security → Accessibility).
@@ -97,6 +99,38 @@ function win(pid) {
   return { x, y, w: width, h: height };
 }
 
+function place(pid, x, y) {
+  proc(pid).windows[0].position = [Number(x), Number(y)];
+  return win(pid);
+}
+
+// Breadth-first through the window's elements (the web page's included),
+// fetching the roles of all children of a node in one request.
+const LEAVES = ["AXStaticText", "AXImage", "AXButton", "AXMenuButton", "AXCheckBox", "AXRadioButton", "AXSlider"];
+function find(pid, role) {
+  let level = [proc(pid).windows[0]];
+  let requests = 0;
+  for (let depth = 0; depth < 30 && level.length > 0 && requests < 1500; depth++) {
+    const next = [];
+    for (const el of level) {
+      const kids = el.uiElements;
+      const roles = prop(() => kids.role()) || [];
+      requests++;
+      for (let i = 0; i < roles.length; i++) {
+        if (roles[i] === role) {
+          const k = kids[i];
+          const [x, y] = k.position();
+          const [w, h] = k.size();
+          return { x, y, w, h, depth, requests };
+        }
+        if (!LEAVES.includes(roles[i])) next.push(kids[i]);
+      }
+    }
+    level = next;
+  }
+  throw new Error(`no ${role} found (${requests} requests)`);
+}
+
 function run(argv) {
   const [cmd, pid, ...rest] = argv;
   switch (cmd) {
@@ -108,6 +142,10 @@ function run(argv) {
       return JSON.stringify(focused(pid));
     case "window":
       return JSON.stringify(win(pid));
+    case "place":
+      return JSON.stringify(place(pid, rest[0], rest[1]));
+    case "find":
+      return JSON.stringify(find(pid, rest[0]));
     default:
       throw new Error(`unknown command "${cmd}"`);
   }

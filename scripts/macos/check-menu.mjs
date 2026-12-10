@@ -115,7 +115,8 @@ for (const m of MENUS) {
   const top = findTop(m.title);
   const wanted = commands.filter((c) => m.groups.includes(c.group) && !NOT_ON_MAC.includes(c.id) && !(c.id in APP_MENU));
   if (!top) continue; // reported above
-  let last = -1;
+  // One section per group: registry order holds within a group.
+  const last = {};
   for (const c of wanted) {
     const want = label(c.title);
     const idx = top.items.findIndex((i) => (c.literal ? i.title === want : i.title.startsWith(want)));
@@ -123,8 +124,16 @@ for (const m of MENUS) {
       fail(`${m.title}: command "${c.id}" (${want}) is missing`);
       continue;
     }
-    ok(idx > last, `${m.title}: "${want}" is out of registry order`);
-    last = Math.max(last, idx);
+    ok(idx > (last[c.group] ?? -1), `${m.title}: "${want}" is out of registry order`);
+    last[c.group] = idx;
+  }
+  // Sections in the order of their groups.
+  const firsts = m.groups.map((g) => top.items.findIndex((i) => wanted.some((c) => c.group === g && i.title.startsWith(label(c.title))))).filter((i) => i >= 0);
+  ok(firsts.every((v, k) => k === 0 || v > firsts[k - 1]), `${m.title}: sections are not in the order ${m.groups.join(", ")}`);
+  for (const c of wanted) {
+    const want = label(c.title);
+    const idx = top.items.findIndex((i) => (c.literal ? i.title === want : i.title.startsWith(want)));
+    if (idx < 0) continue;
     const i = top.items[idx];
     const key = expectedKey(c.shortcut);
     ok(keyName(i) === key, `${m.title} → ${i.title}: key equivalent ${keyName(i) ?? "none"}, expected ${key ?? "none"}${c.shortcut ? ` (registry: ${c.shortcut})` : ""}`);

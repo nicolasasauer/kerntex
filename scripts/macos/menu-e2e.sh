@@ -116,14 +116,19 @@ if [ ! -f "$MAIN" ]; then
 fi
 pass "the example project opened"
 
-# Click into the editor: the middle column, between the file tree (240 px) and the PDF (45 %).
+# The window is wider than the runner's screen and starts partly off it: move it to the top left.
 front
-read -r wx wy ww wh < <(ax window "$pid" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(w.x,w.y,w.w,w.h)')
-cx=$((wx + 240 + (ww * 55 / 100 - 240) / 2))
-cy=$((wy + wh * 40 / 100))
-echo "window at $wx,$wy size ${ww}x$wh; clicking the editor at $cx,$cy"
-osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to click at {$cx, $cy}" > /dev/null
+echo "window: $(ax place "$pid" 0 30)"
 sleep 0.5
+# Click into the editor (CodeMirror's text area), found in the page's accessibility tree.
+if editor=$(ax find "$pid" AXTextArea 2> "$OUT/ax-error.txt"); then
+  echo "editor: $editor"
+  read -r cx cy < <(node -e 'const e=JSON.parse(process.argv[1]);console.log(Math.max(1,Math.round(e.x+Math.min(e.w/2,200))),Math.max(1,Math.round(e.y+Math.min(e.h/2,60))))' "$editor")
+  osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to click at {$cx, $cy}" > /dev/null
+  sleep 0.5
+else
+  echo "no editor in the accessibility tree: $(cat "$OUT/ax-error.txt")"
+fi
 echo "focus: $(focus_chain)"
 if ax focused "$pid" | grep -q '"role":"AXTextArea"'; then pass "the editor has the focus"; else fail "the editor has the focus" "$(focus_chain)"; fi
 shot 02-editor
@@ -133,7 +138,8 @@ echo "(clipboard before)" | pbcopy
 keys 'keystroke "a" using command down'
 keys 'keystroke "c" using command down'
 sleep 0.5
-if pbpaste | grep -qF '\documentclass'; then pass "⌘C copies the editor's text (Edit → Copy)"; else fail "⌘C copies the editor's text (Edit → Copy)" "clipboard: $(pbpaste | head -c 80)"; fi
+# Exactly the file: with the focus elsewhere, ⌘A would select the whole page.
+if [ "$(pbpaste)" = "$(cat "$MAIN")" ]; then pass "⌘A ⌘C copies the editor's text (Edit → Copy)"; else fail "⌘A ⌘C copies the editor's text (Edit → Copy)" "clipboard: $(pbpaste | head -c 120 | tr '\n' ' ')"; fi
 
 # ⌘V at the end of the document, then ⌘S right away. Autosave would only
 # write after 1.5 s, so a file on disk within a second is ⌘S.
