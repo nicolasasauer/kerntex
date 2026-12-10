@@ -433,4 +433,24 @@
       display: none;
     }
   }
+  /* Narrow window: keep the status from running under the icons on the right. */
+  @media (max-width: 820px) {
+    .eng,
+    .dl,
+    .palette-btn kbd {
+      display: none;
+    }
+    .status.running {
+      min-width: 0;
+      max-width: 34vw;
+    }
+    .status.running .stage {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .compile {
+      min-width: 0;
+    }
+  }
 </style>

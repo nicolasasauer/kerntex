@@ -16,7 +16,7 @@
   --border-strong: #cfd4dc;
   --text: #1d2330;
   --text-muted: #5b6474;
-  --text-faint: #98a0ae;
+  --text-faint: #6f7888; /* 4.4:1 on --surface; was too faint to read */
   --accent: #3b5bdb;
   --accent-hover: #3451c4;
   --accent-soft: #e7ecfd;
@@ -71,7 +71,7 @@
   --border-strong: #39414f;
   --text: #e3e7ee;
   --text-muted: #9aa3b2;
-  --text-faint: #636c7b;
+  --text-faint: #808999; /* 4.9:1 on --surface */
   --accent: #7b93f6;
   --accent-hover: #93a7f8;
   --accent-soft: #27304d;

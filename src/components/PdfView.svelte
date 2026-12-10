@@ -566,6 +566,7 @@
   }
   .pages {
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     padding: 0 6px;
   }
   .scroller {
