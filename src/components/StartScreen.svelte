@@ -38,7 +38,7 @@
       </button>
       <button class="action" onclick={() => ws.openFolderDialog()}>
         <FolderOpen size={22} />
-        <span><b>Open folder</b><small>Any folder with .tex files</small></span>
+        <span><b>Open folder</b><small>Any folder with .tex or .typ files</small></span>
         <kbd>{fmt("Mod+O")}</kbd>
       </button>
       <button class="action" onclick={() => ws.importZip()}>

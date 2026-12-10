@@ -108,7 +108,7 @@
                   </span>
                   <span class="main">
                     <span class="msg">{d.message}</span>
-                    {#if d.hint && !pkg}<span class="hint">{d.hint}</span>{/if}
+                    {#if d.hint && !pkg}<span class="hint">{d.hint}</span>{:else if !pkg && !d.fixes?.length}<span class="hint">No explanation for this message yet — the raw log shows it in context.</span>{/if}
                   </span>
                   <span class="src">{d.source}</span>
                   {#if d.file}<span class="loc">{d.file}{#if d.line}:{d.line}{/if}</span>{/if}
