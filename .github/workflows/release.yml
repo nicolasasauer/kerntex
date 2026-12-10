@@ -66,7 +66,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest # NSIS .exe + .msi
+          - os: windows-latest # NSIS .exe + .msi, x64 MSIX
+          # Windows on ARM: NSIS .exe + arm64 MSIX, built natively (the WiX .msi has no ARM64 build).
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
           - os: ubuntu-22.04 # .AppImage + .deb
           - os: macos-latest # .dmg, Apple Silicon
             target: aarch64-apple-darwin
@@ -122,7 +126,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.draft.outputs.release_id }}
-          args: --config src-tauri/tauri.tectonic.conf.json ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+          args: --config src-tauri/tauri.tectonic.conf.json ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${{ matrix.bundles && format('--bundles {0}', matrix.bundles) || '' }}
 
       - name: MSIX package for the Microsoft Store
         id: msix
@@ -134,11 +138,12 @@ jobs:
           MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
         run: node scripts/build-msix.mjs --profile release
 
+      # x64: KernTeX-msix (as before); arm64: KernTeX-msix-aarch64-pc-windows-msvc. The bundle job below takes both.
       - name: Keep the MSIX as a workflow artifact
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
-          name: KernTeX-msix
+          name: KernTeX-msix${{ matrix.target && format('-{0}', matrix.target) || '' }}
           path: ${{ steps.msix.outputs.msix }}
 
       - name: Attach the MSIX to the release
@@ -151,3 +156,43 @@ jobs:
       - name: Installer sizes
         shell: bash
         run: find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.msix' -o -name '*.dmg' \) -exec ls -lh {} \; | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The Store gets one .msixbundle with the x64 and the arm64 package, so Partner Center
+  # lists both architectures; store.yml submits it. The single .msix files stay on the
+  # release for installing outside the Store.
+  msix-bundle:
+    needs: build
+    name: MSIX bundle (x64 + arm64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Both MSIX packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: KernTeX-msix*
+          merge-multiple: true
+          path: msix
+
+      - name: Bundle them
+        id: bundle
+        run: node scripts/build-msix.mjs --bundle msix --out msixbundle
+
+      - name: Keep the bundle as a workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: KernTeX-msixbundle
+          path: ${{ steps.bundle.outputs.msixbundle }}
+
+      - name: Attach the bundle to the release
+        if: env.TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" "${{ steps.bundle.outputs.msixbundle }}" --clobber

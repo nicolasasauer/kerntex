@@ -1,4 +1,4 @@
-// node --test scripts/
+// npm run test:scripts
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pickAsset, tectonicTargets } from "./fetch-tectonic.mjs";
@@ -24,4 +24,10 @@ test("prefers static musl build on Linux", () => {
 
 test("returns null when no asset matches", () => {
   assert.equal(pickAsset(releases, "riscv64gc-unknown-linux-gnu"), null);
+});
+
+test("Windows on ARM takes a native build when there is one, else the x64 build (runs emulated)", () => {
+  assert.equal(pickAsset(releases, "aarch64-pc-windows-msvc").name, "tectonic-0.15.0-x86_64-pc-windows-msvc.zip");
+  const native = [...releases, rel("tectonic@0.17.0", ["tectonic-0.17.0-x86_64-pc-windows-msvc.zip", "tectonic-0.17.0-aarch64-pc-windows-msvc.zip"])];
+  assert.equal(pickAsset(native, "aarch64-pc-windows-msvc").name, "tectonic-0.17.0-aarch64-pc-windows-msvc.zip");
 });
