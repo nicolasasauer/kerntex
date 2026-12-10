@@ -90,7 +90,7 @@
     <section>
       <h3>Connect an assistant <small class="muted">once per app — it then works with whatever project is open</small></h3>
       {#if mcp.setup && !command}
-        <p class="problem"><TriangleAlert size={15} /> {mcp.setup.problem}</p>
+        <p class="problem"><TriangleAlert size={14} /> {mcp.setup.problem}</p>
       {:else if !mcp.setup}
         <p class="muted">Looking for kerntex-mcp…</p>
       {:else}
@@ -170,25 +170,25 @@
 
 <style>
   .body {
-    padding: 0 20px 20px;
+    padding: 0 var(--space-5) var(--space-5);
     overflow: auto;
     max-height: min(78vh, 760px);
   }
   .intro {
-    margin: 0 0 4px;
+    margin: 0 0 var(--space-1);
     line-height: 1.5;
     color: var(--text-muted);
   }
   section {
-    padding: 10px 0;
+    padding: var(--space-3) 0;
     border-bottom: 1px solid var(--border);
   }
   section:last-child {
     border-bottom: none;
   }
   h3 {
-    margin: 6px 0 8px;
-    font-size: 12px;
+    margin: var(--space-1_5) 0 var(--space-2);
+    font-size: var(--text-sm);
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-muted);
@@ -197,13 +197,13 @@
     text-transform: none;
     letter-spacing: 0;
     font-weight: 400;
-    margin-left: 6px;
+    margin-left: var(--space-1_5);
   }
   .row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: var(--space-4);
     min-height: 40px;
   }
   label {
@@ -213,7 +213,7 @@
   label small,
   .who small {
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .switch:disabled {
     opacity: 0.5;
@@ -225,16 +225,16 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   .clients li {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 8px 10px;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius);
     background: var(--surface-2);
   }
   .who {
@@ -244,12 +244,12 @@
   }
   .actions {
     display: flex;
-    gap: 6px;
+    gap: var(--space-1_5);
     flex: none;
   }
   .cmd {
-    font-size: 12px;
-    margin: 8px 0 0;
+    font-size: var(--text-sm);
+    margin: var(--space-2) 0 0;
     word-break: break-all;
   }
   code {
@@ -258,7 +258,7 @@
   }
   .problem {
     display: flex;
-    gap: 6px;
+    gap: var(--space-1_5);
     align-items: flex-start;
     color: var(--warning);
     margin: 0;
@@ -266,14 +266,14 @@
   }
   .connected {
     display: inline-flex;
-    gap: 6px;
+    gap: var(--space-1_5);
     align-items: center;
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     color: var(--success);
   }
   .breakdown {
-    margin: 4px 0 0;
-    font-size: 12.5px;
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-sm);
     overflow-wrap: anywhere;
   }
   .connected.blocked {
@@ -284,17 +284,17 @@
   }
   .activity {
     list-style: none;
-    margin: 8px 0 0;
+    margin: var(--space-2) 0 0;
     padding: 0;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     max-height: 180px;
     overflow: auto;
   }
   .activity li {
     display: grid;
     grid-template-columns: 70px 110px 1fr;
-    gap: 8px;
-    padding: 3px 0;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
     border-top: 1px solid var(--border);
   }
   .activity .c {
@@ -312,6 +312,6 @@
   }
   kbd {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 </style>

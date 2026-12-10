@@ -109,48 +109,48 @@
   .inner {
     width: 100%;
     max-width: 760px;
-    animation: pop-in 250ms var(--ease);
+    animation: pop-in var(--dur-slow) var(--ease);
   }
   h1 {
     margin: 0;
-    font-size: 30px;
+    font-size: var(--text-2xl);
     letter-spacing: -0.02em;
   }
   header p {
-    margin: 6px 0 28px;
-    font-size: 15px;
+    margin: var(--space-1_5) 0 var(--space-8);
+    font-size: var(--text-lg);
   }
   .actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 10px;
+    gap: var(--space-2);
   }
   .action {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 16px;
+    gap: var(--space-3);
+    padding: var(--space-4);
     text-align: left;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     color: var(--accent);
     cursor: pointer;
     box-shadow: var(--shadow-sm);
-    transition: border-color var(--dur) var(--ease), transform 80ms ease, background var(--dur) var(--ease);
+    transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
   }
   .action:hover {
     border-color: var(--accent);
     background: var(--surface-raised);
   }
   .action:active {
-    transform: scale(0.985);
+    background: var(--pressed);
   }
   .action span {
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-0_5);
     color: var(--text);
   }
   .action b {
@@ -158,11 +158,11 @@
   }
   .action small {
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .typst-hint {
-    margin: 14px 2px 0;
-    font-size: 13px;
+    margin: var(--space-4) var(--space-0_5) 0;
+    font-size: var(--text-md);
   }
   .typst-hint button {
     border: none;
@@ -171,7 +171,7 @@
     color: var(--accent);
     cursor: pointer;
     font: inherit;
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .typst-hint button:hover {
     text-decoration: underline;
@@ -180,18 +180,18 @@
     margin-top: 34px;
   }
   h2 {
-    font-size: 12px;
+    font-size: var(--text-sm);
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-muted);
-    margin: 0 0 8px;
+    margin: 0 0 var(--space-2);
   }
   ul {
     list-style: none;
     margin: 0;
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     overflow: hidden;
   }
@@ -209,8 +209,8 @@
     display: grid;
     grid-template-columns: auto auto 1fr auto;
     align-items: center;
-    gap: 10px;
-    padding: 10px 12px;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-3);
     border: none;
     background: transparent;
     text-align: left;
@@ -225,7 +225,7 @@
   }
   .rname {
     color: var(--text);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .rpath {
     overflow: hidden;
@@ -235,7 +235,7 @@
     text-align: left;
   }
   .remove {
-    margin-right: 6px;
+    margin-right: var(--space-1_5);
     opacity: 0;
   }
   li:hover .remove,
@@ -243,39 +243,48 @@
     opacity: 1;
   }
   .empty {
-    padding: 18px;
+    padding: var(--space-4);
     border: 1px dashed var(--border-strong);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     margin: 0;
   }
   .foot {
     display: flex;
-    gap: 8px;
+    gap: var(--space-1);
     align-items: center;
-    margin-top: 28px;
-    font-size: 12px;
+    margin-top: var(--space-8);
+    margin-left: calc(-1 * var(--space-1_5));
+    font-size: var(--text-sm);
   }
   .foot button {
+    height: var(--control-h-sm);
     border: none;
+    border-radius: var(--radius-sm);
     background: none;
-    padding: 0;
+    padding: 0 var(--space-1_5);
     color: var(--text-muted);
     cursor: pointer;
     font: inherit;
+  }
+  .foot > span:first-child {
+    padding-left: var(--space-1_5);
+  }
+  .foot button:active {
+    background: var(--pressed);
   }
   .foot button:hover {
     color: var(--accent);
     text-decoration: underline;
   }
   .hint {
-    margin-top: 24px;
-    font-size: 12px;
+    margin-top: var(--space-6);
+    font-size: var(--text-sm);
   }
   .hint.ai {
-    margin-top: 6px;
+    margin-top: var(--space-1_5);
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1_5);
   }
   .link {
     border: none;

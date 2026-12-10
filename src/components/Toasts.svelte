@@ -11,7 +11,7 @@
   {#each toasts as t (t.id)}
     <div class="toast {t.kind}" role={t.kind === "error" ? "alert" : "status"}>
       <span class="icon">
-        {#if t.kind === "success"}<CircleCheck size={17} />{:else if t.kind === "error"}<CircleX size={17} />{:else if t.kind === "warning"}<TriangleAlert size={17} />{:else}<Info size={17} />{/if}
+        {#if t.kind === "success"}<CircleCheck size={16} />{:else if t.kind === "error"}<CircleX size={16} />{:else if t.kind === "warning"}<TriangleAlert size={16} />{:else}<Info size={16} />{/if}
       </span>
       <div class="content">
         <div class="top"><span class="source">{t.source}</span><b>{t.title}</b></div>
@@ -29,27 +29,28 @@
 <style>
   .toasts {
     position: fixed;
-    right: 16px;
-    bottom: 16px;
+    right: var(--space-4);
+    /* Above the bottom panel's header, so toasts never cover the problem counts. */
+    bottom: calc(var(--panel-head-h) + var(--space-3));
     z-index: 80;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
     width: 380px;
     max-width: calc(100vw - 32px);
     pointer-events: none;
   }
   .toast {
     display: flex;
-    gap: 10px;
-    padding: 10px 8px 10px 12px;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
     background: var(--surface-raised);
     border: 1px solid var(--border);
     border-left: 3px solid var(--info);
-    border-radius: 10px;
-    box-shadow: var(--shadow-lg);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-md);
     pointer-events: auto;
-    animation: pop-in 200ms var(--ease);
+    animation: pop-in var(--dur) var(--ease);
     user-select: text;
   }
   .success {
@@ -84,19 +85,19 @@
   .top {
     display: flex;
     align-items: baseline;
-    gap: 8px;
+    gap: var(--space-2);
     flex-wrap: wrap;
   }
   .source {
-    font-size: 11px;
-    padding: 0 6px;
-    border-radius: 999px;
+    font-size: var(--text-xs);
+    padding: 0 var(--space-1_5);
+    border-radius: var(--radius-full);
     background: var(--surface-2);
     border: 1px solid var(--border);
     color: var(--text-muted);
   }
   p {
-    margin: 4px 0 0;
+    margin: var(--space-1) 0 0;
     color: var(--text-muted);
     white-space: pre-line;
     word-break: break-word;
@@ -105,7 +106,7 @@
     line-height: 1.45;
   }
   .btn {
-    margin-top: 8px;
+    margin-top: var(--space-2);
     height: 26px;
   }
 </style>

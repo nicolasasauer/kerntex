@@ -114,17 +114,17 @@
 
 <style>
   .details {
-    padding: 10px 16px 16px;
+    padding: var(--space-3) var(--space-4) var(--space-4);
     user-select: text;
   }
   .empty {
-    margin: 4px 0;
+    margin: var(--space-1) 0;
   }
   .facts {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 5px 18px;
-    margin-bottom: 14px;
+    gap: var(--space-1) var(--space-4);
+    margin-bottom: var(--space-4);
   }
   .fact {
     display: contents;
@@ -138,20 +138,20 @@
   }
   .mono {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .small {
     color: var(--text-muted);
   }
   .links {
     display: flex;
-    gap: 14px;
+    gap: var(--space-3);
     flex-wrap: wrap;
   }
   .link {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
     border: none;
     background: none;
     padding: 0;
@@ -165,22 +165,22 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: var(--space-3);
     flex-wrap: wrap;
-    margin-bottom: 6px;
+    margin-bottom: var(--space-1_5);
   }
   h4 {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--text-md);
   }
   h4 span {
     font-weight: 400;
-    margin-left: 6px;
+    margin-left: var(--space-1_5);
   }
   .tools {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-3);
   }
   .search {
     height: 26px;
@@ -189,7 +189,7 @@
   .toggle {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-1);
     color: var(--text-muted);
     cursor: pointer;
   }
@@ -199,16 +199,16 @@
   }
   th {
     text-align: left;
-    font-size: 11px;
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--text-muted);
-    padding: 4px 8px;
+    padding: var(--space-1) var(--space-2);
     border-bottom: 1px solid var(--border);
   }
   td {
-    padding: 4px 8px;
+    padding: var(--space-1) var(--space-2);
     border-bottom: 1px solid var(--border);
     vertical-align: middle;
   }
@@ -220,11 +220,11 @@
     color: var(--text);
   }
   .tag {
-    margin-left: 6px;
+    margin-left: var(--space-1_5);
     font-family: var(--font-ui);
     font-size: 10px;
-    padding: 0 5px;
-    border-radius: 4px;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-xs);
     background: var(--surface-2);
     border: 1px solid var(--border);
   }

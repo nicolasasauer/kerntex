@@ -89,6 +89,28 @@ jobs:
           cargo build --workspace --manifest-path src-tauri/Cargo.toml
           node scripts/build-msix.mjs --profile debug
 
+  # UI stability: controls don't move when clicked or while compiling
+  # (scripts/ui-stability.mjs, docs/ui-quality-checklist.md). Browser + mock backend only.
+  ui:
+    name: UI stability
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Playwright with Chromium
+        run: |
+          npm i --no-save playwright@1.65.1
+          npx playwright install --with-deps chromium
+
+      - run: npm run test:ui
+
   # The Flutter shell for phones and tablets (mobile/, docs/flutter.md):
   # static checks, and its tests against an in-memory core and the real one.
   flutter:

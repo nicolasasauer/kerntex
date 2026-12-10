@@ -125,42 +125,42 @@
 
 <style>
   .body {
-    padding: 8px 20px 18px;
+    padding: var(--space-2) var(--space-5) var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--space-3);
   }
   label {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    font-weight: 600;
-    font-size: 13px;
+    gap: var(--space-1_5);
+    font-weight: var(--weight-semibold);
+    font-size: var(--text-md);
   }
   .small {
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     margin: 0;
     line-height: 1.5;
   }
   .link {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--space-1);
     border: none;
     background: none;
     padding: 0;
     color: var(--accent);
     font: inherit;
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     cursor: pointer;
   }
   .progress {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 12.5px;
-    padding: 8px 10px;
-    border-radius: 8px;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius);
     background: var(--surface-2);
   }
   .line {
@@ -172,8 +172,8 @@
   .err {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    font-size: 12.5px;
+    gap: var(--space-1_5);
+    font-size: var(--text-sm);
   }
   .err p {
     margin: 0;
@@ -184,11 +184,11 @@
     margin: 0;
     max-height: 180px;
     overflow: auto;
-    padding: 8px 10px;
+    padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius);
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--text-xs);
     white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
@@ -200,6 +200,6 @@
   .foot {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
+    gap: var(--space-2);
   }
 </style>

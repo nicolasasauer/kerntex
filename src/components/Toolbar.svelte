@@ -74,12 +74,12 @@
     </button>
     {#if !isCompact() && !menuBarShown()}<FileMenu />{/if}
     {#if ws.project && !isCompact()}
-      <button class="icon-btn" class:on={settings.layout.treeOpen} title="Toggle file tree ({fmt('Mod+B')})" aria-label="Toggle file tree" onclick={() => (settings.layout.treeOpen = !settings.layout.treeOpen)}>
-        <PanelLeft size={17} />
+      <button class="icon-btn" aria-pressed={settings.layout.treeOpen} title="Toggle file tree ({fmt('Mod+B')})" aria-label="Toggle file tree" onclick={() => (settings.layout.treeOpen = !settings.layout.treeOpen)}>
+        <PanelLeft size={16} />
       </button>
     {/if}
     {#if ws.project}
-      <div class="project" title={ws.project.root}>
+      <div class="project" title="{ws.project.name}{ws.mainFile ? ` · ${ws.mainFile}` : ''} — {ws.project.root}">
         <span class="name">{ws.project.name}</span>
         {#if ws.mainFile}<span class="main muted">· {ws.mainFile}</span>{/if}
       </div>
@@ -88,25 +88,35 @@
     {/if}
   </div>
 
-  {#if ws.project}
-    <div class="center">
+  <!-- Compile sits alone in the middle column, at a fixed width, so it never moves:
+       not when it turns into Stop, not when the status next to it grows or shrinks.
+       The status lives in its own slot at the start of the right column and truncates. -->
+  <div class="center">
+    {#if ws.project}
       {#if ws.status.state === "running"}
-        {@const stalled = ws.status.firstRun && now - ws.status.lastChangeAt > STALL_MS && !ws.status.stage.startsWith("Typesetting")}
         <button class="btn danger compile" onclick={() => ws.cancelCompile()} title="Stop compiling (Esc)" aria-label="Stop compiling">
-          <Square size={14} fill="currentColor" /> <span class="lbl">Stop</span>
+          <Square size={13} fill="currentColor" /> <span class="lbl">Stop</span>
         </button>
-        <div class="status running" role="status" aria-live="polite">
-          <span class="spinner"></span>
-          <span class="stage">
-            {#if downloading}
-              {ws.status.firstRun ? "First run: downloading TeX packages" : "Downloading packages"}
-            {:else}
-              {ws.status.stage}
-            {/if}
-          </span>
+      {:else}
+        <button class="btn primary compile" onclick={() => ws.compile()} title="Compile ({fmt('Mod+Enter')}, or save with {modKey}+S)" aria-label="Compile">
+          <Play size={13} fill="currentColor" /> <span class="lbl">Compile</span>
+        </button>
+      {/if}
+    {/if}
+  </div>
+
+  <div class="right">
+    <div class="status-slot">
+      {#if ws.project && ws.status.state === "running"}
+        {@const stalled = ws.status.firstRun && now - ws.status.lastChangeAt > STALL_MS && !ws.status.stage.startsWith("Typesetting")}
+        {@const stage = downloading ? (ws.status.firstRun ? "First run: downloading TeX packages" : "Downloading packages") : ws.status.stage}
+        {@const detail = stalled ? "Still downloading — this only happens on the first compile" : ws.status.detail ?? (ws.status.firstRun && !ws.status.stage.startsWith("Typesetting") ? "this happens once" : null)}
+        <div class="status running" role="status" aria-live="polite" title={[stage, downloads ? downloadSummary(downloads) : null, detail].filter(Boolean).join(" · ")}>
+          <span class="glyph"><span class="spinner"></span></span>
+          <span class="stage">{stage}</span>
           {#if downloads}
             <!-- Overall progress: files and size only grow; no engine reports a total, so no fake percentage. -->
-            <span class="dl" title="Downloaded so far in this build: {downloadSummary(downloads)}">{downloadSummary(downloads)}</span>
+            <span class="dl">{downloadSummary(downloads)}</span>
             <div
               class="dl-bar"
               role="progressbar"
@@ -114,140 +124,114 @@
               aria-valuetext="{downloadSummary(downloads)} downloaded"
             ><div class="dl-run" class:paused={!downloading}></div></div>
           {/if}
-          {#if stalled}
-            <span class="detail wide muted">Still downloading — this only happens on the first compile</span>
-          {:else if ws.status.detail}
-            <span class="detail muted">{ws.status.detail}</span>
-          {:else if ws.status.firstRun && !ws.status.stage.startsWith("Typesetting")}
-            <span class="detail muted">this happens once</span>
-          {/if}
+          {#if detail}<span class="detail muted" class:stalled>{detail}</span>{/if}
           <span class="time muted">{secs(Math.max(0, now - ws.status.startedAt))}</span>
         </div>
-      {:else}
-        <button class="btn primary compile" onclick={() => ws.compile()} title="Compile ({fmt('Mod+Enter')}, or save with {modKey}+S)" aria-label="Compile">
-          <Play size={14} fill="currentColor" /> <span class="lbl">Compile</span>
+      {:else if ws.project && ws.status.state === "done"}
+        {@const r = ws.status.result}
+        <button class="status" onclick={() => (isCompact() ? (ui.mobileView = "problems") : (settings.layout.problemsOpen = true))} title="Show problems ({fmt('Mod+J')})">
+          {#if r.canceled}
+            <span class="stage muted">Stopped</span>
+          {:else}
+            <span class="glyph">
+              {#if counts.errors > 0}<CircleX size={14} color="var(--danger)" />{:else if counts.warnings > 0}<TriangleAlert size={14} color="var(--warning)" />{:else}<CircleCheck size={14} color="var(--success)" />{/if}
+            </span>
+            <span class="stage">
+              {#if counts.errors > 0}{counts.errors} error{counts.errors === 1 ? "" : "s"}{:else if counts.warnings > 0}{counts.warnings} warning{counts.warnings === 1 ? "" : "s"}{:else}Compiled{/if}
+            </span>
+            <span class="muted eng">{r.engineLabel} · {secs(r.durationMs)}</span>
+          {/if}
         </button>
-        {#if ws.status.state === "done"}
-          {@const r = ws.status.result}
-          <button class="status" onclick={() => (isCompact() ? (ui.mobileView = "problems") : (settings.layout.problemsOpen = true))} title="Show problems ({fmt('Mod+J')})">
-            {#if r.canceled}
-              <span class="muted">Stopped</span>
-            {:else if counts.errors > 0}
-              <CircleX size={15} color="var(--danger)" />
-              <span>{counts.errors} error{counts.errors === 1 ? "" : "s"}</span>
-            {:else if counts.warnings > 0}
-              <TriangleAlert size={15} color="var(--warning)" />
-              <span>{counts.warnings} warning{counts.warnings === 1 ? "" : "s"}</span>
-            {:else}
-              <CircleCheck size={15} color="var(--success)" />
-              <span>Compiled</span>
-            {/if}
-            {#if !r.canceled}<span class="muted eng">{r.engineLabel} · {secs(r.durationMs)}</span>{/if}
-          </button>
-        {/if}
       {/if}
     </div>
-  {:else}
-    <div class="center"></div>
-  {/if}
 
-  <div class="right">
-    {#if mcp.clients.length > 0 && !platform.mobile}
-      <button class="agent" onclick={() => (mcp.dialog = true)} title="An AI assistant is connected to KernTeX — click to see what it did or to disconnect it">
-        <Bot size={15} /> <span>{agentName()}</span>
-      </button>
-    {/if}
-    {#if ws.project && platform.mobile}
-      <button class="icon-btn" title="Share PDF" aria-label="Share PDF" onclick={() => ws.exportToDevice("pdf", "share")}><Share2 size={18} /></button>
-    {:else if ws.project}
-      <button class="icon-btn" title="Export PDF" aria-label="Export PDF" onclick={() => ws.exportPdf()}><Download size={17} /></button>
-    {/if}
-    {#if isCompact()}
-      <button class="icon-btn" title="All commands" aria-label="All commands" onclick={() => (ui.palette = true)}><EllipsisVertical size={20} /></button>
-    {:else}
-    <button class="palette-btn" onclick={() => (ui.palette = true)} title="Command palette">
-      <Search size={14} /> <span>Commands</span> {#if !platform.mobile}<kbd>{fmt("Mod+K")}</kbd>{/if}
-    </button>
-    {/if}
-    {#if !isCompact()}
-    <button class="icon-btn" title="Switch to {effectiveTheme() === 'dark' ? 'light' : 'dark'} mode" aria-label="Toggle theme" onclick={toggleTheme}>
-      {#if effectiveTheme() === "dark"}<Sun size={17} />{:else}<Moon size={17} />{/if}
-    </button>
-    {#if mcp.clients.length === 0 && !platform.mobile}
-      <button class="icon-btn" title="AI assistants — let Claude, Cursor or VS Code work on your document" aria-label="AI assistants" onclick={() => (mcp.dialog = true)}><Bot size={17} /></button>
-    {/if}
-    <button class="icon-btn" title="Settings ({fmt('Mod+,')})" aria-label="Settings" onclick={() => (ui.settings = true)}><Settings size={17} /></button>
-    {/if}
-    {#if ws.project && !isCompact()}
-      <button class="icon-btn" class:on={settings.layout.pdfOpen} title="Toggle PDF preview ({fmt('Mod+Shift+P')})" aria-label="Toggle PDF preview" onclick={() => (settings.layout.pdfOpen = !settings.layout.pdfOpen)}>
-        <PanelRight size={17} />
-      </button>
-    {/if}
+    <div class="actions">
+      {#if mcp.clients.length > 0 && !platform.mobile}
+        <button class="agent" onclick={() => (mcp.dialog = true)} title="An AI assistant is connected to KernTeX — click to see what it did or to disconnect it">
+          <Bot size={14} /> <span>{agentName()}</span>
+        </button>
+      {/if}
+      {#if ws.project && platform.mobile}
+        <button class="icon-btn" title="Share PDF" aria-label="Share PDF" onclick={() => ws.exportToDevice("pdf", "share")}><Share2 size={18} /></button>
+      {:else if ws.project}
+        <button class="icon-btn" title="Export PDF" aria-label="Export PDF" onclick={() => ws.exportPdf()}><Download size={16} /></button>
+      {/if}
+      {#if isCompact()}
+        <button class="icon-btn" title="All commands" aria-label="All commands" onclick={() => (ui.palette = true)}><EllipsisVertical size={20} /></button>
+      {:else}
+        <button class="palette-btn" onclick={() => (ui.palette = true)} title="Command palette ({fmt('Mod+K')})" aria-label="Command palette">
+          <Search size={14} /> <span class="palette-lbl">Commands</span> {#if !platform.mobile}<kbd>{fmt("Mod+K")}</kbd>{/if}
+        </button>
+      {/if}
+      {#if !isCompact()}
+        <span class="divider" aria-hidden="true"></span>
+        <button class="icon-btn" title="Switch to {effectiveTheme() === 'dark' ? 'light' : 'dark'} mode" aria-label="Toggle theme" onclick={toggleTheme}>
+          {#if effectiveTheme() === "dark"}<Sun size={16} />{:else}<Moon size={16} />{/if}
+        </button>
+        {#if mcp.clients.length === 0 && !platform.mobile}
+          <button class="icon-btn" title="AI assistants — let Claude, Cursor or VS Code work on your document" aria-label="AI assistants" onclick={() => (mcp.dialog = true)}><Bot size={16} /></button>
+        {/if}
+        <button class="icon-btn" title="Settings ({fmt('Mod+,')})" aria-label="Settings" onclick={() => (ui.settings = true)}><Settings size={16} /></button>
+      {/if}
+      {#if ws.project && !isCompact()}
+        <button class="icon-btn" aria-pressed={settings.layout.pdfOpen} title="Toggle PDF preview ({fmt('Mod+Shift+P')})" aria-label="Toggle PDF preview" onclick={() => (settings.layout.pdfOpen = !settings.layout.pdfOpen)}>
+          <PanelRight size={16} />
+        </button>
+      {/if}
+    </div>
   </div>
 </header>
 
 <style>
-  .agent {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    max-width: 200px;
-    padding: 0 10px;
-    border: 1px solid var(--success);
-    border-radius: 999px;
-    background: var(--success-soft);
-    color: var(--success);
-    font: inherit;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background var(--dur) var(--ease);
-  }
-  .agent span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .agent:hover {
-    filter: brightness(0.97);
-  }
-  .agent:active {
-    transform: scale(0.97);
-  }
   .toolbar {
     flex: none;
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    /* Equal side columns keep Compile exactly centred whatever the sides hold. */
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
-    gap: 12px;
-    height: 46px;
-    padding: 0 10px;
+    gap: var(--space-3);
+    height: var(--toolbar-h);
+    padding: 0 var(--space-2);
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
   .left,
   .right,
-  .center {
+  .actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1);
     min-width: 0;
   }
+  .center {
+    display: flex;
+    justify-content: center;
+  }
   .right {
-    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .actions {
+    flex: none;
+    margin-left: auto;
+  }
+  .divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 var(--space-1);
+    background: var(--border);
   }
   .brand {
     display: grid;
     place-items: center;
     flex: none;
-    width: 28px;
-    height: 28px;
+    width: var(--control-h);
+    height: var(--control-h);
     padding: 0;
     border: none;
     border-radius: var(--radius-sm);
     background: transparent;
     cursor: pointer;
+    transition: background var(--dur-fast) var(--ease);
   }
   .brand:disabled {
     cursor: default;
@@ -256,61 +240,131 @@
     background: var(--hover);
   }
   .brand:not(:disabled):active {
-    transform: scale(0.94);
+    background: var(--pressed);
   }
   .title {
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .project {
     display: flex;
-    gap: 6px;
+    gap: var(--space-1_5);
     min-width: 0;
+    margin-left: var(--space-1);
     white-space: nowrap;
   }
   .project .name {
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .project .main {
+    flex: none;
+    max-width: 40%;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* Same box for Compile and Stop. */
   .compile {
-    min-width: 98px;
-    justify-content: center;
+    width: 104px;
+    padding: 0;
+  }
+  /* The status slot: takes the free room of the right column, never more.
+     Its contents truncate (stage and detail first), the numbers stay. */
+  .status-slot {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    overflow: hidden; /* never runs under the icons, however long the text */
   }
   .status {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 10px;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+    height: var(--control-h);
+    padding: 0 var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background: transparent;
+    color: var(--text);
     white-space: nowrap;
     cursor: pointer;
-    animation: fade-in var(--dur) var(--ease);
+    transition: background var(--dur-fast) var(--ease);
   }
-  .status:hover {
+  button.status:focus-visible {
+    outline-offset: -2px;
+  }
+  button.status:hover {
     background: var(--hover);
   }
+  button.status:active {
+    background: var(--pressed);
+  }
   .status.running {
-    position: relative;
     cursor: default;
-    min-width: 280px;
+  }
+  .glyph {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+  }
+  .glyph :global(.spinner) {
+    margin: 0;
+  }
+  /* What gives way when room is short: the detail first, then the download
+     count, the stage last. The glyph and the time always stay. */
+  .stage {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: var(--weight-medium);
+  }
+  /* The detail (engine, file name, "this happens once") is in the tooltip; inline only
+     where there is room for it, so it never shows as a one-letter stub. */
+  .detail:not(.stalled) {
+    display: none;
+  }
+  @media (min-width: 1600px) {
+    .detail:not(.stalled) {
+      display: inline;
+    }
+  }
+  .detail {
+    flex: 0 100 auto; /* gives way first */
+    min-width: 0;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .eng,
+  .dl,
+  .time {
+    flex: none;
+    font-variant-numeric: tabular-nums;
   }
   .dl {
+    flex: 0 20 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--text-muted);
-    font-variant-numeric: tabular-nums;
+  }
+  /* 9.9 s → 10 s doesn't change the width. */
+  .time {
+    min-width: 4.5ch;
+    text-align: right;
   }
   /* Indeterminate: a slow, steady sweep along the bottom edge of the status. */
   .dl-bar {
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 1px;
+    left: var(--space-2);
+    right: var(--space-2);
+    bottom: 0;
     height: 2px;
     border-radius: 1px;
     background: var(--accent-soft);
@@ -344,79 +398,133 @@
       opacity: 0.6;
     }
   }
-  .status.running:hover {
-    background: transparent;
-  }
-  .stage {
-    font-weight: 500;
-  }
-  .detail {
-    max-width: 220px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .detail.wide {
-    max-width: 380px;
-  }
-  .time {
-    font-variant-numeric: tabular-nums;
-  }
   .palette-btn {
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 6px 0 10px;
+    gap: var(--space-2);
+    height: var(--control-h);
+    padding: 0 var(--space-1) 0 var(--space-2);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--surface-2);
     color: var(--text-muted);
     cursor: pointer;
-    transition: border-color var(--dur) var(--ease), transform 80ms ease;
+    transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
   }
   .palette-btn:hover {
     border-color: var(--border-strong);
     color: var(--text);
   }
   .palette-btn:active {
-    transform: scale(0.97);
+    background: var(--pressed);
+  }
+  .agent {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1_5);
+    height: var(--control-h);
+    max-width: 200px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--success);
+    border-radius: var(--radius-full);
+    background: var(--success-soft);
+    color: var(--success-text);
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease);
+  }
+  .agent span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .agent:hover {
+    background: var(--hover);
+  }
+  .agent:active {
+    background: var(--pressed);
+  }
+  /* Medium windows: the palette button shrinks to its icon and shortcut, so the status has room. */
+  @media (max-width: 1440px) {
+    .palette-lbl {
+      display: none;
+    }
+  }
+  @media (max-width: 1100px) {
+    .project .main {
+      display: none;
+    }
+  }
+  /* Narrow windows: the left column gets a fixed width instead of half the room,
+     so the status has space; Compile still never moves while building.
+     The status keeps its glyph, stage and time; the palette and the agent become icons. */
+  @media (max-width: 900px) {
+    .toolbar:not(.compact) {
+      grid-template-columns: minmax(0, 200px) auto minmax(0, 1fr);
+    }
+    .eng,
+    .detail,
+    .dl,
+    .palette-btn kbd,
+    .agent span,
+    .divider {
+      display: none;
+    }
+    .palette-btn {
+      width: var(--control-h);
+      padding: 0;
+      justify-content: center;
+      border-color: transparent;
+      background: transparent;
+    }
+    .palette-btn:hover {
+      background: var(--hover);
+    }
+    .agent {
+      width: var(--control-h);
+      padding: 0;
+      justify-content: center;
+    }
+    .compile {
+      width: 92px;
+    }
   }
   /* Phone: name on the left, compile in the middle, few icons on the right. */
   .toolbar.compact {
     grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 6px;
+    gap: var(--space-1_5);
     height: 52px;
-    padding: 0 6px;
+    padding: 0 var(--space-1_5);
   }
-  .toolbar.compact .compile {
-    min-width: 0;
-    width: 44px;
-    height: 38px;
-    padding: 0;
+  .toolbar.compact .right {
+    gap: var(--space-1);
   }
-  .toolbar.compact .lbl,
-  .toolbar.compact .eng,
-  .toolbar.compact .detail,
-  .toolbar.compact .time,
-  .toolbar.compact .project .main {
-    display: none;
-  }
-  .toolbar.compact .status {
-    padding: 0 4px;
-    gap: 4px;
-  }
-  .toolbar.compact .status > span:not(.spinner):not(.stage) {
-    display: none;
-  }
-  .toolbar.compact .status.running {
-    min-width: 0;
+  .toolbar.compact .status-slot {
+    flex: 0 1 auto;
     max-width: 34vw;
   }
+  .toolbar.compact .status {
+    padding: 0 var(--space-1);
+    gap: var(--space-1);
+  }
   .toolbar.compact .stage {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 12px;
+    font-size: var(--text-sm);
+  }
+  .toolbar.compact .eng,
+  .toolbar.compact .detail,
+  .toolbar.compact .dl,
+  .toolbar.compact .time {
+    display: none;
+  }
+  .toolbar.compact .compile {
+    width: 44px;
+    height: 38px;
+  }
+  .toolbar.compact .lbl,
+  .toolbar.compact .project .main {
+    display: none;
   }
   .toolbar.compact .brand {
     width: 40px;
@@ -425,32 +533,5 @@
   .toolbar.mobile .icon-btn {
     width: 40px;
     height: 40px;
-  }
-  @media (max-width: 980px) {
-    .palette-btn span,
-    .project .main,
-    .detail {
-      display: none;
-    }
-  }
-  /* Narrow window: keep the status from running under the icons on the right. */
-  @media (max-width: 820px) {
-    .eng,
-    .dl,
-    .palette-btn kbd {
-      display: none;
-    }
-    .status.running {
-      min-width: 0;
-      max-width: 34vw;
-    }
-    .status.running .stage {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .compile {
-      min-width: 0;
-    }
   }
 </style>

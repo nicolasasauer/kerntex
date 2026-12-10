@@ -4,7 +4,9 @@ These rules are binding for every change to KernTeX. Reviewers check them; if a 
 
 ## 1. Every click responds immediately
 
-Within 100 ms of any click or key press there is a visible reaction: a pressed state, a spinner, a status change. No button without feedback. Buttons in `src/app.css` (`.btn`, `.icon-btn`) already provide hover and pressed states — use them.
+Within 100 ms of any click or key press there is a visible reaction: a pressed state, a spinner, a status change. No button without feedback. Buttons in `src/app.css` (`.btn`, `.icon-btn`, `.seg`) already provide hover and pressed states — use them.
+
+Controls never move: not when pressed, not when their label or state changes (Compile ↔ Stop, toggles, tabs), not while a status next to them updates. `npm run test:ui` checks this for the main controls; the full list is [docs/ui-quality-checklist.md](docs/ui-quality-checklist.md).
 
 ## 2. Long operations show where they are
 
@@ -26,7 +28,7 @@ Every action is in the command palette (`Ctrl+K`, `src/lib/commands.svelte.ts`).
 
 ## 5. Dark and light mode
 
-Both themes are designed with equal care — including editor syntax colours and the PDF background. The default follows the system setting; users can switch manually. All colours come from the tokens in `src/app.css`; never hard-code a colour in a component.
+Both themes are designed with equal care — including editor syntax colours and the PDF background. The default follows the system setting; users can switch manually. All colours come from the tokens in `src/app.css`; never hard-code a colour in a component. The same goes for spacing, type sizes, radii, shadows and durations (`--space-*`, `--text-*`, `--radius-*`, `--shadow-*`, `--dur-*`).
 
 ## 6. Modern and clear
 

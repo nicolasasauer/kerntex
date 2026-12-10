@@ -53,17 +53,17 @@
   .bar {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 4px 20px 10px;
-    font-size: 12.5px;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-5) var(--space-3);
+    font-size: var(--text-sm);
   }
   .plus {
     color: var(--success);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .minus {
     color: var(--danger);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .diff {
     flex: 1;
@@ -74,18 +74,18 @@
     border-bottom: 1px solid var(--border);
     background: var(--editor-bg);
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     user-select: text;
   }
   .msg {
     margin: 0;
-    padding: 16px 20px;
+    padding: var(--space-4) var(--space-5);
     font-family: var(--font-ui);
   }
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    padding: 12px 20px;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-5);
   }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { radioKeys } from "../lib/radioKeys";
   import { FONT_MIN, FONT_MAX } from "../lib/settingsRules";
   import Modal from "./Modal.svelte";
   import { settings } from "../lib/settings.svelte";
@@ -61,9 +62,9 @@
       <h3>Appearance</h3>
       <div class="row">
         <label for="theme">Theme</label>
-        <div class="seg" id="theme" role="radiogroup" aria-label="Theme">
+        <div class="seg" id="theme" role="radiogroup" aria-label="Theme" tabindex="-1" onkeydown={radioKeys}>
           {#each [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as [v, l]}
-            <button role="radio" aria-checked={settings.theme === v} class:on={settings.theme === v} onclick={() => (settings.theme = v as typeof settings.theme)}>{l}</button>
+            <button role="radio" aria-checked={settings.theme === v} tabindex={settings.theme === v ? 0 : -1} class:on={settings.theme === v} onclick={() => (settings.theme = v as typeof settings.theme)}>{l}</button>
           {/each}
         </div>
       </div>
@@ -268,19 +269,20 @@
 
 <style>
   .body {
-    padding: 4px 20px 20px;
+    padding: var(--space-1) var(--space-5) var(--space-5);
     overflow: auto;
   }
   section {
-    padding: 10px 0;
+    padding: var(--space-3) 0;
     border-bottom: 1px solid var(--border);
   }
   section:last-child {
     border-bottom: none;
   }
   h3 {
-    margin: 6px 0 8px;
-    font-size: 12px;
+    margin: var(--space-1) 0 var(--space-2);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-muted);
@@ -289,12 +291,12 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: var(--space-4);
     min-height: 40px;
   }
   :global(html.mobile) .row {
     flex-wrap: wrap;
-    gap: 6px 16px;
+    gap: var(--space-1_5) var(--space-4);
   }
   :global(html.mobile) .row select {
     max-width: 100%;
@@ -305,61 +307,36 @@
   }
   label small {
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   select.input {
     max-width: 290px;
   }
-  .seg {
-    display: flex;
-    padding: 2px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface-2);
-  }
-  .seg button {
-    height: 26px;
-    padding: 0 12px;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    cursor: pointer;
-    color: var(--text-muted);
-    transition: background var(--dur) var(--ease);
-  }
-  .seg button:active {
-    transform: scale(0.97);
-  }
-  .seg button.on {
-    background: var(--surface-raised);
-    color: var(--text);
-    box-shadow: var(--shadow-sm);
-    font-weight: 600;
-  }
+  /* .seg comes from app.css (the shared segmented control). */
   .num {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-2);
   }
   .num span {
     width: 36px;
     font-variant-numeric: tabular-nums;
   }
   .engines {
-    font-size: 12px;
-    margin: 8px 0 0;
+    font-size: var(--text-sm);
+    margin: var(--space-2) 0 0;
   }
   .zform {
-    padding: 4px 0 8px;
+    padding: var(--space-1) 0 var(--space-2);
   }
   .zform p {
-    margin: 0 0 8px;
-    font-size: 12px;
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-sm);
     line-height: 1.5;
   }
   .zrow {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .zrow input {
     flex: 1;
@@ -367,7 +344,7 @@
   }
   .zform .error {
     color: var(--danger);
-    margin: 8px 0 0;
+    margin: var(--space-2) 0 0;
   }
   .link {
     border: none;
@@ -381,7 +358,7 @@
     text-decoration: underline;
   }
   footer {
-    padding-top: 12px;
+    padding-top: var(--space-3);
     border-top: 1px solid var(--border);
   }
   .about {

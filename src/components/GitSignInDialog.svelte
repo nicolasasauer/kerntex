@@ -56,7 +56,7 @@
         <input class="input" type={secret && !show ? "password" : "text"} bind:value autocomplete="off" autocapitalize="off" spellcheck="false" />
         {#if secret}
           <button type="button" class="icon-btn" title={show ? "Hide" : "Show"} aria-label={show ? "Hide" : "Show"} onclick={() => (show = !show)}>
-            {#if show}<EyeOff size={15} />{:else}<Eye size={15} />{/if}
+            {#if show}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
           </button>
         {/if}
       </span>
@@ -91,13 +91,13 @@
   .body {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 4px 20px 16px;
-    font-size: 13px;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-5) var(--space-4);
+    font-size: var(--text-md);
   }
   .lead {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     align-items: flex-start;
     margin: 0;
     line-height: 1.45;
@@ -105,14 +105,14 @@
   }
   .lead :global(svg) {
     flex: none;
-    margin-top: 2px;
+    margin-top: var(--space-0_5);
     color: var(--accent);
   }
   .hint,
   .small,
   .warn {
     margin: 0;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     line-height: 1.45;
   }
   .warn {
@@ -121,11 +121,11 @@
   .field {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-1);
   }
   .row {
     display: flex;
-    gap: 6px;
+    gap: var(--space-1_5);
     align-items: center;
   }
   .row .input {
@@ -134,7 +134,7 @@
   .link {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-1);
     align-self: flex-start;
     border: none;
     background: none;
@@ -148,17 +148,17 @@
   }
   .check {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     align-items: flex-start;
     cursor: pointer;
   }
   .check input {
-    margin-top: 2px;
+    margin-top: var(--space-0_5);
   }
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    margin-top: 4px;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
   }
 </style>

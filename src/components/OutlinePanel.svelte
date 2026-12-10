@@ -168,29 +168,29 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 36px;
-    padding: 0 6px;
+    height: var(--panel-head-h);
+    padding: 0 var(--space-1_5);
     border-bottom: 1px solid var(--border);
-    container: sidebar-head / inline-size;
   }
   .tools {
     display: flex;
     flex: none;
+    gap: var(--space-0_5);
   }
   .tools .icon-btn {
-    width: 26px;
-    height: var(--row-h, 26px);
+    width: var(--row-h);
+    height: var(--row-h);
   }
   .list {
     flex: 1;
     overflow: auto;
-    padding: 6px;
+    padding: var(--space-1_5);
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 2px;
-    border-radius: 6px;
+    gap: var(--space-0_5);
+    border-radius: var(--radius-sm);
   }
   .row:hover {
     background: var(--hover);
@@ -209,7 +209,7 @@
     place-items: center;
     padding: 0;
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: transparent;
     color: var(--text-faint);
     cursor: pointer;
@@ -229,15 +229,15 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 5px;
-    height: var(--row-h, 26px);
-    padding: 0 6px 0 2px;
+    gap: var(--space-1_5);
+    height: var(--row-h);
+    padding: 0 var(--space-1_5) 0 var(--space-0_5);
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text);
     font: inherit;
-    font-size: 12.5px;
+    font-size: var(--text-md);
     text-align: left;
     cursor: pointer;
   }
@@ -245,7 +245,7 @@
     background: var(--pressed);
   }
   .entry.top {
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .entry.starred .title {
     font-style: italic;
@@ -266,16 +266,16 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
-    padding: 24px 14px;
+    gap: var(--space-1_5);
+    padding: var(--space-6) var(--space-3);
     text-align: center;
     color: var(--text-muted);
-    font-size: 12.5px;
+    font-size: var(--text-md);
   }
   .empty .title {
     margin: 0;
     color: var(--text);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .empty p {
     margin: 0;
@@ -286,7 +286,7 @@
   }
   code {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--text-sm);
   }
   @media (prefers-reduced-motion: reduce) {
     .chev :global(svg) {

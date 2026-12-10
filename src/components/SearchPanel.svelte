@@ -221,30 +221,30 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 36px;
-    padding: 0 6px;
+    height: var(--panel-head-h);
+    padding: 0 var(--space-1_5);
     border-bottom: 1px solid var(--border);
-    container: sidebar-head / inline-size;
   }
   .tools {
     display: flex;
     flex: none;
+    gap: var(--space-0_5);
   }
   .tools .icon-btn {
-    width: 26px;
-    height: var(--row-h, 26px);
+    width: var(--row-h);
+    height: var(--row-h);
   }
   .form {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 8px 8px 6px 4px;
+    gap: var(--space-1_5);
+    padding: var(--space-2) var(--space-2) var(--space-1_5) var(--space-1);
     border-bottom: 1px solid var(--border);
   }
   .line {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: var(--space-0_5);
   }
   .toggle-replace,
   .indent {
@@ -287,7 +287,7 @@
     place-items: center;
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: transparent;
     color: var(--text-muted);
     cursor: pointer;
@@ -311,10 +311,10 @@
   .status {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1_5);
     min-height: 18px;
     padding-left: 22px;
-    font-size: 11.5px;
+    font-size: var(--text-sm);
     color: var(--text-muted);
   }
   .spinner.small {
@@ -339,13 +339,13 @@
   .results {
     flex: 1;
     overflow: auto;
-    padding: 4px 6px 8px;
+    padding: var(--space-1) var(--space-1_5) var(--space-2);
   }
   .file-row,
   .match-row {
     display: flex;
     align-items: center;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
   }
   .file-row:hover,
   .match-row:hover {
@@ -357,15 +357,15 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 5px;
-    height: var(--row-h, 24px);
-    padding: 0 4px;
+    gap: var(--space-1_5);
+    height: var(--row-h);
+    padding: 0 var(--space-1);
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text);
     font: inherit;
-    font-size: 12.5px;
+    font-size: var(--text-md);
     text-align: left;
     cursor: pointer;
     white-space: nowrap;
@@ -394,7 +394,7 @@
     max-width: 60%;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .fdir {
     flex: 1;
@@ -402,7 +402,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--text-faint);
-    font-size: 11.5px;
+    font-size: var(--text-sm);
   }
   .dot {
     flex: none;
@@ -417,17 +417,17 @@
     min-width: 18px;
     height: 16px;
     padding: 0 5px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--surface-2);
     color: var(--text-muted);
-    font-size: 10.5px;
+    font-size: var(--text-xs);
     line-height: 16px;
     text-align: center;
   }
   .match {
     padding-left: 22px;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--text-sm);
   }
   .ln {
     flex: none;
@@ -442,7 +442,7 @@
   mark {
     background: var(--search-match);
     color: inherit;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
   }
   del {
     background: var(--danger-soft);
@@ -465,19 +465,19 @@
     opacity: 1;
   }
   .note {
-    margin: 8px 6px;
-    font-size: 11.5px;
+    margin: var(--space-2) var(--space-1_5);
+    font-size: var(--text-sm);
     color: var(--text-muted);
   }
   .error {
     display: flex;
-    gap: 8px;
-    margin: 6px 4px;
-    padding: 8px 10px;
+    gap: var(--space-2);
+    margin: var(--space-1_5) var(--space-1);
+    padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-sm);
     background: var(--danger-soft);
     color: var(--text);
-    font-size: 12.5px;
+    font-size: var(--text-md);
   }
   .error :global(svg) {
     flex: none;
@@ -485,15 +485,15 @@
     color: var(--danger);
   }
   .error p {
-    margin: 0 0 4px;
+    margin: 0 0 var(--space-1);
   }
   .error .title {
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
   }
   .error pre {
-    margin: 0 0 4px;
+    margin: 0 0 var(--space-1);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-xs);
     white-space: pre-wrap;
     word-break: break-word;
   }
@@ -501,21 +501,21 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
-    padding: 24px 14px;
+    gap: var(--space-1_5);
+    padding: var(--space-6) var(--space-3);
     text-align: center;
     color: var(--text-muted);
-    font-size: 12.5px;
+    font-size: var(--text-md);
   }
   .empty p {
     margin: 0;
   }
   .small {
-    font-size: 11.5px;
+    font-size: var(--text-sm);
   }
   code {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--text-sm);
   }
   @media (prefers-reduced-motion: reduce) {
     .chev :global(svg),

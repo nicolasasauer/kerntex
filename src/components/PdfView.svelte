@@ -547,27 +547,27 @@
     justify-content: space-between;
     align-items: center;
     height: 36px;
-    padding: 0 6px;
+    padding: 0 var(--space-1_5);
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
   .group {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
   }
   .zoom {
     height: 26px;
-    padding: 0 4px;
+    padding: 0 var(--space-1);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: var(--input-bg);
     cursor: pointer;
   }
   .pages {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    padding: 0 6px;
+    padding: 0 var(--space-1_5);
   }
   .scroller {
     flex: 1;
@@ -583,7 +583,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    transition: opacity 220ms var(--ease);
+    transition: opacity var(--dur-slow) var(--ease);
   }
   .scroller :global(.layer.incoming) {
     opacity: 0;
@@ -722,13 +722,13 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: var(--space-0_5);
     color: var(--text-muted);
     text-align: center;
-    padding: 20px;
+    padding: var(--space-5);
   }
   .empty p {
-    margin: 4px 0 0;
+    margin: var(--space-1) 0 0;
   }
   .spinner.big {
     width: 22px;
