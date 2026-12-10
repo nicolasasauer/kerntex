@@ -359,13 +359,7 @@ pub async fn compile(
     let hub = hub.inner().clone();
     let progress_hub = hub.clone();
     let result = blocking(move || {
-        // Only one build at a time: stop a running one and wait for it to wind down.
-        if cancel.cancel() {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while cancel.is_running() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-        }
+        // Stops a running build first and waits for it (one build at a time).
         compile::compile(&request, &cancel, |p| {
             progress_hub.compile_progress(&p);
             let _ = app.emit("compile://progress", p);

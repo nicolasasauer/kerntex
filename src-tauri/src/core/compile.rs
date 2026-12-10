@@ -2,6 +2,8 @@
 
 use super::buildinfo::{self, BuildDetails};
 use super::causes;
+#[cfg(test)]
+use super::diagnostics::Fix;
 use super::diagnostics::{self, Diagnostic, Severity};
 use super::downloads::{dir_size, DownloadProgress, DownloadTracker};
 use super::error::{AppError, ErrorSource, Result};
@@ -10,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -127,23 +129,46 @@ impl EngineChild {
 }
 
 /// Shared handle so a running build can be cancelled from another thread.
+/// It also makes builds take turns: [`compile`] stops the running build and
+/// waits for it, so two engines never write into the same output folder.
 #[derive(Default, Clone)]
 pub struct CancelHandle {
     child: Arc<Mutex<Option<EngineChild>>>,
     pub(super) canceled: Arc<AtomicBool>,
     /// An in-process build (Typst) is running; it can't be killed, only abandoned.
     pub(super) in_process: Arc<AtomicBool>,
+    /// A build holds its turn (from before the engine starts until it ends).
+    active: Arc<AtomicBool>,
+    /// Held by the build that runs; the next one waits for it.
+    turn: Arc<Mutex<()>>,
+    /// Number of builds requested so far: a waiting build that is no longer
+    /// the newest gives up, so holding Ctrl+S doesn't queue a dozen builds.
+    requested: Arc<AtomicU64>,
+}
+
+/// A build's turn (see [`CancelHandle::take_turn`]); ends when dropped.
+struct Turn<'a> {
+    handle: &'a CancelHandle,
+    _lock: std::sync::MutexGuard<'a, ()>,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.handle.active.store(false, Ordering::SeqCst);
+    }
 }
 
 impl CancelHandle {
-    /// Kills the running engine process. Returns false if nothing was running.
+    /// Stops the running build. Returns false if nothing was running. A
+    /// build that is still starting (engine not spawned yet) stops as soon as
+    /// its engine starts.
     pub fn cancel(&self) -> bool {
         if let Some(child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             self.canceled.store(true, Ordering::SeqCst);
             child.kill();
             return true;
         }
-        if self.in_process.load(Ordering::SeqCst) {
+        if self.in_process.load(Ordering::SeqCst) || self.active.load(Ordering::SeqCst) {
             self.canceled.store(true, Ordering::SeqCst);
             return true;
         }
@@ -151,7 +176,35 @@ impl CancelHandle {
     }
 
     pub fn is_running(&self) -> bool {
-        self.child.lock().unwrap_or_else(|e| e.into_inner()).is_some() || self.in_process.load(Ordering::SeqCst)
+        self.child.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            || self.in_process.load(Ordering::SeqCst)
+            || self.active.load(Ordering::SeqCst)
+    }
+
+    /// Stops the running build and waits until it has ended. `None` if a
+    /// newer build was requested meanwhile (this one is superseded).
+    fn take_turn(&self) -> Option<Turn<'_>> {
+        let me = self.requested.fetch_add(1, Ordering::SeqCst) + 1;
+        self.cancel();
+        let lock = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        if self.requested.load(Ordering::SeqCst) != me {
+            return None;
+        }
+        self.canceled.store(false, Ordering::SeqCst);
+        self.active.store(true, Ordering::SeqCst);
+        Some(Turn { handle: self, _lock: lock })
+    }
+
+    /// Makes `child` the running engine; kills it right away if the build
+    /// was cancelled while the engine was starting.
+    fn set_child(&self, child: EngineChild) -> (Box<dyn Read + Send>, Box<dyn Read + Send>) {
+        let mut slot = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let child = slot.insert(child);
+        let output = child.take_output();
+        if self.canceled.load(Ordering::SeqCst) {
+            child.kill();
+        }
+        output
     }
 }
 
@@ -239,7 +292,23 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Builds `req`. A build already running on `cancel` is stopped first, and
+/// this one waits until it has ended (one build at a time). If yet another
+/// build is requested while this one waits, this one returns as cancelled
+/// without running.
 pub fn compile(req: &CompileRequest, cancel: &CancelHandle, mut on_progress: impl FnMut(Progress) + Send) -> Result<CompileResult> {
+    let Some(_turn) = cancel.take_turn() else {
+        return Ok(CompileResult {
+            ok: false,
+            canceled: true,
+            pdf_path: None,
+            diagnostics: vec![],
+            duration_ms: 0,
+            log: String::new(),
+            engine_label: String::new(),
+            details: BuildDetails::default(),
+        });
+    };
     let res = compile_once(req, cancel, &mut on_progress)?;
     if req.engine == Engine::Tectonic && lost_format_race(&res) {
         // The format is in the cache now (the other engine wrote it), so a
@@ -287,12 +356,7 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
         AppError::new(ErrorSource::Engine, format!("Couldn't start {label}")).detail(e.to_string()).hint(missing_engine_hint(req.engine))
     })?;
 
-    let (stdout, stderr) = {
-        cancel.canceled.store(false, Ordering::SeqCst);
-        let mut slot = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
-        *slot = Some(child);
-        slot.as_mut().unwrap().take_output()
-    };
+    let (stdout, stderr) = cancel.set_child(child);
 
     // Collect both streams; stderr lines also drive progress updates.
     let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -440,6 +504,7 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
         let shell_escape = req.shell_escape && req.engine == Engine::Latexmk;
         let build = causes::Build { trace: &trace, engine, engine_label: &label, main_file: &req.main_file, shell_escape };
         causes::explain(&mut diags, &build, |f| project::read_text(&root, f).ok());
+        causes::explain_old_minted(&mut diags, &build, &tex_log, |f| project::read_text(&root, f).ok());
     }
 
     // Tectonic names the bundle's package files (`fmtcount.sty:22: …`) like project files.
@@ -564,10 +629,26 @@ fn existing(p: &Path) -> Option<String> {
     p.is_file().then(|| p.display().to_string())
 }
 
+/// Sends each line of `stream`, decoded leniently: TeX prints raw bytes of
+/// broken input, and a reader that stops early closes the pipe and kills the
+/// engine (SIGPIPE) before it writes its log. Reads to the end in any case.
 fn read_lines(stream: impl Read, tx: std::sync::mpsc::Sender<String>) {
-    for line in BufReader::new(stream).lines().map_while(|l| l.ok()) {
-        if tx.send(line).is_err() {
-            break;
+    let mut reader = BufReader::new(stream);
+    let mut buf = Vec::new();
+    let mut listening = true;
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+        if listening {
+            let line = String::from_utf8_lossy(&buf);
+            let line = line.strip_suffix('\n').unwrap_or(&line);
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            listening = tx.send(line.to_string()).is_ok();
         }
     }
 }
@@ -930,6 +1011,65 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    fn latexmk_req(root: &Path) -> CompileRequest {
+        CompileRequest {
+            root: root.display().to_string(),
+            main_file: "main.tex".into(),
+            engine: Engine::Latexmk,
+            flavor: TexFlavor::Pdflatex,
+            shell_escape: false,
+        }
+    }
+
+    /// Spaces, umlauts and emoji in the project path and in included file
+    /// names; SyncTeX still maps both ways.
+    #[test]
+    fn latexmk_with_unusual_paths() {
+        if find_in_path("latexmk").is_none() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("kerntex qa Ärger 📄 {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        project::write_text(
+            &root,
+            "main.tex",
+            "\\documentclass{article}\n\\begin{document}\nStart.\n\\input{kapitel/einführung}\n\\end{document}\n",
+        )
+        .unwrap();
+        project::write_text(&root, "kapitel/einführung.tex", "Erster Satz.\n\nZweiter Satz \\foo.\n").unwrap();
+        let res = compile(&latexmk_req(&root), &CancelHandle::default(), |_| {}).unwrap();
+        assert!(res.pdf_path.is_some(), "{}", res.log);
+        let err = res.diagnostics.iter().find(|d| d.severity == Severity::Error).expect("the \\foo error");
+        assert_eq!((err.file.as_deref(), err.line), (Some("kapitel/einführung.tex"), Some(3)));
+        let cache = super::super::synctex::Cache::default();
+        let spot = cache.forward(&root, "main.tex", "kapitel/einführung.tex", 1).unwrap().expect("forward search");
+        let b = &spot.boxes[0];
+        // The middle of the line: its start ("Start.") comes from main.tex.
+        let back = cache.backward(&root, "main.tex", spot.page, b.x + b.width / 2.0, b.y + b.height / 2.0).unwrap().expect("backward");
+        assert_eq!(back.file, "kapitel/einführung.tex");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// `a.tex` inputs `b.tex` inputs `a.tex`: TeX gives up; the build must end
+    /// with an error, not hang.
+    #[test]
+    fn latexmk_circular_input_ends_with_an_error() {
+        if find_in_path("latexmk").is_none() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("kerntex-circular-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        project::write_text(&root, "main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{a}\n\\end{document}\n").unwrap();
+        project::write_text(&root, "a.tex", "A \\input{b}\n").unwrap();
+        project::write_text(&root, "b.tex", "B \\input{a}\n").unwrap();
+        let start = Instant::now();
+        let res = compile(&latexmk_req(&root), &CancelHandle::default(), |_| {}).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(60));
+        assert!(!res.ok);
+        assert!(res.diagnostics.iter().any(|d| d.severity == Severity::Error), "{:?}", res.diagnostics);
+        std::fs::remove_dir_all(root).ok();
+    }
+
     /// The welcome project and every template must compile cleanly.
     #[test]
     fn latexmk_compiles_welcome_and_templates() {
@@ -996,6 +1136,131 @@ mod tests {
         assert!(res.canceled && !res.ok);
         assert!(!handle.is_running());
         std::fs::remove_dir_all(root).ok();
+    }
+
+    /// pdfTeX prints the raw bytes of a broken UTF-8 sequence to the terminal
+    /// (e.g. `Ä` inside `lstlisting`). Reading used to stop at that line, the
+    /// pipe closed and the engine died of SIGPIPE before writing its log, so
+    /// the user saw only "stopped with exit code 32".
+    #[test]
+    fn output_that_isnt_utf8_is_still_read_to_the_end() {
+        let mut bytes = b"first\n! LaTeX Error: Invalid UTF-8 byte \x84.\n".to_vec();
+        bytes.extend(std::iter::repeat_n(b"filler line\n".as_slice(), 20_000).flatten());
+        bytes.extend(b"last line\n");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut reader = std::io::Cursor::new(bytes);
+        read_lines(&mut reader, tx);
+        let lines: Vec<String> = rx.iter().collect();
+        assert_eq!(lines.len(), 20_003);
+        assert_eq!(lines[1], "! LaTeX Error: Invalid UTF-8 byte \u{fffd}.");
+        assert_eq!(lines.last().unwrap(), "last line");
+        assert_eq!(reader.position() as usize, reader.get_ref().len(), "everything was read");
+    }
+
+    #[test]
+    fn latexmk_reports_invalid_utf8_in_listings() {
+        if find_in_path("latexmk").is_none() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("kerntex-lst-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let doc = "\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n\\begin{lstlisting}\nÄrger = 1\n\\end{lstlisting}\n\\end{document}\n";
+        project::write_text(&root, "main.tex", doc).unwrap();
+        let res = compile(&latexmk_req(&root), &CancelHandle::default(), |_| {}).unwrap();
+        let err = res.diagnostics.iter().find(|d| d.severity == Severity::Error).expect("an error");
+        assert_eq!((err.file.as_deref(), err.line), (Some("main.tex"), Some(5)), "{:?}", res.diagnostics);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Shell escape allowed, but minted (before v3) still fails because it
+    /// looks for Pygments' output outside the build folder: the one-click fix
+    /// must make the document compile.
+    #[test]
+    fn latexmk_minted_with_shell_escape_compiles_after_the_fix() {
+        if find_in_path("latexmk").is_none() || find_in_path("pygmentize").is_none() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("kerntex-minted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let doc = "\\documentclass{article}\n\\usepackage[cache=false]{minted}\n\\begin{document}\n\\begin{minted}{python}\nprint(1)\n\\end{minted}\n\\end{document}\n";
+        project::write_text(&root, "main.tex", doc).unwrap();
+        let req = CompileRequest { shell_escape: true, ..latexmk_req(&root) };
+        let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
+        if !res.ok {
+            // minted 2.x: explained, with a fix that works.
+            let err = res.diagnostics.iter().find(|d| !d.fixes.is_empty()).unwrap_or_else(|| panic!("{:?}", res.diagnostics));
+            let Some(Fix::Edit { edits, .. }) = err.fixes.first() else { panic!("{err:?}") };
+            assert_eq!(edits[0].new, "\\usepackage[outputdir=.kerntex/out, cache=false]{minted}");
+            project::write_text(&root, "main.tex", &doc.replace("\\usepackage[cache=false]{minted}", &edits[0].new)).unwrap();
+            let res = compile(&req, &CancelHandle::default(), |_| {}).unwrap();
+            assert!(res.ok, "{:?}", res.diagnostics);
+        }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A long-running stand-in for an engine, with its output piped like one.
+    fn busy_child() -> EngineChild {
+        #[cfg(unix)]
+        let mut cmd = Command::new("sleep");
+        #[cfg(unix)]
+        cmd.arg("30");
+        #[cfg(windows)]
+        let mut cmd = Command::new("ping");
+        #[cfg(windows)]
+        cmd.args(["-n", "30", "127.0.0.1"]);
+        hide_window(&mut cmd);
+        EngineChild::Plain(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap())
+    }
+
+    fn exits_soon(handle: &CancelHandle) -> bool {
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            let mut slot = handle.child.lock().unwrap();
+            if matches!(slot.as_mut().map(|c| c.try_wait()), Some(Ok(Some(_)))) {
+                return true;
+            }
+            drop(slot);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// "Stop" pressed while the engine is still starting (output folders,
+    /// spawning): the build used to keep running because nothing was there
+    /// to kill yet.
+    #[test]
+    fn cancel_while_starting_stops_the_engine() {
+        let handle = CancelHandle::default();
+        let turn = handle.take_turn().unwrap();
+        assert!(handle.is_running());
+        assert!(handle.cancel(), "a starting build must accept a cancel");
+        let _output = handle.set_child(busy_child());
+        assert!(exits_soon(&handle), "the engine must be killed as soon as it starts");
+        drop(turn);
+        assert!(!handle.active.load(Ordering::SeqCst));
+    }
+
+    /// Holding Ctrl+S (or an AI assistant and the user compiling at once)
+    /// starts builds back to back: they must take turns, and only the newest
+    /// waiting one runs.
+    #[test]
+    fn builds_take_turns_and_only_the_newest_waiting_one_runs() {
+        let handle = CancelHandle::default();
+        let first = handle.take_turn().unwrap();
+        let _output = handle.set_child(busy_child());
+        let h = handle.clone();
+        let second = std::thread::spawn(move || h.take_turn().is_some());
+        std::thread::sleep(Duration::from_millis(100));
+        // The second request killed the running engine but waits for its turn.
+        assert!(exits_soon(&handle));
+        assert!(!second.is_finished(), "the second build must wait for the first to end");
+        let h = handle.clone();
+        let third = std::thread::spawn(move || h.take_turn().is_some());
+        std::thread::sleep(Duration::from_millis(100));
+        *handle.child.lock().unwrap() = None;
+        drop(first);
+        assert!(!second.join().unwrap(), "a superseded build must not run");
+        assert!(third.join().unwrap(), "the newest build runs");
     }
 
     /// A document can't read or write the user's files outside the project.

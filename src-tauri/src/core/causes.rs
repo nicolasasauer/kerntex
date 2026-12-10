@@ -17,6 +17,7 @@
 use super::diagnostics::{
     find_loaded_name, fold_shell_escape, is_about_shell_escape, Diagnostic, ErrorSite, Fix, LogTrace, Severity, TextEdit,
 };
+use super::project::BUILD_DIR;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -520,6 +521,68 @@ fn text_edit(file: &str, text: &str, s: usize, e: usize, new: String) -> TextEdi
 /// Replaces `\usepackage{minted}` and, with `uses`, its usages: by listings
 /// (unless the project loads it already) and by xcolor, which minted loads and
 /// documents often rely on.
+/// minted before v3 (TeX Live 2023 and older) writes its `.pyg` file into the
+/// build folder (`-outdir`) but runs Pygments in the project folder, so even
+/// with shell escape allowed it fails: "Missing Pygments output", or with
+/// `cache=false` no message at all and no pages. Its `outputdir` option names
+/// the build folder. Call after [`explain`] with the TeX log.
+pub fn explain_old_minted(diags: &mut Vec<Diagnostic>, build: &Build, tex_log: &str, read: impl Fn(&str) -> Option<String>) {
+    let old_minted = tex_log.lines().any(|l| l.starts_with("Package: minted ") && l.contains(" v2."));
+    if !build.shell_escape || !old_minted || !tex_log.contains("runsystem(pygmentize") {
+        return;
+    }
+    let mut sources = Sources::new(build, read);
+    let found = sources.files.clone().into_iter().find_map(|f| {
+        let text = sources.get(&f)?;
+        let cmd = load_commands(&text).into_iter().find(|c| c.is_package && c.names.items.iter().any(|&(s, e)| &text[s..e] == "minted"))?;
+        Some((f, text, cmd))
+    });
+    let Some((file, text, cmd)) = found else { return };
+    if text[cmd.start..cmd.names.close].contains("outputdir") {
+        return;
+    }
+    let out = format!("{BUILD_DIR}/out");
+    let message = "minted can't find the code Pygments coloured".to_string();
+    let hint = format!(
+        "Older minted versions (before 3.0) look for Pygments' files in the project folder, but KernTeX builds in {out}. Add the option outputdir={out} to \\usepackage{{minted}}, or update minted (TeX Live 2024 or newer)."
+    );
+    let fixes = if cmd.names.items.len() == 1 {
+        let name_end = text[cmd.start + 1..].find(|c: char| !c.is_ascii_alphabetic()).map_or(text.len(), |i| cmd.start + 1 + i);
+        let existing = cmd.options.as_ref().filter(|o| o.bracket).map(|o| text[o.open + 1..o.close].trim().to_string()).unwrap_or_default();
+        let options = if existing.is_empty() { format!("outputdir={out}") } else { format!("outputdir={out}, {existing}") };
+        let new = format!("{}[{options}]{{minted}}", &text[cmd.start..name_end]);
+        vec![Fix::Edit {
+            label: format!("Add outputdir={out} to \\usepackage{{minted}}"),
+            edits: vec![text_edit(&file, &text, cmd.start, cmd.names.close + 1, new)],
+        }]
+    } else {
+        vec![]
+    };
+    if let Some(d) = diags.iter_mut().find(|d| d.source == "minted" && d.message.contains("Missing Pygments output")) {
+        d.message = message;
+        d.hint = Some(hint);
+        d.fixes = fixes;
+        return;
+    }
+    let (line, column) = position(&text, cmd.start);
+    let (end_line, end_column) = position(&text, cmd.names.close + 1);
+    diags.insert(
+        0,
+        Diagnostic {
+            severity: Severity::Error,
+            source: "minted".into(),
+            file: Some(file),
+            line: Some(line),
+            column: Some(column),
+            end_line: Some(end_line),
+            end_column: Some(end_column),
+            message,
+            hint: Some(hint),
+            fixes,
+        },
+    );
+}
+
 fn minted_package_fix(sources: &mut Sources, uses: &[TextEdit], label: &str) -> Option<Fix> {
     let mut lines: Vec<&str> = vec![];
     if !sources.loads_package("xcolor") {
