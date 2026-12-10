@@ -1,6 +1,6 @@
 # KernTeX Privacy Policy
 
-*Last updated: 2 December 2026 (Sign in with GitHub on Android added)*
+*Last updated: 10 December 2026 (local crash reports added)*
 
 KernTeX is a LaTeX and Typst editor that runs entirely on your computer. It has no user accounts, no analytics, no telemetry, no ads and no tracking.
 
@@ -9,6 +9,7 @@ KernTeX is a LaTeX and Typst editor that runs entirely on your computer. It has 
 - **Your documents** stay in the folders you open or create. KernTeX reads and writes only there; build output goes to a `.kerntex` folder inside your project.
 - **Settings and the list of recent projects** are stored locally on your computer.
 - **Git sign-ins.** If Git needs a username and password or token that no credential helper has, KernTeX asks you and hands the answer to Git, which sends it only to the Git server you push to or pull from. KernTeX doesn't store it. If you tick *Remember*, Git saves it in your system's credential store (for example Git Credential Manager, the macOS Keychain or libsecret) — never in a KernTeX file. The Android app has no system credential store for Git: there, sign-ins you add (a token you type in, or the one from *Sign in with GitHub*) are kept in the app's private storage on the device until you remove them.
+- **Crash reports.** If KernTeX crashes, it writes a short text report (version, operating system, error message and code location — no document contents) into a `crashes` folder in its local data folder; at most the last 10 are kept. On the next start KernTeX offers to open a pre-filled GitHub issue with it, which you can read, edit or discard before sending.
 - Nothing of this is sent anywhere by KernTeX.
 
 ## Network connections

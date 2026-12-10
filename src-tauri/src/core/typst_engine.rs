@@ -63,7 +63,7 @@ struct ReportingDownloader {
 impl Downloader for ReportingDownloader {
     fn stream(&self, key: &dyn Any, url: &str) -> io::Result<(Option<usize>, Box<dyn Read>)> {
         let name = url.rsplit('/').next().unwrap_or(url).trim_end_matches(".tar.gz").to_string();
-        let _ = self.tx.lock().unwrap().send(name);
+        let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(name);
         self.inner.stream(key, url)
     }
 }

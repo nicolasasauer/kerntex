@@ -263,10 +263,10 @@ impl Prompts {
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         prompt.id = id;
         let (tx, rx) = mpsc::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
         show(&prompt);
         let res = rx.recv_timeout(timeout);
-        self.pending.lock().unwrap().remove(&id);
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         match res {
             Ok(Some(a)) => Outcome::Answered(a),
             Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => Outcome::Canceled,
@@ -279,7 +279,7 @@ impl Prompts {
 
     /// The UI's answer (`None` = canceled). False if the prompt is gone.
     pub fn respond(&self, id: u64, answer: Option<Answer>) -> bool {
-        match self.pending.lock().unwrap().remove(&id) {
+        match self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
             Some(tx) => tx.send(answer).is_ok(),
             None => false,
         }
@@ -287,7 +287,7 @@ impl Prompts {
 
     /// Cancels every open prompt (the operation was canceled).
     pub fn cancel_all(&self) {
-        for (_, tx) in self.pending.lock().unwrap().drain() {
+        for (_, tx) in self.pending.lock().unwrap_or_else(|e| e.into_inner()).drain() {
             let _ = tx.send(None);
         }
     }
@@ -588,9 +588,11 @@ mod tests {
         let p = prompts.clone();
         let shown = Arc::new(Mutex::new(None));
         let s = shown.clone();
-        let t = std::thread::spawn(move || p.ask(prompt(), |pr| *s.lock().unwrap() = Some(pr.id), |_| {}, Duration::from_secs(10)));
+        let t = std::thread::spawn(move || {
+            p.ask(prompt(), |pr| *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(pr.id), |_| {}, Duration::from_secs(10))
+        });
         let id = loop {
-            if let Some(id) = *shown.lock().unwrap() {
+            if let Some(id) = *shown.lock().unwrap_or_else(|e| e.into_inner()) {
                 break id;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -605,7 +607,7 @@ mod tests {
         // Canceled (the operation was stopped).
         let p = prompts.clone();
         let t = std::thread::spawn(move || p.ask(prompt(), |_| {}, |_| {}, Duration::from_secs(10)));
-        while prompts.pending.lock().unwrap().is_empty() {
+        while prompts.pending.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
             std::thread::sleep(Duration::from_millis(5));
         }
         prompts.cancel_all();

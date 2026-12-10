@@ -1,6 +1,7 @@
 // The open project: files, tabs, compile state, diagnostics. UI components
 // read this state and call its methods; all backend access goes through `api`.
 
+import { noteGoodBuild } from "./rating";
 import { platform } from "./platform.svelte";
 import { pickDeviceFiles, fileBase64, saveFileAs, shareFile } from "./device";
 import { api, joinPath, parentDir, pickFiles, pickFolder, pickSavePath, pickZip, confirmDialog, toAppError } from "./api";
@@ -948,7 +949,10 @@ class Workspace {
       this.log = result.log;
       if (!result.canceled) {
         this.#lastBuildMs = result.durationMs;
-        if (result.ok) this.#lastOkBuildMs = result.durationMs;
+        if (result.ok) {
+          this.#lastOkBuildMs = result.durationMs;
+          void noteGoodBuild();
+        }
         this.diagnostics = result.diagnostics;
         if (result.pdfPath) this.pdfVersion++;
         const errors = result.diagnostics.filter((d) => d.severity === "error").length;

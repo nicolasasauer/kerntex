@@ -187,7 +187,7 @@ Add the language under *Store listings → Manage additional languages → Germa
 
 ## 6. Submission options — Notes for certification
 
-The Store workflow puts the quoted text below into every submission (`notesForCertification`), and the search terms above into the listings (`scripts/release-notes.mjs`).
+The Store workflow puts the quoted text below into every submission (`notesForCertification`), and the listing texts above (short title, short description, description, product features, screenshot captions and search terms, English and German) into the listings (`scripts/release-notes.mjs`). Change the listing here, not in Partner Center: every release overwrites it with this file.
 
 > KernTeX is a LaTeX editor (desktop app, open source: github.com/nicolasasauer/kerntex).
 >

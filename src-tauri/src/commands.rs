@@ -112,7 +112,7 @@ pub async fn write_file(root: String, path: String, content: String, expected: O
 /// arrive as `fs://changed` events.
 #[tauri::command]
 pub fn watch_project(app: AppHandle, state: State<'_, AppState>, root: String) -> Result<()> {
-    let mut slot = state.watcher.lock().unwrap();
+    let mut slot = state.watcher.lock().unwrap_or_else(|e| e.into_inner());
     if slot.as_ref().is_some_and(|w| w.root() == Path::new(&root)) {
         return Ok(());
     }
@@ -129,7 +129,7 @@ pub fn watch_project(app: AppHandle, state: State<'_, AppState>, root: String) -
 
 #[tauri::command]
 pub fn unwatch_project(state: State<'_, AppState>) {
-    *state.watcher.lock().unwrap() = None;
+    *state.watcher.lock().unwrap_or_else(|e| e.into_inner()) = None;
     // The project was closed.
     typst_sync::release(None);
 }
@@ -976,4 +976,39 @@ fn gtk_shortcut_labels(window: &Window) {
             label.set_accel(key, mods);
         }
     }
+}
+
+/// A crash report from an earlier run that the user hasn't seen yet (core/crash.rs).
+/// Nothing is sent: the app offers to open a pre-filled GitHub issue.
+#[tauri::command]
+pub fn take_crash_report() -> Option<crate::core::crash::CrashReport> {
+    crate::core::crash::take_unseen(crate::core::crash::dir()?)
+}
+
+/// Opens the folder with the local crash reports.
+#[tauri::command]
+pub fn open_crash_folder(app: AppHandle) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = crate::core::crash::dir().ok_or_else(|| AppError::new(ErrorSource::App, "No crash reports folder"))?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::new(ErrorSource::App, "The folder didn't open").detail(e.to_string()))
+}
+
+/// The Microsoft Store product id (Partner Center).
+const STORE_PRODUCT_ID: &str = "9N1BJ7BFR7T7";
+
+/// Installed from the Microsoft Store: the executable lives in the MSIX package folder.
+#[tauri::command]
+pub fn is_store_install() -> bool {
+    cfg!(windows) && std::env::current_exe().is_ok_and(|p| p.to_string_lossy().to_ascii_lowercase().contains(r"\windowsapps\"))
+}
+
+/// Opens the Store's "Rate and review" page for KernTeX.
+#[tauri::command]
+pub fn open_store_review(app: AppHandle) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(format!("ms-windows-store://review/?ProductId={STORE_PRODUCT_ID}"), None::<&str>)
+        .map_err(|e| AppError::new(ErrorSource::App, "The Microsoft Store didn't open").detail(e.to_string()))
 }

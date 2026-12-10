@@ -8,6 +8,7 @@ pub mod buildinfo;
 pub mod causes;
 pub mod changes;
 pub mod compile;
+pub mod crash;
 pub mod diagnostics;
 pub mod edits;
 pub mod error;

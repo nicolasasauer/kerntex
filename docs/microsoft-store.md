@@ -35,7 +35,7 @@ By hand:
 
 ## Automatic submission (CD)
 
-Once the **first** submission has gone through by hand (Partner Center needs the listing, age rating and pricing once), `.github/workflows/store.yml` takes over step 3: when you **publish** the draft release, it downloads the `.msix` from that release and submits it to the Store with the [Microsoft Store Developer CLI](https://learn.microsoft.com/windows/apps/publish/msstore-dev-cli/overview). Listing texts and screenshots are kept from the previous submission.
+Once the **first** submission has gone through by hand (Partner Center needs the listing, age rating and pricing once), `.github/workflows/store.yml` takes over step 3: when you **publish** the draft release, it downloads the `.msix` from that release and submits it to the Store with the [Microsoft Store Developer CLI](https://learn.microsoft.com/windows/apps/publish/msstore-dev-cli/overview). Listing texts, features, screenshot captions and search terms come from [store-listing.md](store-listing.md); screenshots and images are kept from the previous submission.
 
 One-time setup:
 
@@ -64,3 +64,17 @@ Only one submission can be in progress at a time: if the previous one is still i
 - **WebView2:** the UI uses Microsoft Edge WebView2, which ships with Windows 11 and up-to-date Windows 10.
 - **App data:** MSIX redirects writes to `%LOCALAPPDATA%` into a per-app location, so Tectonic's package cache is removed cleanly when the app is uninstalled. Projects stay where the user saved them (usually *Documents*).
 - **Updates:** the Store updates the app automatically; no auto-updater is needed for Store installs.
+
+## Tracking where Store visits come from
+
+Partner Center only reports "external web URL" for visits from outside the Store. To see which link brought them, every link to the listing carries its own campaign id: `https://apps.microsoft.com/detail/9N1BJ7BFR7T7?cid=<campaign>`. Keep other query parameters (`hl=`, `gl=`, `mode=`) and add `cid` alongside them; the Store badge image stays as it is.
+
+| `cid` | Where the link lives |
+| --- | --- |
+| `github-readme` | `README.md` |
+| `github-release` | GitHub release body (`.github/release-download.md`) |
+| `website-home` | Website, home page / hero button |
+| `website-download` | Website, download page |
+| `docs-install` | Install instructions in `docs/` |
+
+New placements get a new short, lowercase, hyphenated id (`<where>-<page>`) that is added to this table and never renamed afterwards, so the Partner Center history stays comparable.

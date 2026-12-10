@@ -65,8 +65,18 @@ export function toAppError(e: unknown): AppError {
   return { source: "app", title: "Something went wrong inside KernTeX", detail: String(e), hint: "Please try again. If it keeps happening, report it on GitHub with the details above." };
 }
 
+/** A local crash report from an earlier run (src-tauri/src/core/crash.rs). */
+export interface CrashReport {
+  path: string;
+  text: string;
+}
+
 export const api = {
   detectEngines: () => call<EngineStatus>("detect_engines"),
+  takeCrashReport: () => call<CrashReport | null>("take_crash_report"),
+  openCrashFolder: () => call<void>("open_crash_folder"),
+  isStoreInstall: () => call<boolean>("is_store_install"),
+  openStoreReview: () => call<void>("open_store_review"),
   openProject: (root: string) => call<ProjectInfo>("open_project", { root }),
   readTree: (root: string) => call<FileNode[]>("read_tree", { root }),
   projectExists: (root: string) => call<boolean>("project_exists", { root }),

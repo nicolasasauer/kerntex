@@ -129,7 +129,7 @@ pub struct CancelHandle {
 impl CancelHandle {
     /// Kills the running engine process. Returns false if nothing was running.
     pub fn cancel(&self) -> bool {
-        if let Some(child) = self.child.lock().unwrap().as_mut() {
+        if let Some(child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             self.canceled.store(true, Ordering::SeqCst);
             child.kill();
             return true;
@@ -142,7 +142,7 @@ impl CancelHandle {
     }
 
     pub fn is_running(&self) -> bool {
-        self.child.lock().unwrap().is_some() || self.in_process.load(Ordering::SeqCst)
+        self.child.lock().unwrap_or_else(|e| e.into_inner()).is_some() || self.in_process.load(Ordering::SeqCst)
     }
 }
 
@@ -280,7 +280,7 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
 
     let (stdout, stderr) = {
         cancel.canceled.store(false, Ordering::SeqCst);
-        let mut slot = cancel.child.lock().unwrap();
+        let mut slot = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
         *slot = Some(child);
         slot.as_mut().unwrap().take_output()
     };
@@ -304,7 +304,7 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
             }
         }
         let done = {
-            let mut slot = cancel.child.lock().unwrap();
+            let mut slot = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
             match slot.as_mut().map(|c| c.try_wait()) {
                 Some(Ok(Some(status))) => {
                     *slot = None;
