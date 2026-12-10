@@ -158,6 +158,15 @@ export interface Progress {
   stage: string;
   detail: string | null;
   elapsedMs: number;
+  /** Package downloads so far in this build; null until the first one. */
+  downloads?: DownloadProgress | null;
+}
+
+/** Overall download progress: counts only grow. No engine reports a total, so there is no percentage. */
+export interface DownloadProgress {
+  files: number;
+  /** Bytes that arrived so far; null where they can't be measured. */
+  bytes: number | null;
 }
 
 export interface EngineStatus {
