@@ -1,0 +1,86 @@
+name: macOS menu
+
+# Builds the app on a real Mac and checks its native menu bar end to end:
+# structure and key equivalents through the Accessibility API, then Copy /
+# Paste / Save / Settings / About / Quit actually used. See
+# scripts/macos/menu-e2e.sh and CONTRIBUTING.md (“The macOS menu bar”).
+on:
+  push:
+    branches: [main]
+    paths:
+      - src-tauri/src/core/menu.rs
+      - src-tauri/src/commands.rs
+      - src-tauri/src/lib.rs
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+      - src-tauri/tauri.conf.json
+      - src/lib/commands.svelte.ts
+      - src/lib/menu.svelte.ts
+      - src/lib/settings.svelte.ts
+      - scripts/macos/**
+      - .github/workflows/macos-menu.yml
+  pull_request:
+    paths:
+      - src-tauri/src/core/menu.rs
+      - src-tauri/src/commands.rs
+      - src-tauri/src/lib.rs
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+      - src-tauri/tauri.conf.json
+      - src/lib/commands.svelte.ts
+      - src/lib/menu.svelte.ts
+      - src/lib/settings.svelte.ts
+      - scripts/macos/**
+      - .github/workflows/macos-menu.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-menu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  menu:
+    name: Menu bar on macOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: macos-menu
+
+      - run: npm ci
+
+      # Debug is enough and much faster; the bundle gives the app its name
+      # and identity, as a user would start it. No Tectonic: nothing here compiles.
+      - name: Build KernTeX.app (debug)
+        run: npx tauri build --debug --bundles app --ci
+
+      - name: Allow UI scripting (Accessibility)
+        run: scripts/macos/accessibility.sh
+
+      - name: Menu bar end to end
+        run: scripts/macos/menu-e2e.sh src-tauri/target/debug/bundle/macos/KernTeX.app menu-e2e
+
+      - name: Upload screenshots, menu dump and app log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-menu-e2e
+          path: menu-e2e/
+          if-no-files-found: ignore
+          retention-days: 14
