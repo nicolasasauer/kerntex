@@ -1,0 +1,55 @@
+note: "version 2" Tectonic command-line interface activated
+note: Running TeX ...
+warning: lineno.sty:296: Invalid UTF-8 byte or sequence at line 296 replaced by U+FFFD.
+warning: open of input nul: failed
+caused by: Unzulässige Funktion. (os error 1)
+warning: open of input nul: failed
+caused by: Unzulässige Funktion. (os error 1)
+warning: open of input nul: failed
+caused by: Unzulässige Funktion. (os error 1)
+warning: main.tex:4: 
+runsystem(if not exist _minted-main mkdir _minted-main)...disabled.
+error: main.tex:4: Package minted Error: You must invoke LaTeX with the -shell-escape flag.
+
+See the minted package documentation for explanation.
+Type  H <return>  for immediate help
+note: Writing `.\main.log` (6.185546875 KiB)
+error: something bad happened inside XeTeX; its output follows:
+
+===============================================================================
+(main.tex
+LaTeX2e <2021-11-15> patch level 1
+L3 programming layer <2022-02-24> (article.cls
+Document Class: article 2021/10/04 v1.4n Standard LaTeX document class
+(size10.clo)) (xcolor.sty (color.cfg) (xetex.def)) (minted.sty (keyval.sty)
+(kvoptions.sty (ltxcmds.sty) (kvsetkeys.sty)) (fvextra.sty (ifthen.sty)
+(etoolbox.sty) (fancyvrb.sty) (upquote.sty (textcomp.sty)) (lineno.sty))
+(calc.sty) (shellesc.sty
+
+Package shellesc Warning: Shell escape disabled on input line 73.
+
+) (ifplatform.sty (pdftexcmds.sty (infwarerr.sty) (iftex.sty)) (catchfile.sty
+(etexcmds.sty)) (ifluatex.sty)
+
+Package ifplatform Warning: 
+    shell escape is disabled, so I can only detect \ifwindows.
+
+
+Package ifplatform Warning: 
+    I can't tell if this is Windows or *nix; you appear to be neither.
+
+) (xstring.sty (xstring.tex)) (framed.sty) (float.sty))
+
+! Package minted Error: You must invoke LaTeX with the -shell-escape flag.
+
+See the minted package documentation for explanation.
+Type  H <return>  for immediate help.
+ ...                                              
+                                                  
+l.4 \usepackage
+               {bera}% optional: just to have a nice mono-spaced font
+No pages of output.
+Transcript written on main.log.
+===============================================================================
+error: the XeTeX engine had an unrecoverable error
+caused by: halted on potentially-recoverable error as specified

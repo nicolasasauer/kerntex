@@ -113,13 +113,16 @@ export interface TextEdit {
 export type Fix =
   | { kind: "edit"; label: string; edits: TextEdit[] }
   | { kind: "addPackage"; label: string; package: string }
-  | { kind: "useEngine"; label: string; engine: Engine; flavor?: TexFlavor };
+  | { kind: "useEngine"; label: string; engine: Engine; flavor?: TexFlavor }
+  | { kind: "allowShellEscape"; label: string };
 
 export interface CompileRequest {
   root: string;
   mainFile: string;
   engine: Engine;
   flavor: TexFlavor;
+  /** latexmk only: let the document run programs (`-shell-escape`). */
+  shellEscape?: boolean;
 }
 
 export interface PackageRef {
