@@ -1336,7 +1336,9 @@ mod tests {
         // Nothing uses minted here: the line goes, and xcolor is loaded already.
         let Fix::Edit { label, edits } = &e.fixes[0] else { panic!("{:?}", e.fixes) };
         assert_eq!(label, "Remove \\usepackage{minted}");
-        assert_eq!(apply(tex, edits), tex.replace("\\usepackage{minted}\n", ""));
+        // Git may check the file out with CRLF (Windows): the whole line goes either way.
+        let eol = if tex.contains("\r\n") { "\r\n" } else { "\n" };
+        assert_eq!(apply(tex, edits), tex.replace(&format!("\\usepackage{{minted}}{eol}"), ""));
         assert!(matches!(&e.fixes[1], Fix::AllowShellEscape { label } if label.contains("latexmk")), "{:?}", e.fixes);
     }
 
