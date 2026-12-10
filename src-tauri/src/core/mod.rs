@@ -10,6 +10,7 @@ pub mod changes;
 pub mod compile;
 pub mod crash;
 pub mod diagnostics;
+pub mod downloads;
 pub mod edits;
 pub mod error;
 pub mod git;

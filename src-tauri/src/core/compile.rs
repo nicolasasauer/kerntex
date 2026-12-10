@@ -3,6 +3,7 @@
 use super::buildinfo::{self, BuildDetails};
 use super::causes;
 use super::diagnostics::{self, Diagnostic, Severity};
+use super::downloads::{dir_size, DownloadProgress, DownloadTracker};
 use super::error::{AppError, ErrorSource, Result};
 use super::project::{self, BUILD_DIR};
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,9 @@ pub struct Progress {
     pub stage: String,
     pub detail: Option<String>,
     pub elapsed_ms: u64,
+    /// Package downloads so far in this build; `None` until the first one.
+    /// Grows monotonically, so the UI can show a calm overall indicator.
+    pub downloads: Option<DownloadProgress>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -267,7 +271,7 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
     let (mut cmd, label) = build_command(req, &root, &out_dir)?;
     let engine_path = cmd.get_program().to_string_lossy().into_owned();
     let start = Instant::now();
-    on_progress(Progress { stage: "Starting engine".into(), detail: Some(label.clone()), elapsed_ms: 0 });
+    on_progress(Progress { stage: "Starting engine".into(), detail: Some(label.clone()), elapsed_ms: 0, downloads: None });
 
     cmd.current_dir(&root)
         .env("max_print_line", "10000") // stop TeX wrapping log lines at 79 chars; >~30000 breaks BibTeX
@@ -292,7 +296,8 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
     let t_err = std::thread::spawn(move || read_lines(stderr, tx2));
 
     let mut log = String::new();
-    let mut counts = ProgressCounts::default();
+    let mut counts =
+        ProgressCounts { cache: if req.engine == Engine::Tectonic { tectonic_cache_dir() } else { None }, ..Default::default() };
     let status = loop {
         while let Ok(line) = rx.try_recv() {
             if let Some(p) = progress_for(&line, req.engine, &mut counts, start) {
@@ -302,6 +307,10 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
                 log.push_str(&line);
                 log.push('\n');
             }
+        }
+        // Bytes keep arriving between `downloading` notes (large files).
+        if let Some(p) = counts.tick(start) {
+            on_progress(p);
         }
         let done = {
             let mut slot = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
@@ -629,53 +638,103 @@ fn missing_engine_hint(engine: Engine) -> &'static str {
 struct ProgressCounts {
     /// TeX passes started.
     pass: u32,
-    /// Files Tectonic downloaded (packages, fonts, formats).
-    downloads: u32,
+    /// Files Tectonic downloaded (packages, fonts, formats) and their size.
+    downloads: DownloadTracker,
+    /// Tectonic's package cache: its growth is what was downloaded.
+    cache: Option<PathBuf>,
+    /// The last step reported, repeated when only the byte count changes.
+    last: Option<(String, Option<String>)>,
+    /// What the UI last got, so unchanged samples aren't sent again.
+    sent: Option<DownloadProgress>,
+}
+
+impl ProgressCounts {
+    /// Measures the package cache (the first call sets the baseline).
+    fn measure(&mut self) {
+        if let Some(dir) = &self.cache {
+            self.downloads.observe_size(dir_size(dir));
+        }
+    }
+
+    fn progress(&mut self, stage: String, detail: Option<String>, start: Instant) -> Progress {
+        self.last = Some((stage.clone(), detail.clone()));
+        self.sent = self.downloads.summary();
+        Progress { stage, detail, elapsed_ms: start.elapsed().as_millis() as u64, downloads: self.sent }
+    }
+
+    /// While downloading: re-sends the current step when more bytes arrived.
+    fn tick(&mut self, start: Instant) -> Option<Progress> {
+        if !self.downloads.is_active() || self.cache.is_none() || !self.downloads.sample_due(Instant::now()) {
+            return None;
+        }
+        self.measure();
+        if self.downloads.summary() == self.sent {
+            return None;
+        }
+        let (stage, detail) = self.last.clone()?;
+        Some(self.progress(stage, detail, start))
+    }
 }
 
 /// Maps engine chatter to user-facing progress steps.
 fn progress_for(line: &str, engine: Engine, counts: &mut ProgressCounts, start: Instant) -> Option<Progress> {
-    let elapsed_ms = start.elapsed().as_millis() as u64;
-    let p = |stage: String, detail: Option<String>| Some(Progress { stage, detail, elapsed_ms });
+    let (stage, detail) = step_for(line, engine, counts)?;
+    Some(counts.progress(stage, detail, start))
+}
+
+fn step_for(line: &str, engine: Engine, counts: &mut ProgressCounts) -> Option<(String, Option<String>)> {
     match engine {
         Engine::Tectonic => {
             let note = line.strip_prefix("note: ")?;
             if let Some(url) = note.strip_prefix("connecting to ") {
                 // First compile: Tectonic contacts its package server before anything else.
+                counts.measure();
                 let host = url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url);
-                p("Connecting to the package server".into(), Some(host.to_string()))
-            } else if note.starts_with("downloading index") {
-                p("Downloading the package index".into(), None)
-            } else if let Some(name) = note.strip_prefix("downloading ") {
-                // No sizes or totals are reported, so count files instead of faking a percentage.
-                counts.downloads += 1;
-                p(format!("Downloading packages ({})", counts.downloads), Some(name.trim().to_string()))
-            } else if note.starts_with("generating format") {
-                p("Preparing the LaTeX format".into(), Some("only on the first compile".into()))
+                return Some(("Connecting to the package server".into(), Some(host.to_string())));
+            }
+            if note.starts_with("downloading index") {
+                counts.measure();
+                return Some(("Downloading the package index".into(), None));
+            }
+            if let Some(name) = note.strip_prefix("downloading ") {
+                // No sizes or totals are reported, so count files (and measure
+                // the cache) instead of faking a percentage.
+                if counts.downloads.sample_due(Instant::now()) {
+                    counts.measure();
+                }
+                counts.downloads.file_started();
+                let n = counts.downloads.summary().map_or(0, |d| d.files);
+                return Some((format!("Downloading packages ({n})"), Some(name.trim().to_string())));
+            }
+            let step: (String, Option<String>) = if note.starts_with("generating format") {
+                ("Preparing the LaTeX format".into(), Some("only on the first compile".into()))
             } else if note.starts_with("Running TeX") || note.starts_with("Rerunning TeX") {
                 counts.pass += 1;
-                p(
-                    format!("Typesetting (pass {})", counts.pass),
-                    note.strip_prefix("Rerunning TeX because ").map(|s| format!("because {s}")),
-                )
+                (format!("Typesetting (pass {})", counts.pass), note.strip_prefix("Rerunning TeX because ").map(|s| format!("because {s}")))
             } else if note.contains("bibtex") || note.contains("biber") {
-                p("Processing bibliography".into(), None)
+                ("Processing bibliography".into(), None)
             } else if note.contains("xdvipdfmx") {
-                p("Writing PDF".into(), None)
+                ("Writing PDF".into(), None)
             } else {
-                None
+                return None;
+            };
+            if counts.downloads.is_active() {
+                // The last file is complete: one final, exact measurement.
+                counts.measure();
+                counts.downloads.paused();
             }
+            Some(step)
         }
         Engine::Latexmk => {
             if let Some(rest) = line.strip_prefix("Run number ") {
                 let rule = rest.split('\'').nth(1).unwrap_or("latex");
                 if rule.contains("bib") || rule.contains("biber") {
-                    return p("Processing bibliography".into(), Some(rule.to_string()));
+                    return Some(("Processing bibliography".into(), Some(rule.to_string())));
                 }
                 counts.pass += 1;
-                p(format!("Typesetting (pass {})", counts.pass), Some(rule.to_string()))
+                Some((format!("Typesetting (pass {})", counts.pass), Some(rule.to_string())))
             } else if line.starts_with("Latexmk: All targets") && line.contains("up-to-date") {
-                p("Already up to date".into(), None)
+                Some(("Already up to date".into(), None))
             } else {
                 None
             }
@@ -744,6 +803,73 @@ mod tests {
         let last = out.lines().filter_map(|l| progress_for(l, Engine::Tectonic, &mut c, s)).last().unwrap();
         assert_eq!(last.stage, format!("Downloading packages ({})", out.matches("note: downloading ").count()));
         assert_eq!(last.detail.as_deref(), Some("translations-basic-dictionary-german.trsl"));
+    }
+
+    /// The overall download count rides along with every later step, so the
+    /// indicator neither resets nor disappears while TeX keeps typesetting.
+    #[test]
+    fn download_summary_is_monotonic_real_log() {
+        let out = include_str!("testdata/tectonic-first-run-windows.txt");
+        let s = Instant::now();
+        let mut c = ProgressCounts::default();
+        let events: Vec<Progress> = out.lines().filter_map(|l| progress_for(l, Engine::Tectonic, &mut c, s)).collect();
+        let total = out.matches("note: downloading ").count() as u32;
+        let mut last = 0;
+        for e in &events {
+            let files = e.downloads.map_or(0, |d| d.files);
+            assert!(files >= last, "count went back: {e:?}");
+            last = files;
+            if let Some(n) = e.stage.strip_prefix("Downloading packages (") {
+                assert_eq!(n.trim_end_matches(')').parse::<u32>().unwrap(), files);
+            }
+        }
+        assert_eq!(last, total);
+        assert!(events[0].downloads.is_none(), "no indicator before the first download");
+        // Without a cache directory nothing is measured, so no byte count is invented.
+        assert!(events.iter().all(|e| e.downloads.is_none_or(|d| d.bytes.is_none())));
+    }
+
+    /// Bytes are what the package cache grew by since the download started.
+    #[test]
+    fn download_bytes_from_cache_growth() {
+        let cache = std::env::temp_dir().join(format!("kerntex-dl-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        std::fs::create_dir_all(cache.join("files")).unwrap();
+        std::fs::write(cache.join("files/old"), vec![0u8; 1000]).unwrap();
+        let s = Instant::now();
+        let mut c = ProgressCounts { cache: Some(cache.clone()), ..Default::default() };
+        let mut step = |l: &str| progress_for(l, Engine::Tectonic, &mut c, s);
+        assert!(step("note: connecting to https://relay.fullyjustified.net/x.tar").unwrap().downloads.is_none());
+        std::fs::write(cache.join("files/a"), vec![0u8; 3000]).unwrap();
+        let p = step("note: downloading article.cls").unwrap();
+        assert_eq!(p.downloads, Some(DownloadProgress { files: 1, bytes: Some(3000) }));
+        std::fs::write(cache.join("files/b"), vec![0u8; 500]).unwrap();
+        // Typesetting starts: one last measurement, the count stays visible.
+        let p = step("note: Running TeX ...").unwrap();
+        assert_eq!(p.stage, "Typesetting (pass 1)");
+        assert_eq!(p.downloads, Some(DownloadProgress { files: 1, bytes: Some(3500) }));
+        assert!(c.tick(s).is_none(), "no sampling once downloads paused");
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// Between notes, a growing cache re-sends the current step with new bytes.
+    #[test]
+    fn download_tick_reports_new_bytes() {
+        let cache = std::env::temp_dir().join(format!("kerntex-dl-tick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        std::fs::create_dir_all(&cache).unwrap();
+        let s = Instant::now();
+        let mut c = ProgressCounts { cache: Some(cache.clone()), ..Default::default() };
+        progress_for("note: downloading xelatex.fmt", Engine::Tectonic, &mut c, s).unwrap();
+        assert!(c.tick(s).is_none(), "throttled");
+        std::thread::sleep(super::super::downloads::SAMPLE_EVERY);
+        assert!(c.tick(s).is_none(), "nothing new arrived");
+        std::fs::write(cache.join("part"), vec![0u8; 2048]).unwrap();
+        std::thread::sleep(super::super::downloads::SAMPLE_EVERY);
+        let p = c.tick(s).unwrap();
+        assert_eq!((p.stage.as_str(), p.detail.as_deref()), ("Downloading packages (1)", Some("xelatex.fmt")));
+        assert_eq!(p.downloads, Some(DownloadProgress { files: 1, bytes: Some(2048) }));
+        std::fs::remove_dir_all(&cache).unwrap();
     }
 
     /// End-to-end test; runs only where latexmk is installed.

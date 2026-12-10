@@ -8,10 +8,11 @@ import { api, joinPath, parentDir, pickFiles, pickFolder, pickSavePath, pickZip,
 import { settings, addRecent, removeRecent } from "./settings.svelte";
 import { toast, toastError } from "./toasts.svelte";
 import { usepackageInsertPos } from "./latex/packages";
+import { mergeDownloads } from "./downloads";
 import type { EditorController } from "./latex/editor";
 import type {
   CompileResult, Diagnostic, EngineStatus, FileNode, FsChange, ProjectInfo, ProjectRefs, ProjectSettings, Progress, Template, TexFlavor, Engine,
-  PdfSpot, AppError, Fix, TextEdit,
+  PdfSpot, AppError, Fix, TextEdit, DownloadProgress,
 } from "./types";
 
 export interface Tab {
@@ -81,7 +82,7 @@ function filePaths(nodes: FileNode[], out = new Set<string>()): Set<string> {
 
 export type CompileStatus =
   | { state: "idle" }
-  | { state: "running"; stage: string; detail: string | null; startedAt: number; firstRun: boolean; lastChangeAt: number }
+  | { state: "running"; stage: string; detail: string | null; startedAt: number; firstRun: boolean; lastChangeAt: number; downloads: DownloadProgress | null }
   | { state: "done"; result: CompileResult };
 
 /** Builds faster than this keep compiling on every autosave (setting "fast"). */
@@ -160,8 +161,9 @@ class Workspace {
   async init() {
     this.#unlisten = await api.onProgress((p: Progress) => {
       if (this.status.state === "running") {
-        const changed = p.stage !== this.status.stage || p.detail !== this.status.detail;
-        this.status = { ...this.status, stage: p.stage, detail: p.detail, lastChangeAt: changed ? performance.now() : this.status.lastChangeAt };
+        const downloads = mergeDownloads(this.status.downloads, p.downloads);
+        const changed = p.stage !== this.status.stage || p.detail !== this.status.detail || downloads?.bytes !== this.status.downloads?.bytes;
+        this.status = { ...this.status, stage: p.stage, detail: p.detail, downloads, lastChangeAt: changed ? performance.now() : this.status.lastChangeAt };
       }
     });
     this.#unlistenFs = await api.onFsChanged((e) => {
@@ -941,7 +943,7 @@ class Workspace {
     await this.saveAll();
     const firstRun = this.engine === "tectonic" && this.engines != null && !this.engines.tectonicCacheReady;
     const t0 = performance.now();
-    this.status = { state: "running", stage: "Starting", detail: null, startedAt: t0, firstRun, lastChangeAt: t0 };
+    this.status = { state: "running", stage: "Starting", detail: null, startedAt: t0, firstRun, lastChangeAt: t0, downloads: null };
     try {
       const result = await api.compile({ root: p.root, mainFile: main, engine: this.engine, flavor: this.flavor });
       if (this.project !== p) return null;

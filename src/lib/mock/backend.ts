@@ -103,9 +103,21 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
   const stages: [string, string | null, number][] = demoTypst ? [["Typesetting", "Typst 0.15.1", 60]] : downloads.length ? [...downloads, ["Typesetting (pass 1)", null, 500], ["Writing PDF", null, 200]] : req.engine === "tectonic"
     ? [["Starting engine", "Tectonic", 80], ["Typesetting (pass 1)", null, 500], ["Processing bibliography", null, 250], ["Typesetting (pass 2)", "because of changed references", 400], ["Writing PDF", null, 200]]
     : [["Starting engine", "latexmk (pdfLaTeX)", 80], ["Typesetting (pass 1)", "pdflatex", 500], ["Processing bibliography", "bibtex", 250], ["Typesetting (pass 2)", "pdflatex", 400]];
+  // Like core/downloads.rs: files and bytes so far, sent with every later step.
+  const sizes: Record<string, number> = { "SHA256SUM": 9_000, "xelatex.fmt": 4_600_000, "article.cls": 21_000, "amsmath.sty": 88_000, "hyperref.sty": 230_000, "biblatex.sty": 410_000 };
+  let dl = null as { files: number; bytes: number | null } | null;
   for (const [stage, detail, ms] of stages) {
-    emit("compile://progress", { stage, detail, elapsedMs: Math.round(performance.now() - start) });
-    await delay(ms);
+    if (stage.startsWith("Downloading packages") && detail) dl = { files: (dl?.files ?? 0) + 1, bytes: dl?.bytes ?? null };
+    emit("compile://progress", { stage, detail, elapsedMs: Math.round(performance.now() - start), downloads: dl });
+    if (dl && detail && sizes[detail]) {
+      // Bytes trickle in while the file downloads.
+      for (let i = 1; i <= 2; i++) {
+        await delay(ms / 3);
+        dl = { ...dl, bytes: (dl.bytes ?? 0) + sizes[detail] / 2 };
+        emit("compile://progress", { stage, detail, elapsedMs: Math.round(performance.now() - start), downloads: dl });
+      }
+    }
+    await delay(dl && detail && sizes[detail] ? ms / 3 : ms);
     if (cancelFlag) {
       return { ok: false, canceled: true, pdfPath: null, diagnostics: [], durationMs: Math.round(performance.now() - start), log: "", engineLabel: "Tectonic", details: emptyDetails };
     }
