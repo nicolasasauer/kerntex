@@ -6,7 +6,7 @@
 
 import { platform } from "./platform.svelte";
 import { api, isTauri, toAppError, type MenuSpec } from "./api";
-import { commands, commandById } from "./commands.svelte";
+import { commands, commandById, isMac } from "./commands.svelte";
 import { settings, recentOthers } from "./settings.svelte";
 import { ws } from "./workspace.svelte";
 import { toast, toastError } from "./toasts.svelte";
@@ -18,14 +18,19 @@ const EDIT_PREFIX = "edit:";
 /** Prefix of the File → Open recent items; the project's root follows. */
 const RECENT_PREFIX = "recent:";
 
+/** The "Show menu bar" setting applies; macOS always shows its app-wide menu bar. */
+function menuBarWanted(): boolean {
+  return isMac || settings.menuBar;
+}
+
 /** True while the native menu bar is on screen, so the toolbar needs no File menu of its own. */
 export function menuBarShown(): boolean {
-  return isTauri && !platform.mobile && settings.menuBar;
+  return isTauri && !platform.mobile && menuBarWanted();
 }
 
 function currentSpec(): MenuSpec {
   return {
-    visible: settings.menuBar,
+    visible: menuBarWanted(),
     commands: commands.map((c) => ({
       id: c.id,
       title: c.title,
