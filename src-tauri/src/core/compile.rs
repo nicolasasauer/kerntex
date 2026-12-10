@@ -1219,30 +1219,34 @@ mod tests {
         assert!(!fixes.iter().any(|f| matches!(f, Fix::AddPackage { package, .. } if package == "fontspec")), "{fixes:?}");
         // The offered switch is to XeTeX (Tectonic); XeTeX through latexmk stands in for it here.
         assert!(matches!(fixes.first(), Some(Fix::UseEngine { engine, .. }) if engine == "tectonic"), "{fixes:?}");
-        let xe = CompileRequest { flavor: TexFlavor::Xelatex, ..latexmk_req(&root) };
-        let res = compile(&xe, &CancelHandle::default(), |_| {}).unwrap();
-        assert!(res
-            .diagnostics
-            .iter()
-            .flat_map(|d| &d.fixes)
-            .any(|f| matches!(f, Fix::AddPackage { package, .. } if package == "fontspec")));
-        project::write_text(
-            &root,
-            "main.tex",
-            "\\documentclass{article}\n\\usepackage{fontspec}\n\\setmainfont{Latin Modern Roman}\n\\begin{document}\nx\n\\end{document}\n",
-        )
-        .unwrap();
-        // The \\setmainfont error is gone and fontspec loads. (Whether the font itself
-        // is installed depends on the machine: TeX Live 2021 on CI may lack it.)
-        let res = compile(&xe, &CancelHandle::default(), |_| {}).unwrap();
-        let errors: Vec<_> = res.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
-        assert!(
-            !errors.iter().any(
-                |d| d.message.contains("setmainfont") && d.message.contains("Undefined") || d.message.contains("requires either XeTeX")
-            ),
-            "{errors:?}"
-        );
-        assert!(res.ok || errors.iter().all(|d| d.message.contains("font")), "{errors:?}");
+        // The second step needs XeLaTeX (CI installs no texlive-xetex).
+        if find_in_path("xelatex").is_some() {
+            let xe = CompileRequest { flavor: TexFlavor::Xelatex, ..latexmk_req(&root) };
+            let res = compile(&xe, &CancelHandle::default(), |_| {}).unwrap();
+            assert!(res
+                .diagnostics
+                .iter()
+                .flat_map(|d| &d.fixes)
+                .any(|f| matches!(f, Fix::AddPackage { package, .. } if package == "fontspec")));
+            project::write_text(
+                &root,
+                "main.tex",
+                "\\documentclass{article}\n\\usepackage{fontspec}\n\\setmainfont{Latin Modern Roman}\n\\begin{document}\nx\n\\end{document}\n",
+            )
+            .unwrap();
+            // The \\setmainfont error is gone and fontspec loads. (Whether the font itself
+            // is installed depends on the machine: TeX Live 2021 on CI may lack it.)
+            let res = compile(&xe, &CancelHandle::default(), |_| {}).unwrap();
+            let errors: Vec<_> = res.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
+            assert!(
+                !errors
+                    .iter()
+                    .any(|d| d.message.contains("setmainfont") && d.message.contains("Undefined")
+                        || d.message.contains("requires either XeTeX")),
+                "{errors:?}"
+            );
+            assert!(res.ok || errors.iter().all(|d| d.message.contains("font")), "{errors:?}");
+        }
 
         // \citep with biblatex: adding natbib would clash with it.
         project::write_text(&root, "refs.bib", "@book{knuth, author={Knuth}, title={TeX}, year={1984}}\n").unwrap();
