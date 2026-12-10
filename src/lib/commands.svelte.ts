@@ -2,6 +2,7 @@
 // shortcuts trigger them, and tooltips show their shortcut.
 
 import { ws } from "./workspace.svelte";
+import { FONT_MAX, FONT_MIN } from "./settingsRules";
 import { git } from "./git.svelte";
 import { settings } from "./settings.svelte";
 import { openUrl, isTauri } from "./api";
@@ -127,8 +128,8 @@ export const commands: Command[] = [
   { id: "toggleCompileOnSave", title: "Toggle compile on save", group: "Preferences", run: () => (settings.compileOnSave = !settings.compileOnSave) },
   { id: "toggleWrap", title: "Toggle line wrapping", group: "Preferences", run: () => (settings.wrap = !settings.wrap) },
   { id: "toggleMenuBar", title: "Toggle menu bar", group: "View", when: () => isTauri, run: () => (settings.menuBar = !settings.menuBar) },
-  { id: "zoomIn", title: "Editor: larger font", group: "View", shortcut: "Mod+=", run: () => (settings.fontSize = Math.min(28, settings.fontSize + 1)) },
-  { id: "zoomOut", title: "Editor: smaller font", group: "View", shortcut: "Mod+-", run: () => (settings.fontSize = Math.max(9, settings.fontSize - 1)) },
+  { id: "zoomIn", title: "Editor: larger font", group: "View", shortcut: "Mod+=", run: () => (settings.fontSize = Math.min(FONT_MAX, settings.fontSize + 1)) },
+  { id: "zoomOut", title: "Editor: smaller font", group: "View", shortcut: "Mod+-", run: () => (settings.fontSize = Math.max(FONT_MIN, settings.fontSize - 1)) },
   { id: "docs", title: "LaTeX help on CTAN", group: "Help", run: () => openUrl("https://www.ctan.org/") },
   { id: "github", title: "KernTeX on GitHub", group: "Help", run: () => openUrl(LINKS.repo) },
   { id: "about", title: "About KernTeX", group: "Help", run: () => (ui.about = true) },

@@ -1198,6 +1198,52 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    /// The quick fixes for a command whose package is missing must make the
+    /// document compile, not add a package that breaks it.
+    #[test]
+    fn latexmk_missing_package_fixes_lead_to_a_good_build() {
+        if find_in_path("latexmk").is_none() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("kerntex-fixes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // \setmainfont under pdfLaTeX: switching to XeLaTeX first, then adding fontspec.
+        project::write_text(
+            &root,
+            "main.tex",
+            "\\documentclass{article}\n\\setmainfont{Latin Modern Roman}\n\\begin{document}\nx\n\\end{document}\n",
+        )
+        .unwrap();
+        let res = compile(&latexmk_req(&root), &CancelHandle::default(), |_| {}).unwrap();
+        let fixes: Vec<_> = res.diagnostics.iter().flat_map(|d| d.fixes.clone()).collect();
+        assert!(!fixes.iter().any(|f| matches!(f, Fix::AddPackage { package, .. } if package == "fontspec")), "{fixes:?}");
+        // The offered switch is to XeTeX (Tectonic); XeTeX through latexmk stands in for it here.
+        assert!(matches!(fixes.first(), Some(Fix::UseEngine { engine, .. }) if engine == "tectonic"), "{fixes:?}");
+        let xe = CompileRequest { flavor: TexFlavor::Xelatex, ..latexmk_req(&root) };
+        let res = compile(&xe, &CancelHandle::default(), |_| {}).unwrap();
+        assert!(res
+            .diagnostics
+            .iter()
+            .flat_map(|d| &d.fixes)
+            .any(|f| matches!(f, Fix::AddPackage { package, .. } if package == "fontspec")));
+        project::write_text(
+            &root,
+            "main.tex",
+            "\\documentclass{article}\n\\usepackage{fontspec}\n\\setmainfont{Latin Modern Roman}\n\\begin{document}\nx\n\\end{document}\n",
+        )
+        .unwrap();
+        assert!(compile(&xe, &CancelHandle::default(), |_| {}).unwrap().ok);
+
+        // \citep with biblatex: adding natbib would clash with it.
+        project::write_text(&root, "refs.bib", "@book{knuth, author={Knuth}, title={TeX}, year={1984}}\n").unwrap();
+        project::write_text(&root, "main.tex", "\\documentclass{article}\n\\usepackage{biblatex}\n\\addbibresource{refs.bib}\n\\begin{document}\n\\citep{knuth}\n\\end{document}\n").unwrap();
+        let res = compile(&latexmk_req(&root), &CancelHandle::default(), |_| {}).unwrap();
+        let err = res.diagnostics.iter().find(|d| d.message.contains("\\citep")).unwrap_or_else(|| panic!("{:?}", res.diagnostics));
+        assert!(err.fixes.is_empty(), "{:?}", err.fixes);
+        assert!(err.hint.as_deref().unwrap_or_default().contains("[natbib]{biblatex}"), "{:?}", err.hint);
+        std::fs::remove_dir_all(root).ok();
+    }
+
     /// A long-running stand-in for an engine, with its output piped like one.
     fn busy_child() -> EngineChild {
         #[cfg(unix)]

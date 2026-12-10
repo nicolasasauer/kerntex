@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FONT_MIN, FONT_MAX } from "../lib/settingsRules";
   import Modal from "./Modal.svelte";
   import { settings } from "../lib/settings.svelte";
   import { ui } from "../lib/commands.svelte";
@@ -69,7 +70,7 @@
       <div class="row">
         <label for="fs">Editor font size</label>
         <div class="num">
-          <input id="fs" type="range" min="10" max="24" bind:value={settings.fontSize} />
+          <input id="fs" type="range" min={FONT_MIN} max={FONT_MAX} bind:value={settings.fontSize} />
           <span>{settings.fontSize}px</span>
         </div>
       </div>

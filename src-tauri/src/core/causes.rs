@@ -731,6 +731,22 @@ fn explain_error(
     }
     let name = &cs[1..];
     if let Some((_, pkg)) = COMMAND_PACKAGES.iter().find(|(c, _)| *c == name) {
+        // Adding these would make it worse: natbib clashes with biblatex, and
+        // fontspec stops pdfTeX ("requires either XeTeX or LuaTeX").
+        if *pkg == "natbib" && sources.loads_package("biblatex") {
+            d.hint = Some(format!(
+                "{cs} comes from natbib, which can't be loaded together with biblatex. Load biblatex with its natbib option (\\usepackage[natbib]{{biblatex}}), or use biblatex's own \\parencite and \\textcite."
+            ));
+            return;
+        }
+        if *pkg == "fontspec" && build.engine == TexEngine::PdfTex {
+            d.hint = Some(format!(
+                "{cs} comes from fontspec, which only works with XeLaTeX or LuaLaTeX; this project is compiled with pdfLaTeX ({}). Compile with XeLaTeX, then add \\usepackage{{fontspec}}.",
+                build.engine_label
+            ));
+            d.fixes = vec![use_engine(TexEngine::XeTex)];
+            return;
+        }
         if sources.loads_package(pkg) {
             d.hint = Some(format!(
                 "{cs} comes from the package {pkg}, which is loaded, but not before this line, or with options that leave {cs} out. Check where and how {pkg} is loaded, and the spelling of {cs}."

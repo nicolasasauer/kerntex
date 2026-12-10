@@ -6,11 +6,12 @@ A systematic test pass over KernTeX 0.5.1 (`main` at `adbd661`). For each featur
 
 | Layer | Where | Result |
 | --- | --- | --- |
-| Rust unit and end-to-end tests (`cargo test --workspace`) | Ubuntu 24.04, TeX Live 2023 (latexmk 4.83, pdfTeX, XeTeX, LuaTeX, BibTeX, biber, minted 2.9 + Pygments), git 2.43 | 245 passed, 2 ignored (as before) — including the latexmk end-to-end tests, which used to be skipped in this environment |
-| Script and frontend-module tests (`npm run test:scripts`) | Node 22 | 45 passed |
-| New: Playwright against the browser mock (`npm run test:e2e`, `tests/e2e/`) | Chromium | 6 passed |
+| Rust unit and end-to-end tests (`cargo test --workspace`) | Ubuntu 24.04, TeX Live 2023 (latexmk 4.83, pdfTeX, XeTeX, LuaTeX, BibTeX, biber, minted 2.9 + Pygments), git 2.43 | 249 passed, 2 ignored (as before) — including the latexmk end-to-end tests, which used to be skipped in this environment |
+| Script and frontend-module tests (`npm run test:scripts`) | Node 22 | 54 passed |
+| New: Playwright against the browser mock (`npm run test:e2e`, `tests/e2e/`) | Chromium | 7 passed |
 | `npm run check`, `npm run build`, `cargo fmt --check`, `cargo clippy -D warnings` | | clean |
-| One-off probes (not committed): 600-page document with 200 `\input` files, Typst package import without network, BibTeX/biber/minted/listings through the real pipeline | | see below |
+| One-off probes (not committed): 600-page document with 200 `\input` files, Typst package import without network, BibTeX/biber/minted/listings through the real pipeline, a real full disk (64 KB tmpfs), an exploratory UI tour in both themes | | see below |
+| Three read-only audits with real reproductions: security (OWASP Top 10 and the MCP/LLM-agent risks: prompt injection, confused deputy, excessive agency), Git edge cases, and "does each quick fix really fix" | | findings below |
 
 **Not possible here:** the real Tectonic. This environment's network blocks `github.com` release downloads and Tectonic's bundle server (`relay.fullyjustified.net`), and `packages.typst.org`. The blocked Typst package server was used as the "no network on the first compile" test (see *Compiling*). Tectonic's own first-run download, its sandbox on Windows and the Tectonic end-to-end tests must be run where `KERNTEX_TECTONIC` can be set (the CI runners do this).
 
@@ -46,6 +47,17 @@ Each has a test that failed on the old code and passes now (✔ = run against th
 | 24 | Git | ***Commit & Push* on a detached HEAD** committed first and then failed — a commit on no branch, easy to lose. | Stops before committing with an explanation (plain *Commit* still works). | manual (the mock has no detached HEAD) |
 | 25 | Store | The **rating prompt could appear twice on the same day** (the second needed only 5 more builds, not 3 more days). | A second prompt needs three new days of use. | `scripts/rating.test.mjs` ✔ |
 | 26 | Crash reports | The crash-report issue URL was cut at 5000 *characters* before encoding; backtraces (spaces, `/`, `:`, newlines) triple when encoded, so the URL was often > 10 KB and GitHub's “new issue” page failed. | Cut by encoded length (≤ 6500). | `scripts/url-text.test.mjs` ✔ |
+| 27 | **Security** | **A project folder laid out like a bare Git repository** (`HEAD`, `objects/`, `refs/`, a `config` with `core.fsmonitor = <command>`) ran that command as soon as the Git panel read the status, i.e. on opening a downloaded or unzipped project. An AI agent could create those files too. | Every Git call runs with `-c safe.bareRepository=explicit`: such a folder is just “not a repository”. | `git::a_planted_bare_repository_runs_nothing` (reproduced with git 2.43 first) |
+| 28 | **Security** | **An MCP agent could run any program**: it could write `latexmkrc`, and latexmk runs that file as Perl on every compile, shell escape or not. Then it only had to call `compile`. `docs/mcp.md` promised “no shell”. | Agents can't create or edit `latexmkrc` / `.latexmkrc` (any case, any spelling of the path). | `mcp::tests::agents_cant_write_latexmk_configuration` ✔ |
+| 29 | **Security** | **A downloaded project with a `latexmkrc`** switched to latexmk by itself and ran that file on the first compile without asking. | Asked once per project (“Run the latexmkrc of …?”), remembered on this computer like the shell-escape permission. A refusal holds until the project is reopened, so autosave doesn't ask again and again. | e2e *a project's latexmkrc runs only after the user allowed it* |
+| 30 | Security | Zotero picks went into `\cite[…][…]{…}` unescaped: a key like `x}\input{/etc/passwd}\cite{y` (from a hostile program on Zotero's local port, or an Extra field) became code in the document. | Keys lose characters no BibTeX key has (`{}\,%#~`, spaces); notes lose `\{}%#`, a `]` is brace-protected. | `scripts/zotero-cite.test.mjs` ✔ |
+| 31 | Security | The Git login store (Android) was written with the default permissions and only then `chmod 600`. | Created with mode 600 from the first byte. | `git::saved_logins_are_private_from_the_start` |
+| 32 | Quick fixes | **“Add \usepackage{…}” broke the preamble** when the last `\usepackage` spans several lines (`\usepackage[colorlinks=true,⏎ linkcolor=blue]{hyperref}`): the new line landed inside the option list, 1 error became 6. | Inserted after the end of the whole command (brackets matched, comments skipped). | `scripts/usepackage-pos.test.mjs` ✔ |
+| 33 | Quick fixes | **In files with Windows line endings, every fix that removes a line was refused** with “The file changed since the last build — compile again”, which offered the same fix again. Hit e.g. *Remove \usepackage{inputenc}* in Overleaf templates on Windows. | Edits are compared without `\r`. `applyEdits` moved to `src/lib/textEdits.ts`. Overlapping edits are now refused too. | `scripts/text-edits.test.mjs` ✔ |
+| 34 | Quick fixes | `\citep` with **biblatex** loaded offered *Add \usepackage{natbib}*, which clashes with biblatex (4 new errors). `\setmainfont` under **pdfLaTeX** offered *Add \usepackage{fontspec}*, which stops pdfTeX outright. | natbib: a hint to use `\usepackage[natbib]{biblatex}` or `\parencite`, and no harmful fix. fontspec: the engine switch first. | `compile::latexmk_missing_package_fixes_lead_to_a_good_build` (applies the fixes step by step until the build is clean) |
+| 35 | Settings | Stored settings were merged without checks: `recent: null` threw on every project open; an autosave delay of `0`, negative or `"abc"` autosaved and compiled on every keystroke; an unknown engine went straight to the compiler. | Each stored value must match its default's type or allowed choices, and numbers are clamped (`src/lib/settingsRules.ts`). | `scripts/settings.test.mjs` |
+| 36 | Settings | The font-size slider allowed 10–24, but the zoom shortcuts went 9–28 (slider stuck at 24 while showing “28px”). | One shared range, 9–28. | covered by `settings.test.mjs` (clamping) |
+| 37 | Messages | “Exported 1 files”. | Singular. | — |
 
 ## Tested and passed
 
@@ -70,6 +82,11 @@ Each has a test that failed on the old code and passes now (✔ = run against th
 - **No network on the first Typst compile**: error after 0.3 s at the `#import` line, source *Typst*, hint “check … that you're online”.
 - Compile spam and cancel at start-up: see bugs 5 and 6.
 
+### Robustness probes
+- **Disk full** (a real 64 KB file system): saving says “Couldn't save “main.tex”: No space left on device” with a hint, the file on disk keeps its old content, no temp file is left behind, and a small new file can still be created.
+- **Exploratory tour** of the UI (browser mock, light and dark): no console errors; all 46 commands in the palette; every visible button, link and field has an accessible name.
+- **Typing in a 5,000-line file**: median 16 ms per key press until the next frame, p95 30 ms (DESIGN.md target: no noticeable latency).
+
 ### Git
 Checked with real repositories: unborn branch, no remote/no upstream, non-ASCII/emoji/quoted paths (`-z` + `quotepath=false`), renames, DU/UD/DD and binary conflicts, CRLF in conflict markers, history size (only `log -1`), git missing (install screen), MERGE_HEAD from a subfolder. Plus bugs 17–24.
 
@@ -88,6 +105,10 @@ Path escapes (`..`, absolute, UNC, symlinks) refused for every tool after bug 11
 | Crash reports | A panic that is caught (inside a blocking task) is reported as a crash at the next start (“closed unexpectedly”) although the app kept running. | Needs a design for “recovered” reports. |
 | Settings | Settings keys a newer version adds are dropped when this version saves the file. | Harmless today (settings version 1); keep in mind for the first new key. |
 | File watcher | It watches `.git` and `node_modules` too (notify can't exclude folders): a huge repository can hit Linux's inotify limit. KernTeX then warns and still checks on save. | Acceptable; the warning is clear. |
+| MCP on Windows | The named pipe `kerntex-mcp-<user>` has a predictable name in a namespace all users share: another local user could create it first, while KernTeX isn't running, and pose as KernTeX to the user's AI agent. | Needs a Windows machine to fix and test (an owner-only DACL, and the proxy checking the server's user). In the checklist. |
+| Shell escape / latexmkrc permissions | Both are remembered per project *path*: a different, untrusted project unpacked to the same path would inherit them. Renaming or moving a trusted project loses them (the safe direction). Settings has no switch yet to withdraw the latexmkrc permission. | A per-project ID in `.kerntex/` would be better; a small settings change for the Settings owner. |
+| Git remote URLs with a token | `https://user:token@…` is shown as is in the Git panel (tooltip and edit field), and Git's error text isn't redacted. | Redacting the shown URL needs the edit field to keep the real one; left for the Git panel. |
+| Quick fixes | For XeTeX, the engine switch always offers Tectonic, also to latexmk users. | That is deliberate (an existing test asserts it); noted in case latexmk (XeLaTeX) is wanted. |
 | Two windows / two app instances on one project | Saves are protected by the on-disk fingerprint (conflict instead of overwrite), but two instances compiling at the same time write into the same `.kerntex/out/` — builds only take turns within one instance. | A lock file per output folder would fix it; rare. See checklist. |
 | Android | Only the shared Rust core (FFI crate tests) ran here; the Android app itself wasn't run. | No emulator in this environment. |
 
@@ -96,6 +117,7 @@ Path escapes (`..`, absolute, UNC, symlinks) refused for every tool after bug 11
 Use a test project `C:\Users\<you>\Documents\QA Ärger 📄\thesis` (Windows) or `~/Documents/QA Ärger 📄/thesis` (macOS) with `main.tex`, `chapters/intro.tex`, `refs.bib`, an image.
 
 ### Windows (10 and 11, x64; ARM64 if PR #105 is merged)
+0. **From issue #3, still open**: the first-run notice and the offline hint (network off); *Stop* during a latexmk build really ends `pdflatex.exe`/`biber.exe` (process-tree kill with `taskkill /T` is still untested on Windows); drag files from Explorer at 125 % and 150 % display scaling, so they land in the folder under the pointer; the SmartScreen warning matches the README; “reduce motion” turns animations off.
 1. **Installer (MSI/NSIS)**: install without admin rights; the start-menu entry starts KernTeX in under 1 s; uninstall removes the app but keeps `%APPDATA%\…\settings` only if documented.
 2. **Store build (MSIX)**: install from the Store (or `Add-AppxPackage` on the release MSIX); first compile downloads the Tectonic bundle with progress; the rating prompt appears only after 5 good builds on 3 different days, and never twice in one day (bug 25); *Rate KernTeX* opens the Store review page.
 3. **MAX_PATH**: create `C:\…\a\very\long\nested\folder\…` so that `.kerntex\out\chapters\<name>.aux` exceeds 260 characters; open, edit, save, compile (Tectonic and latexmk), export ZIP, Git commit. Expected: works, or a clear error naming the path — never a silent failure.
@@ -106,7 +128,9 @@ Use a test project `C:\Users\<you>\Documents\QA Ärger 📄\thesis` (Windows) or
 8. **Compile spam** (bugs 5–6): hold Ctrl+S for 3 s in a document that takes ~2 s to build: Task Manager shows at most one `tectonic.exe`/`pdflatex.exe` at a time; press *Stop* right after *Compile*: the build stops.
 9. **Paths with umlauts and emoji**: compile, click an error (jumps to the line), SyncTeX both ways, Git commit/push.
 10. **Git for Windows sign-in**: push to a private HTTPS repo without stored credentials: the KernTeX sign-in dialog appears (not a console window); wrong password → clear error.
-11. **CRLF**: a repo with `core.autocrlf=true`: open, edit one line, save: `git diff` shows one changed line.
+11. **CRLF**: a repo with `core.autocrlf=true`: open, edit one line, save: `git diff` shows one changed line. Then a document with `\usepackage[utf8]{inputenc}` compiled with Tectonic: *Remove \usepackage{inputenc}* works (bug 33).
+12. **MCP named pipe** (open bug): with KernTeX closed, a second Windows user starts a fake server on `\\.\pipe\kerntex-mcp-<first user>`; then the first user's agent connects. Record whether it reaches the fake server.
+13. **latexmkrc** (bug 29): open a project with a `latexmkrc` that writes a marker file; the first compile asks first; *Don't compile* writes nothing.
 
 ### macOS (Apple Silicon and Intel)
 1. **DMG**: drag to Applications; first start (unsigned: right-click → Open); start-up under 1 s afterwards.
