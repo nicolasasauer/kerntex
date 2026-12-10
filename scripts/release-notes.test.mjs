@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { applyListingDetails, applyReleaseNotes, listingDetails, notesFromSubjects, toStoreText, whatsNewSection } from "./release-notes.mjs";
+import { applyListingDetails, applyListingTexts, applyReleaseNotes, listingDetails, listingProblems, listingTexts, notesFromSubjects, toStoreText, whatsNewSection } from "./release-notes.mjs";
 
 test("commit subjects become bullets without merges, version bumps or duplicates", () => {
   const notes = notesFromSubjects([
@@ -103,4 +103,46 @@ test("search terms go to the matching language, notes to the submission", () => 
   assert.deepEqual(submission.listings["de-de"].baseListing.keywords, ["LaTeX Editor"]);
   assert.deepEqual(submission.listings["fr-fr"].baseListing.keywords, ["LaTeX"]);
   assert.equal(submission.notesForCertification, "Test it.");
+});
+
+test("listing texts come from docs/store-listing.md and fit the Store's limits", () => {
+  const texts = listingTexts(readFileSync(new URL("../docs/store-listing.md", import.meta.url), "utf8"));
+  assert.deepEqual(listingProblems(texts), []);
+  for (const t of [texts.en, texts.de]) {
+    assert.match(t.shortTitle, /Typst/);
+    assert.match(t.shortDescription, /Typst/);
+    assert.match(t.description, /^KernTeX /);
+    assert.ok(!/\*\*|^>/m.test(t.description), "no markdown left");
+    assert.ok(t.description.includes("\n\n"), "paragraphs kept");
+    assert.ok(t.features.length >= 15 && t.features.length <= 20);
+    assert.ok(!t.features.some((f) => /^\d+\./.test(f)));
+    assert.equal(Object.keys(t.captions).length, 9);
+  }
+  assert.equal(texts.en.captions["9-typst.png"], "Or write in Typst: simpler markup, compiled in milliseconds");
+  assert.equal(texts.de.captions["1-editor-light.png"], "Dateibaum, Editor und Live-PDF nebeneinander");
+  // "Description" is not "Short description".
+  assert.notEqual(texts.en.description, texts.en.shortDescription);
+});
+
+test("listing texts go to the matching language; captions by file name, else in order", () => {
+  const shot = (fileName) => ({ fileName, fileStatus: "Uploaded", imageType: "Screenshot", description: "" });
+  const submission = {
+    listings: {
+      "en-us": { baseListing: { description: "old", images: [shot("x/2-dark.png"), shot("x/1-light.png"), { imageType: "Icon", fileName: "1-light.png" }] } },
+      "de-de": { baseListing: { description: "alt", images: [shot("a.png"), shot("b.png")] } },
+      "fr-fr": { baseListing: { description: "vieux" } },
+    },
+  };
+  const t = (d, captions) => ({ shortTitle: "T", shortDescription: "S", description: d, features: ["F1", "F2"], captions });
+  const changed = applyListingTexts(submission, {
+    en: t("New", { "1-light.png": "Light", "2-dark.png": "Dark" }),
+    de: t("Neu", { "1-light.png": "Hell", "2-dark.png": "Dunkel" }),
+  });
+  assert.deepEqual(Object.keys(changed), ["en-us", "de-de"]);
+  const en = submission.listings["en-us"].baseListing;
+  assert.equal(en.description, "New");
+  assert.deepEqual(en.features, ["F1", "F2"]);
+  assert.deepEqual(en.images.map((i) => i.description), ["Dark", "Light", undefined]);
+  assert.deepEqual(submission.listings["de-de"].baseListing.images.map((i) => i.description), ["Hell", "Dunkel"]);
+  assert.equal(submission.listings["fr-fr"].baseListing.description, "vieux");
 });
