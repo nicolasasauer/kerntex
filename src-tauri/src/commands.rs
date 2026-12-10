@@ -23,7 +23,6 @@ use crate::core::zotero;
 use crate::core::zotero_library::{Found, Wanted};
 use crate::core::zotero_web;
 use crate::mcp::{self, Hub};
-#[cfg(desktop)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
