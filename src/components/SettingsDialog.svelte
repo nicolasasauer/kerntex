@@ -1,7 +1,7 @@
 <script lang="ts">
   import Modal from "./Modal.svelte";
   import { settings } from "../lib/settings.svelte";
-  import { ui } from "../lib/commands.svelte";
+  import { ui, isMac, fmt } from "../lib/commands.svelte";
   import { ws } from "../lib/workspace.svelte";
   import type { Engine, ProjectSettings, TexFlavor } from "../lib/types";
   import { APP_VERSION } from "../lib/about";
@@ -89,9 +89,9 @@
         <label for="spell">Check spelling <small>German and English, in LaTeX files</small></label>
         <input id="spell" type="checkbox" class="switch" bind:checked={settings.spellcheck} />
       </div>
-      {#if isTauri && !platform.mobile}
+      {#if isTauri && !platform.mobile && !isMac}
         <div class="row">
-          <label for="menubar">Show menu bar <small>File, Edit, View … — every action is also in the command palette (Ctrl+K)</small></label>
+          <label for="menubar">Show menu bar <small>File, Edit, View … — every action is also in the command palette ({fmt("Mod+K")})</small></label>
           <input id="menubar" type="checkbox" class="switch" bind:checked={settings.menuBar} />
         </div>
       {/if}
