@@ -1,6 +1,6 @@
 name: Microsoft Store
 
-# Submits the MSIX of a published GitHub release to Partner Center.
+# Submits the MSIX bundle (x64 + arm64) of a published GitHub release to Partner Center.
 # Runs when you publish the draft release that release.yml created, or by hand.
 # Setup (one time) is described in docs/microsoft-store.md → "Automatic submission".
 on:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag whose .msix to submit (e.g. v0.1.8)"
+        description: "Release tag whose .msixbundle (or, for older releases, .msix) to submit (e.g. v0.1.8)"
         required: true
       commit:
         description: "Submit for certification (off = upload only, review the draft in Partner Center)"
@@ -57,21 +57,27 @@ jobs:
             exit 1
           fi
 
-      - name: Download the MSIX from the release
+      # The .msixbundle holds the x64 and the arm64 package, so the Store offers both.
+      - name: Download the MSIX bundle from the release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # A release published straight from the GitHub UI starts this before release.yml
-        # has built the MSIX, so wait for it (up to an hour).
+        # has built the bundle, so wait for it (up to an hour). Releases made before the
+        # bundle existed only have the x64 .msix: that is submitted then, with a warning.
         run: |
           mkdir msix
           for i in $(seq 1 60); do
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.msix' --dir msix --clobber 2>/dev/null && break
-            echo "No .msix on $TAG yet, waiting… ($i/60)"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.msixbundle' --dir msix --clobber 2>/dev/null && break
+            echo "No .msixbundle on $TAG yet, waiting… ($i/60)"
             sleep 60
           done
+          if ! ls msix/*.msixbundle >/dev/null 2>&1; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_x64.msix' --dir msix --clobber 2>/dev/null || true
+            echo "::warning::No .msixbundle on release $TAG; submitting the x64 .msix only (no ARM64 package)."
+          fi
           ls -l msix
-          [ "$(ls msix/*.msix | wc -l)" -eq 1 ] || { echo "::error::Expected exactly one .msix on release $TAG"; exit 1; }
+          [ "$(ls msix | wc -l)" -eq 1 ] || { echo "::error::Expected exactly one .msixbundle (or x64 .msix) on release $TAG"; exit 1; }
 
       - uses: microsoft/setup-msstore-cli@v1
 
@@ -88,9 +94,12 @@ jobs:
         shell: pwsh
         env:
           PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+        # The bundle carries every architecture, so it replaces all packages of the last
+        # submission (e.g. the x64-only .msix); --replacePackages needs msstore CLI 0.4.5+.
         run: |
-          $msix = (Get-ChildItem msix/*.msix).FullName
-          msstore publish $msix --appId $env:PRODUCT_ID --noCommit
+          $package = (Get-ChildItem msix/*).FullName
+          $replace = if ($package -like '*.msixbundle') { @('--replacePackages') } else { @() }
+          msstore publish $package --appId $env:PRODUCT_ID --noCommit @replace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: What's new, then submit
@@ -108,4 +117,4 @@ jobs:
           flag=""
           [ "$COMMIT" = "true" ] && flag="--commit"
           node scripts/release-notes.mjs store "$TAG" $flag
-          echo "Submitted the .msix of $TAG (commit: $COMMIT)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Submitted $(ls msix) of $TAG (commit: $COMMIT)" >> "$GITHUB_STEP_SUMMARY"

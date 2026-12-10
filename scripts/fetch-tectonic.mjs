@@ -31,6 +31,10 @@ export function hostTriple() {
 export function tectonicTargets(triple) {
   // Prefer the statically linked musl build on Linux: it runs on any distro.
   if (triple.endsWith("-unknown-linux-gnu")) return [triple.replace("-gnu", "-musl"), triple];
+  // Stable Tectonic releases have no Windows-on-ARM build yet (only the "continuous"
+  // pre-release does). Windows 11 on ARM runs x64 programs under emulation, so the
+  // ARM64 app ships the x64 engine until a native one is released.
+  if (triple === "aarch64-pc-windows-msvc") return [triple, "x86_64-pc-windows-msvc"];
   return [triple];
 }
 

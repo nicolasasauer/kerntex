@@ -1,6 +1,8 @@
 # Publishing to the Microsoft Store
 
-The release workflow builds an **MSIX package** (`KernTeX_<version>_x64.msix`) next to the `.exe`/`.msi` installers and attaches it to the GitHub release. That package is what you upload to Partner Center.
+The release workflow builds **MSIX packages** for x64 and ARM64 (`KernTeX_<version>_x64.msix`, `KernTeX_<version>_arm64.msix`) next to the `.exe`/`.msi` installers, bundles them into `KernTeX_<version>_x64_arm64.msixbundle` and attaches everything to the GitHub release. The bundle is what goes to Partner Center.
+
+> Tectonic has no stable ARM64 Windows build yet, so the ARM64 package ships the x64 `tectonic.exe`; Windows 11 on ARM runs it emulated, Windows 10 on ARM can't (Typst still works there). `scripts/fetch-tectonic.mjs` switches to a native build once a stable release has one.
 
 ## Signing
 
@@ -35,7 +37,7 @@ By hand:
 
 ## Automatic submission (CD)
 
-Once the **first** submission has gone through by hand (Partner Center needs the listing, age rating and pricing once), `.github/workflows/store.yml` takes over step 3: when you **publish** the draft release, it downloads the `.msix` from that release and submits it to the Store with the [Microsoft Store Developer CLI](https://learn.microsoft.com/windows/apps/publish/msstore-dev-cli/overview). Listing texts and screenshots are kept from the previous submission.
+Once the **first** submission has gone through by hand (Partner Center needs the listing, age rating and pricing once), `.github/workflows/store.yml` takes over step 3: when you **publish** the draft release, it downloads the `.msixbundle` (older releases: the x64 `.msix`) from that release and submits it to the Store with the [Microsoft Store Developer CLI](https://learn.microsoft.com/windows/apps/publish/msstore-dev-cli/overview). Listing texts and screenshots are kept from the previous submission.
 
 One-time setup:
 
