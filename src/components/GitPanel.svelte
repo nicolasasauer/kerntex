@@ -187,7 +187,7 @@
       {#if !st.remote || editingRemote}
         <form class="card" onsubmit={saveRemote}>
           <p class="card-title"><Link size={14} />{st.remote ? "Change remote" : "Connect to GitHub, GitLab or Overleaf"}</p>
-          <p class="muted small">Paste the repository URL, e.g. of a new, empty GitHub repository or your Overleaf Git URL (Overleaf: Menu → Git).{#if !st.remote && st.hasCommits} Your commits are uploaded right after saving.{/if}</p>
+          <p class="muted small">Paste the repository URL, e.g. of a new, empty GitHub repository or your Overleaf Git URL (Overleaf: Menu → Git).{#if !st.remote && st.hasCommits}{" "}Your commits are uploaded right after saving.{/if}</p>
           <!-- svelte-ignore a11y_autofocus -->
           <input class="input" placeholder="https://github.com/you/thesis.git" bind:value={remoteUrl} autofocus={editingRemote} spellcheck="false" aria-label="Remote URL" />
           <div class="row">

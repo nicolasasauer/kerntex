@@ -792,11 +792,16 @@ impl KernTexServer {
                 let mut hits = Vec::new();
                 let mut searched = 0;
                 let mut truncated = false;
+                let real_root = root.canonicalize().ok();
                 for f in files {
                     let text = match buffers.get(&f.path) {
                         Some(t) => t.clone(),
                         None => {
                             let Ok(abs) = project::resolve(&root, &f.path) else { continue };
+                            // Like `read_file`: a link that leads out of the project isn't read.
+                            if !real_root.as_ref().is_some_and(|r| abs.canonicalize().is_ok_and(|real| real.starts_with(r))) {
+                                continue;
+                            }
                             if std::fs::metadata(&abs).map(|m| m.len() > MAX_SEARCH_FILE_BYTES).unwrap_or(true) {
                                 continue;
                             }
@@ -1190,6 +1195,13 @@ fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, P
     let first = rel.split('/').next().unwrap_or_default();
     if writes && (first.eq_ignore_ascii_case(".git") || first.eq_ignore_ascii_case(BUILD_DIR)) {
         return Err(format!("{rel} is in a folder KernTeX manages ({first}); it can't be changed by an agent."));
+    }
+    // latexmk runs these as Perl on every compile, with or without shell escape.
+    let name = rel.rsplit('/').next().unwrap_or_default();
+    if writes && (name.eq_ignore_ascii_case("latexmkrc") || name.eq_ignore_ascii_case(".latexmkrc")) {
+        return Err(format!(
+            "{rel} is latexmk's configuration, which latexmk runs as a program on every compile, so agents can't change it. Ask the user to edit it in KernTeX."
+        ));
     }
     // Symlinks must not lead out of the project.
     if let (Ok(root), Some(existing)) = (project.root.canonicalize(), abs.ancestors().find(|p| p.exists())) {

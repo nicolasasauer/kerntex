@@ -1,5 +1,6 @@
 // App-wide preferences, persisted in localStorage (per machine).
 import type { Engine, TexFlavor } from "./types";
+import { mergeStored } from "./settingsRules";
 
 export type ThemePref = "system" | "light" | "dark";
 export type AutoCompile = "always" | "fast" | "off";
@@ -45,6 +46,9 @@ const defaults = {
    *  latexmk (`-shell-escape`). Kept on this computer, not in the project, so a
    *  downloaded project can't allow it for itself. */
   shellEscapeProjects: [] as string[],
+  /** Project folders whose latexmkrc the user trusts. latexmk runs that file as a
+   *  program on every compile, so a downloaded project can't vouch for itself. */
+  latexmkrcProjects: [] as string[],
   /** Native menu bar (File / Edit / View …) in the desktop app. */
   menuBar: true,
   /** Document outline: also list figures and tables (with their captions). */
@@ -65,8 +69,7 @@ function load(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
-      return { ...defaults, ...parsed, layout: { ...defaults.layout, ...(parsed.layout ?? {}) } };
+      return mergeStored(defaults, JSON.parse(raw));
     }
   } catch {
     /* private mode or corrupt: use defaults */

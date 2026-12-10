@@ -395,17 +395,62 @@ pub(crate) fn binary_kind(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// Atomic write: temp file + rename, so a crash never leaves a half-written file.
+///
+/// - Each write has its own temp file, so two saves of the same file at once
+///   (autosave and Ctrl+S) can't rename each other's half-written temp file.
+/// - A temp file that couldn't be written completely (disk full) is removed.
+/// - A symbolic link (e.g. a shared `refs.bib`) stays a link: the file it
+///   points to is written, not replaced by a copy.
+/// - A read-only file is refused instead of silently replaced.
 pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {
-    let abs = resolve(root, rel)?;
+    let mut abs = resolve(root, rel)?;
+    if let Ok(meta) = fs::symlink_metadata(&abs) {
+        if meta.file_type().is_symlink() {
+            if let Ok(target) = fs::canonicalize(&abs) {
+                abs = target;
+            }
+        }
+        if let Ok(meta) = fs::metadata(&abs) {
+            if meta.permissions().readonly() {
+                return Err(AppError::new(ErrorSource::FileSystem, format!("“{rel}” is read-only"))
+                    .detail(abs.display().to_string())
+                    .hint(
+                        "KernTeX didn't save. Make the file writable (file properties or chmod u+w), or save your text under another name.",
+                    ));
+            }
+        }
+    }
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::io("create the folder for", &abs, e))?;
     }
-    let tmp = abs.with_extension(format!("{}.kerntex-tmp", abs.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default()));
-    fs::write(&tmp, content).map_err(|e| AppError::io("save", &abs, e))?;
+    let tmp = temp_path(&abs);
+    if let Err(e) = write_synced(&tmp, content.as_bytes()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(AppError::io("save", &abs, e));
+    }
     fs::rename(&tmp, &abs).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         AppError::io("save", &abs, e)
     })
+}
+
+/// `main.tex` → `main.tex.<pid>-<n>.kerntex-tmp`, unique within this run.
+fn temp_path(abs: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let mut name = abs.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(format!(".{}-{n}.kerntex-tmp", std::process::id()));
+    abs.with_file_name(name)
+}
+
+/// Writes and flushes to the disk, so the rename never exposes an empty
+/// file after a power cut.
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 /// Short fingerprint of a file's content: byte length plus FNV-1a (32 bit).
@@ -464,10 +509,22 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<()> {
     check_new_name(to)?;
     let a = resolve(root, from)?;
     let b = resolve(root, to)?;
-    if b.exists() {
+    if b.exists() && !is_case_change_of(&a, &b) {
         return Err(AppError::io("rename to", &b, std::io::ErrorKind::AlreadyExists.into()));
     }
     fs::rename(&a, &b).map_err(|e| AppError::io("rename", &a, e))
+}
+
+/// `main.tex` → `Main.tex` on a file system that ignores case (Windows,
+/// macOS): `Main.tex` "exists" because it *is* `main.tex`. True only if no
+/// entry with exactly the new name is in the folder (a real clash on Linux).
+fn is_case_change_of(a: &Path, b: &Path) -> bool {
+    let (Some(an), Some(bn)) = (a.file_name(), b.file_name()) else { return false };
+    if a.parent() != b.parent() || an == bn || an.to_string_lossy().to_lowercase() != bn.to_string_lossy().to_lowercase() {
+        return false;
+    }
+    let Some(dir) = b.parent() else { return false };
+    fs::read_dir(dir).map(|entries| !entries.flatten().any(|e| e.file_name() == bn)).unwrap_or(false)
 }
 
 /// Moves to the system trash (recoverable) instead of deleting.
@@ -657,6 +714,76 @@ mod tests {
         write_text(&root, "a.tex", "hällo").unwrap();
         assert_eq!(read_text(&root, "a.tex").unwrap(), "hällo");
         assert!(!root.join("a.tex.kerntex-tmp").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// Two saves of the same file at once (autosave + Ctrl+S held) used to
+    /// share one temp file: one could rename the other's half-written file
+    /// into place, the other then failed.
+    #[test]
+    fn concurrent_writes_never_mix() {
+        let root = tmp();
+        let texts: Vec<String> = (0..8).map(|i| format!("{i}").repeat(200_000)).collect();
+        std::thread::scope(|s| {
+            for t in &texts {
+                let root = &root;
+                s.spawn(move || {
+                    for _ in 0..10 {
+                        write_text(root, "main.tex", t).unwrap();
+                    }
+                });
+            }
+        });
+        let saved = read_text(&root, "main.tex").unwrap();
+        assert!(texts.contains(&saved), "file holds a mix of two saves");
+        let leftovers: Vec<_> = fs::read_dir(&root).unwrap().flatten().filter(|e| e.file_name() != "main.tex").collect();
+        assert!(leftovers.is_empty(), "temp files left: {leftovers:?}");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_symlink_keeps_the_link() {
+        let root = tmp();
+        let shared = tmp();
+        fs::write(shared.join("library.bib"), "@book{a,}").unwrap();
+        std::os::unix::fs::symlink(shared.join("library.bib"), root.join("refs.bib")).unwrap();
+        write_text(&root, "refs.bib", "@book{b,}").unwrap();
+        assert!(fs::symlink_metadata(root.join("refs.bib")).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(shared.join("library.bib")).unwrap(), "@book{b,}");
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(shared).ok();
+    }
+
+    #[test]
+    fn read_only_files_are_not_replaced() {
+        let root = tmp();
+        fs::write(root.join("main.tex"), "old").unwrap();
+        let mut perms = fs::metadata(root.join("main.tex")).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(root.join("main.tex"), perms.clone()).unwrap();
+        let err = write_text(&root, "main.tex", "new").unwrap_err();
+        assert!(err.title.contains("read-only"), "{err:?}");
+        assert_eq!(fs::read_to_string(root.join("main.tex")).unwrap(), "old");
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(root.join("main.tex"), perms).unwrap();
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rename_changes_only_the_case() {
+        let root = tmp();
+        fs::write(root.join("main.tex"), "x").unwrap();
+        rename(&root, "main.tex", "Main.tex").unwrap();
+        let names: Vec<String> = fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec!["Main.tex".to_string()]);
+        // A real clash (case-sensitive file system: both names exist) is still refused.
+        fs::write(root.join("a.tex"), "1").unwrap();
+        if fs::write(root.join("A.tex"), "2").is_ok() && fs::read_dir(&root).unwrap().count() == 3 {
+            assert!(rename(&root, "a.tex", "A.tex").is_err());
+            assert_eq!(fs::read_to_string(root.join("A.tex")).unwrap(), "2");
+        }
         fs::remove_dir_all(root).ok();
     }
 

@@ -203,8 +203,8 @@ pub fn bib_entries(text: &str, file: &str) -> Vec<CiteRef> {
         if key.is_empty() || key.contains(char::is_whitespace) {
             continue;
         }
-        // Fields: look within this entry only (until the next '@' at line start).
-        let entry_end = body.find("\n@").unwrap_or(body.len());
+        // Fields: look within this entry only (up to its closing brace).
+        let entry_end = entry_len(body, &rest[brace..=brace]);
         let entry = &body[..entry_end];
         let title = field(entry, "title").map(|t| clean(&t));
         let authors = field(entry, "author").or_else(|| field(entry, "editor")).map(|a| family_names(&a)).unwrap_or_default();
@@ -214,6 +214,33 @@ pub fn bib_entries(text: &str, file: &str) -> Vec<CiteRef> {
         rest = &body[comma..];
     }
     out
+}
+
+/// Length of an entry's body (after its opening `{` or `(`): up to the
+/// matching closing bracket. Unbalanced (a typo): up to the next `@` at the
+/// start of a line, indented or not.
+fn entry_len(body: &str, open: &str) -> usize {
+    let (open, close) = if open == "(" { (b'(', b')') } else { (b'{', b'}') };
+    let mut depth = 1usize;
+    for (i, &b) in body.as_bytes().iter().enumerate() {
+        if b == open {
+            depth += 1;
+        } else if b == close {
+            depth -= 1;
+            if depth == 0 {
+                return i;
+            }
+        }
+    }
+    body.lines()
+        .scan(0usize, |pos, line| {
+            let start = *pos;
+            *pos += line.len() + 1;
+            Some((start, line))
+        })
+        .skip(1)
+        .find(|(_, line)| line.trim_start().starts_with('@'))
+        .map_or(body.len(), |(start, _)| start)
 }
 
 /// The raw value of a field: `{…}`, `"…"` or a bare word like `1984`.
@@ -362,6 +389,15 @@ mod tests {
         let l = labels("\\section{A}\\label{sec:a}\n% \\label{commented}\n\\label{eq:1} and \\label{eq:2}", "main.tex");
         let names: Vec<_> = l.iter().map(|l| (l.name.as_str(), l.line)).collect();
         assert_eq!(names, vec![("sec:a", 1), ("eq:1", 3), ("eq:2", 3)]);
+    }
+
+    /// Indented entries used to run to the end of the file: `a` got `b`'s year.
+    #[test]
+    fn indented_bib_entries_stay_apart() {
+        let e = bib_entries("  @article{a, title={A}}\n  @book{b, year=2001, title={B}}\n", "refs.bib");
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0].year, None);
+        assert_eq!(e[1].year.as_deref(), Some("2001"));
     }
 
     #[test]

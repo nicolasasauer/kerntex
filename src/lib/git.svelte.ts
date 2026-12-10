@@ -294,6 +294,16 @@ class GitState {
       toast({ kind: "info", source: "Git", title: "Nothing to commit", body: "All changes are already committed." });
       return;
     }
+    if (push && st.remote && !st.branch) {
+      // Detached HEAD: the push would fail after the commit, leaving a commit on no branch.
+      toast({
+        kind: "warning",
+        source: "Git",
+        title: "No branch is checked out",
+        body: "The repository is in “detached HEAD” state, so nothing can be pushed. Check out a branch in a terminal (git switch main), or use Commit only.",
+      }, 10000);
+      return;
+    }
     if (!this.message.trim()) await this.suggest(true);
     const message = this.message.trim();
     if (!message) {

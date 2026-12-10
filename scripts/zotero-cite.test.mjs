@@ -51,3 +51,13 @@ test("Typst: @key with supplement, label() for unusual keys", () => {
 test("missing keys", () => {
   assert.deepEqual(missingKeys([pick("a"), pick("b"), pick("a")], ["b", "c"]), ["a"]);
 });
+
+test("LaTeX: a hostile key or note can't become code in the document", () => {
+  assert.equal(tex([pick("x}\\input{/etc/passwd}\\cite{y")]), "\\cite{xinput/etc/passwdcitey}");
+  assert.equal(tex([pick("a b,c%d")]), "\\cite{abcd}");
+  assert.equal(tex([pick("{}")]), "", "nothing left of the key: nothing inserted");
+  assert.equal(tex([pick("k", { suffix: "]{\\write18{rm -rf ~}}" })]), "\\cite[{]write18rm -rf ~}]{k}");
+  assert.equal(tex([pick("k", { prefix: "see [1]" })]), "\\cite[{see [1]}][]{k}");
+  // Ordinary keys from Better BibTeX stay as they are.
+  assert.equal(tex([pick("Müller_2020:Über-Sicht.v2")]), "\\cite{Müller_2020:Über-Sicht.v2}");
+});
