@@ -17,7 +17,8 @@
     "test:ui": "node --test scripts/ui-stability.mjs",
     "version:set": "node scripts/version.mjs",
     "build:msix": "node scripts/build-msix.mjs",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "test:e2e": "node --test \"tests/e2e/*.test.mjs\""
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.0",

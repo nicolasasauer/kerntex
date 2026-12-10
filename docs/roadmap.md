@@ -9,7 +9,6 @@ What KernTeX doesn't do yet, roughly in order of how much it would help. The arc
 | **SyncTeX** — double-click in the PDF jumps to the source line, Ctrl+click in the source jumps to the PDF | One of the most-used features in Overleaf; finding a spot in a long document is tedious without it. The engine already writes `.synctex.gz`. | v0.2 |
 | **File watcher** — notice files changed outside KernTeX (Git pull, another editor, sync tools) | Today the editor keeps showing the old text until the file is reopened; saving could then overwrite the external change. | v0.2 |
 | **Spell checking** (German / English) | Expected by anyone writing prose; e.g. LTeX / LanguageTool, optional. | v0.2 |
-| **Native menu bar** (File / Edit / View) | Some users (especially on macOS) look there first; today there is a File button in the toolbar, plus the command palette and context menus. | open |
 | **UI translations** | The UI is English; strings should be collected so German and other languages can be added. | open |
 
 ## Later phases
@@ -27,6 +26,7 @@ All tracked as [GitHub issues](https://github.com/nicolasasauer/kerntex/issues),
 
 ## Done since v0.1 planning
 
+- **Native menu bar** (#7): File, Edit, View, Build, Git, AI, Preferences and Help, built from the command palette's registry (`src/lib/commands.svelte.ts` → `core/menu.rs`), so every item runs the same command, shows its shortcut and is greyed out when it doesn't apply (e.g. no project open). On Windows and Linux it is in the window and shown by default; *Settings → Show menu bar* hides it (the toolbar's File button comes back). On macOS it follows the platform: the app menu with *About KernTeX*, *Settings…* (⌘,), Services, Hide and Quit, the system's Edit and Window items, Full Screen in View, and real ⌘ key equivalents. Android has no menu bar.
 - **Download progress on the very first compile**: while Tectonic (or Typst) downloads packages, the toolbar shows how many files and how many megabytes have arrived so far, with a calm indeterminate bar under the status (the count stays while TeX typesets in between, and the bar disappears when the build ends; *Stop* cancels as before). No engine says how many files a document will need, so there is deliberately no percentage. Bytes are measured from the growth of Tectonic's package cache and counted directly for Typst (`core/downloads.rs`).
 - **Calmer auto-compile** (#4): autosave compiles only while builds take under 5 s; longer documents compile on `Ctrl+S` or *Compile*. Setting *Compile on autosave*: only for quick documents / always / never.
 - **Missing packages point at `\usepackage`** (#5): the error jumps to the package name in the `\usepackage` / `\documentclass` line, not the line after it.

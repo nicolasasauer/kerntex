@@ -256,18 +256,18 @@ pub(super) fn missing() -> AppError {
 
 fn read(path: &Path) -> Result<String> {
     let bytes = std::fs::read(path).map_err(|e| AppError::io("read the SyncTeX file", path, e))?;
-    let mut text = String::new();
     let gz = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gz"));
-    if gz {
-        GzDecoder::new(bytes.as_slice()).read_to_string(&mut text).map_err(|e| {
-            AppError::new(ErrorSource::FileSystem, "The SyncTeX file is damaged")
-                .detail(format!("{}: {e}", path.display()))
-                .hint("Compile again to rewrite it.")
-        })?;
-    } else {
-        text = String::from_utf8_lossy(&bytes).into_owned();
+    if !gz {
+        return Ok(String::from_utf8_lossy(&bytes).into_owned());
     }
-    Ok(text)
+    // Bytes, not a String: one file name in a legacy encoding mustn't make the whole file unreadable.
+    let mut raw = Vec::new();
+    GzDecoder::new(bytes.as_slice()).read_to_end(&mut raw).map_err(|e| {
+        AppError::new(ErrorSource::FileSystem, "The SyncTeX file is damaged")
+            .detail(format!("{}: {e}", path.display()))
+            .hint("Compile again to rewrite it.")
+    })?;
+    Ok(String::from_utf8_lossy(&raw).into_owned())
 }
 
 /// Keeps the parsed file of the last lookup, so repeated jumps don't re-read

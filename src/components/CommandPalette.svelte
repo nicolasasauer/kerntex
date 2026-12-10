@@ -21,7 +21,8 @@
   const results = $derived(
     commands
       .filter((c) => !c.when || c.when())
-      .map((c) => ({ c, s: Math.max(score(c.title, query), score(`${c.group} ${c.title}`, query)) }))
+      // Keywords match only as whole substrings, so they find a command without adding fuzzy noise.
+      .map((c) => ({ c, s: Math.max(score(c.title, query), score(`${c.group} ${c.title}`, query), c.keywords && query && c.keywords.toLowerCase().includes(query.toLowerCase()) ? 1.5 : 0) }))
       .filter((r) => r.s > 0)
       .sort((a, b) => b.s - a.s)
       .map((r) => r.c),

@@ -345,9 +345,10 @@ fn convert(world: &KernWorld, d: &SourceDiagnostic) -> Diagnostic {
 }
 
 impl CancelHandle {
+    /// A cancel that arrived while the build was starting still counts: the
+    /// first check in the wait loop sees it.
     fn begin_in_process(&self) {
         self.in_process.store(true, Ordering::SeqCst);
-        self.canceled.store(false, Ordering::SeqCst);
     }
     fn end_in_process(&self) {
         self.in_process.store(false, Ordering::SeqCst);

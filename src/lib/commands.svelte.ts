@@ -2,6 +2,7 @@
 // shortcuts trigger them, and tooltips show their shortcut.
 
 import { ws } from "./workspace.svelte";
+import { FONT_MAX, FONT_MIN } from "./settingsRules";
 import { git } from "./git.svelte";
 import { settings } from "./settings.svelte";
 import { openUrl, isTauri } from "./api";
@@ -46,11 +47,14 @@ export interface Command {
   group: string;
   /** Display form, e.g. "Ctrl+S". `Mod` = Ctrl (Cmd on macOS). */
   shortcut?: string;
+  /** Other words people search for (e.g. "synctex"), matched by the command palette but not shown. */
+  keywords?: string;
   when?: () => boolean;
   run: () => unknown;
 }
 
-const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+/** macOS: ⌘ shortcuts and an app-wide menu bar that can't be hidden. */
+export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const modKey = isMac ? "⌘" : "Ctrl";
 export function fmt(shortcut?: string) {
   return shortcut?.replace("Mod", modKey);
@@ -80,7 +84,7 @@ const desktop = () => !platform.mobile;
 const mobile = () => platform.mobile;
 
 export const commands: Command[] = [
-  { id: "compile", title: "Compile", group: "Build", shortcut: "Mod+Enter", when: hasProject, run: () => ws.compile() },
+  { id: "compile", keywords: "recompile build typeset run", title: "Compile", group: "Build", shortcut: "Mod+Enter", when: hasProject, run: () => ws.compile() },
   { id: "save", title: "Save (and compile)", group: "File", shortcut: "Mod+S", when: hasProject, run: () => ws.save() },
   { id: "cancel", title: "Stop compiling", group: "Build", shortcut: "Escape", when: () => ws.status.state === "running", run: () => ws.cancelCompile() },
   { id: "palette", title: "Command palette", group: "View", shortcut: "Mod+K", run: () => (ui.palette = true) },
@@ -90,7 +94,7 @@ export const commands: Command[] = [
   { id: "gitAccounts", title: "Git: sign-ins (GitHub, GitLab, Overleaf …)", group: "Git", when: () => platform.managesGitLogins, run: () => (ui.gitAccounts = true) },
   { id: "sharePdf", title: "Share PDF…", group: "Export", when: () => mobile() && hasProject(), run: () => ws.exportToDevice("pdf", "share") },
   { id: "shareZip", title: "Share project as ZIP…", group: "Export", when: () => mobile() && hasProject(), run: () => ws.exportToDevice("zip", "share") },
-  { id: "importZip", title: "Import ZIP (e.g. from Overleaf)…", group: "Project", run: () => ws.importZip() },
+  { id: "importZip", keywords: "overleaf upload", title: "Import ZIP (e.g. from Overleaf)…", group: "Project", run: () => ws.importZip() },
   { id: "example", title: "Open example project", group: "Help", run: () => ws.openWelcome() },
   { id: "exampleTypst", title: "Open Typst example project", group: "Help", run: () => ws.openWelcome(false, "typst") },
   { id: "exampleFresh", title: "Open a fresh copy of the example project", group: "Help", run: () => ws.openWelcome(true) },
@@ -100,35 +104,35 @@ export const commands: Command[] = [
   { id: "git", title: "Show Git panel", group: "Git", shortcut: "Mod+Shift+G", when: hasProject, run: showGit },
   { id: "gitCommitPush", title: "Git: Commit & push", group: "Git", when: hasRepo, run: () => { showGit(); git.commit(true); } },
   { id: "gitCommit", title: "Git: Commit only (don't push)", group: "Git", when: hasRepo, run: () => { showGit(); git.commit(false); } },
-  { id: "gitPull", title: "Git: Pull (get changes from the remote)", group: "Git", when: () => hasRepo() && git.status?.upstream != null, run: () => { showGit(); git.pull(); } },
+  { id: "gitPull", keywords: "sync update fetch", title: "Git: Pull (get changes from the remote)", group: "Git", when: () => hasRepo() && git.status?.upstream != null, run: () => { showGit(); git.pull(); } },
   { id: "gitPush", title: "Git: Push", group: "Git", when: () => hasRepo() && git.status?.remote != null, run: () => { showGit(); git.push(); } },
-  { id: "exportPdf", title: "Export PDF…", group: "Export", when: hasProject, run: () => ws.exportPdf() },
+  { id: "exportPdf", keywords: "download save pdf", title: "Export PDF…", group: "Export", when: hasProject, run: () => ws.exportPdf() },
   { id: "exportZip", title: "Export project as ZIP…", group: "Export", when: hasProject, run: () => ws.exportZip(false) },
   { id: "exportCleanZip", title: "Export clean ZIP (for arXiv / journals)…", group: "Export", when: hasProject, run: () => ws.exportZip(true) },
   { id: "toggleTree", title: "Toggle sidebar (files / Git)", group: "View", shortcut: "Mod+B", when: () => hasProject() && !isCompact(), run: () => (settings.layout.treeOpen = !settings.layout.treeOpen) },
   { id: "togglePdf", title: "Toggle PDF preview", group: "View", shortcut: "Mod+Shift+P", when: () => hasProject() && !isCompact(), run: () => (settings.layout.pdfOpen = !settings.layout.pdfOpen) },
-  { id: "toggleProblems", title: "Toggle problems panel", group: "View", shortcut: "Mod+J", when: hasProject, run: () => { if (isCompact()) ui.mobileView = "problems"; else settings.layout.problemsOpen = !settings.layout.problemsOpen; } },
-  { id: "rawLog", title: "Show raw log", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; ui.bottomTab = "log"; if (isCompact()) ui.mobileView = "problems"; } },
+  { id: "toggleProblems", keywords: "errors warnings log", title: "Toggle problems panel", group: "View", shortcut: "Mod+J", when: hasProject, run: () => { if (isCompact()) ui.mobileView = "problems"; else settings.layout.problemsOpen = !settings.layout.problemsOpen; } },
+  { id: "rawLog", keywords: "log output", title: "Show raw log", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; ui.bottomTab = "log"; if (isCompact()) ui.mobileView = "problems"; } },
   { id: "buildDetails", title: "Show build details (engine, packages, versions)", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; settings.layout.problems = Math.max(settings.layout.problems, 320); ui.bottomTab = "details"; if (isCompact()) ui.mobileView = "problems"; } },
   { id: "addFiles", title: "Add files to project…", group: "File", when: hasProject, run: () => ws.addFiles("") },
-  { id: "showInPdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
-  { id: "find", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
+  { id: "showInPdf", keywords: "synctex forward search sync jump pdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
+  { id: "find", keywords: "search replace", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
   { id: "zoteroCite", title: "Insert citation from Zotero…", group: "Edit", when: () => desktop() && ws.active != null && /\.(tex|typ|ltx)$/i.test(ws.active) && !zotero.picking, run: () => citeFromZotero() },
   { id: "zoteroAddCited", title: "Zotero: add cited references missing from the .bib", group: "Edit", when: () => zoteroReachable(desktop()) && hasProject() && !zotero.adding, run: () => addMissingCited() },
-  { id: "spellFix", title: "Spelling: suggestions for the word at the cursor", group: "Edit", shortcut: "Mod+.", when: () => ws.active != null && settings.spellcheck, run: () => { if (!ws.editor?.spellMenuAtCursor()) toast({ kind: "info", source: "KernTeX", title: "No misspelled word at the cursor" }); } },
+  { id: "spellFix", keywords: "spellcheck spell checking", title: "Spelling: suggestions for the word at the cursor", group: "Edit", shortcut: "Mod+.", when: () => ws.active != null && settings.spellcheck, run: () => { if (!ws.editor?.spellMenuAtCursor()) toast({ kind: "info", source: "KernTeX", title: "No misspelled word at the cursor" }); } },
   { id: "toggleSpellcheck", title: "Toggle spell checking", group: "Preferences", run: () => (settings.spellcheck = !settings.spellcheck) },
   { id: "aiAssistants", when: desktop, title: "AI assistants: connect Claude, Cursor, VS Code (MCP)…", group: "AI", run: () => (mcp.dialog = true) },
   { id: "aiToggle", when: desktop, title: "AI assistants: allow / stop sharing the project", group: "AI", run: () => (settings.mcpEnabled = !settings.mcpEnabled) },
   { id: "aiDisconnect", title: "AI assistants: disconnect", group: "AI", when: () => desktop() && mcp.clients.length > 0, run: () => disconnectAgents() },
-  { id: "settings", title: "Settings", group: "Preferences", shortcut: "Mod+,", run: () => (ui.settings = true) },
+  { id: "settings", keywords: "preferences options", title: "Settings", group: "Preferences", shortcut: "Mod+,", run: () => (ui.settings = true) },
   { id: "themeLight", title: "Theme: Light", group: "Preferences", run: () => (settings.theme = "light") },
   { id: "themeDark", title: "Theme: Dark", group: "Preferences", run: () => (settings.theme = "dark") },
   { id: "themeSystem", title: "Theme: Follow system", group: "Preferences", run: () => (settings.theme = "system") },
   { id: "toggleCompileOnSave", title: "Toggle compile on save", group: "Preferences", run: () => (settings.compileOnSave = !settings.compileOnSave) },
-  { id: "toggleWrap", title: "Toggle line wrapping", group: "Preferences", run: () => (settings.wrap = !settings.wrap) },
-  { id: "toggleMenuBar", title: "Toggle menu bar", group: "View", when: () => isTauri, run: () => (settings.menuBar = !settings.menuBar) },
-  { id: "zoomIn", title: "Editor: larger font", group: "View", shortcut: "Mod+=", run: () => (settings.fontSize = Math.min(28, settings.fontSize + 1)) },
-  { id: "zoomOut", title: "Editor: smaller font", group: "View", shortcut: "Mod+-", run: () => (settings.fontSize = Math.max(9, settings.fontSize - 1)) },
+  { id: "toggleWrap", keywords: "soft wrap word wrap", title: "Toggle line wrapping", group: "Preferences", run: () => (settings.wrap = !settings.wrap) },
+  { id: "toggleMenuBar", title: "Toggle menu bar", group: "View", when: () => isTauri && !isMac, run: () => (settings.menuBar = !settings.menuBar) },
+  { id: "zoomIn", title: "Editor: larger font", group: "View", shortcut: "Mod+=", run: () => (settings.fontSize = Math.min(FONT_MAX, settings.fontSize + 1)) },
+  { id: "zoomOut", title: "Editor: smaller font", group: "View", shortcut: "Mod+-", run: () => (settings.fontSize = Math.max(FONT_MIN, settings.fontSize - 1)) },
   { id: "docs", title: "LaTeX help on CTAN", group: "Help", run: () => openUrl("https://www.ctan.org/") },
   { id: "github", title: "KernTeX on GitHub", group: "Help", run: () => openUrl(LINKS.repo) },
   { id: "about", title: "About KernTeX", group: "Help", run: () => (ui.about = true) },

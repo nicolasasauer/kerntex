@@ -9,7 +9,7 @@ use crate::core::git::{self, CommitInfo, GitCancel, GitStatus, PullResult};
 use crate::core::github;
 use crate::core::menu::MenuSpec;
 #[cfg(desktop)]
-use crate::core::menu::{self, TopMenu};
+use crate::core::menu::{self, MenuStyle, NativeItem, TopMenu};
 use crate::core::project::{self, FileNode, ProjectInfo, BUILD_DIR};
 use crate::core::refs::{self, ProjectRefs};
 use crate::core::settings::{self, ProjectSettings};
@@ -54,6 +54,8 @@ pub struct AppState {
 pub struct NativeMenu {
     layout: Vec<TopMenu>,
     items: HashMap<String, MenuItem<Wry>>,
+    /// macOS always shows its menu bar.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     shown: bool,
 }
 
@@ -359,13 +361,7 @@ pub async fn compile(
     let hub = hub.inner().clone();
     let progress_hub = hub.clone();
     let result = blocking(move || {
-        // Only one build at a time: stop a running one and wait for it to wind down.
-        if cancel.cancel() {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while cancel.is_running() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-        }
+        // Stops a running build first and waits for it (one build at a time).
         compile::compile(&request, &cancel, |p| {
             progress_hub.compile_progress(&p);
             let _ = app.emit("compile://progress", p);
@@ -881,8 +877,9 @@ pub fn set_menu(window: Window, state: State<'_, AppState>, spec: MenuSpec) -> R
             .detail(e.to_string())
             .hint("Every action is still in the command palette (Ctrl+K).")
     };
+    let style = MenuStyle::current();
     let mut current = state.menu.lock().unwrap_or_else(|e| e.into_inner());
-    let layout = menu::layout(&spec.commands, &spec.recent);
+    let layout = menu::layout(&spec.commands, &spec.recent, style);
     match current.as_mut() {
         Some(m) if menu::same_structure(&m.layout, &layout) => {
             for (old, new) in
@@ -897,9 +894,13 @@ pub fn set_menu(window: Window, state: State<'_, AppState>, spec: MenuSpec) -> R
             m.layout = layout;
         }
         // Nothing to rebuild while the menu bar is off and was never built.
-        None if !spec.visible => return Ok(()),
+        None if !spec.visible && style == MenuStyle::Standard => return Ok(()),
         _ => {
             let (built, items) = build_menu(&window, &layout).map_err(failed)?;
+            // macOS has one menu bar for the whole app (replacing Tauri's default one).
+            #[cfg(target_os = "macos")]
+            window.app_handle().set_menu(built).map_err(failed)?;
+            #[cfg(not(target_os = "macos"))]
             window.set_menu(built).map_err(failed)?;
             #[cfg(target_os = "linux")]
             {
@@ -910,6 +911,8 @@ pub fn set_menu(window: Window, state: State<'_, AppState>, spec: MenuSpec) -> R
             *current = Some(NativeMenu { layout, items, shown: true });
         }
     }
+    // macOS can't hide its menu bar (the setting isn't offered there).
+    #[cfg(not(target_os = "macos"))]
     if let Some(m) = current.as_mut() {
         if m.shown != spec.visible {
             if spec.visible { window.show_menu() } else { window.hide_menu() }.map_err(failed)?;
@@ -933,6 +936,10 @@ fn build_menu(window: &Window, layout: &[TopMenu]) -> tauri::Result<BuiltMenu> {
                 sub.append(&PredefinedMenuItem::separator(window)?)?;
             }
             for e in section {
+                if let Some(native) = e.native {
+                    sub.append(&native_item(window, native)?)?;
+                    continue;
+                }
                 if !e.children.is_empty() {
                     // A submenu (File → Open recent); its items are always enabled.
                     let nested = Submenu::new(window, &e.label, e.enabled)?;
@@ -942,15 +949,44 @@ fn build_menu(window: &Window, layout: &[TopMenu]) -> tauri::Result<BuiltMenu> {
                     sub.append(&nested)?;
                     continue;
                 }
-                // No accelerator: the shortcut is part of the label only, see `core::menu`.
-                let item = MenuItem::with_id(window, &e.id, &e.label, e.enabled, None::<&str>)?;
+                // Only macOS gets a real accelerator; elsewhere the shortcut is part of the label, see `core::menu`.
+                let item = MenuItem::with_id(window, &e.id, &e.label, e.enabled, e.accelerator.as_deref())?;
                 sub.append(&item)?;
                 items.insert(e.id.clone(), item);
             }
         }
         menu.append(&sub)?;
+        #[cfg(target_os = "macos")]
+        match top.title.as_str() {
+            menu::WINDOW_MENU_TITLE => sub.set_as_windows_menu_for_nsapp()?,
+            menu::HELP_MENU_TITLE => sub.set_as_help_menu_for_nsapp()?,
+            _ => {}
+        }
     }
     Ok((menu, items))
+}
+
+/// The platform's own menu items (macOS app, Edit and Window menus).
+#[cfg(desktop)]
+fn native_item(window: &Window, item: NativeItem) -> tauri::Result<PredefinedMenuItem<Wry>> {
+    use NativeItem::*;
+    match item {
+        Undo => PredefinedMenuItem::undo(window, None),
+        Redo => PredefinedMenuItem::redo(window, None),
+        Cut => PredefinedMenuItem::cut(window, None),
+        Copy => PredefinedMenuItem::copy(window, None),
+        Paste => PredefinedMenuItem::paste(window, None),
+        SelectAll => PredefinedMenuItem::select_all(window, None),
+        Services => PredefinedMenuItem::services(window, None),
+        Hide => PredefinedMenuItem::hide(window, None),
+        HideOthers => PredefinedMenuItem::hide_others(window, None),
+        ShowAll => PredefinedMenuItem::show_all(window, None),
+        Quit => PredefinedMenuItem::quit(window, None),
+        CloseWindow => PredefinedMenuItem::close_window(window, None),
+        Minimize => PredefinedMenuItem::minimize(window, None),
+        Zoom => PredefinedMenuItem::maximize(window, None),
+        Fullscreen => PredefinedMenuItem::fullscreen(window, None),
+    }
 }
 
 /// GTK shows a tab in a label as a plain gap. Moves the shortcut after the

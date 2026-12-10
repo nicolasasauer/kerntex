@@ -165,10 +165,42 @@ export function usepackageInsertPos(doc: string): number {
   const end = doc.indexOf("\\begin{document}");
   const pre = end >= 0 ? doc.slice(0, end) : doc;
   let pos = -1;
-  for (const m of pre.matchAll(/^\\usepackage.*$/gm)) pos = (m.index ?? 0) + m[0].length;
+  for (const m of pre.matchAll(/^\\usepackage/gm)) pos = lineEndAfter(pre, commandEnd(pre, m.index ?? 0));
   if (pos < 0) {
-    const cls = pre.match(/^\\documentclass.*$/m);
-    if (cls) pos = (cls.index ?? 0) + cls[0].length;
+    const cls = pre.match(/^\\documentclass/m);
+    if (cls) pos = lineEndAfter(pre, commandEnd(pre, cls.index ?? 0));
   }
   return pos < 0 ? 0 : pos;
+}
+
+/** End of `\usepackage[…]{…}` starting at `start`, across lines: options and
+ *  names may span several lines (`[colorlinks=true,\n linkcolor=blue]{hyperref}`). */
+function commandEnd(text: string, start: number): number {
+  let i = start + 1;
+  while (i < text.length && /[A-Za-z]/.test(text[i])) i++;
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    const open = text[i];
+    if (open !== "[" && open !== "{") return i;
+    // Braces nest inside both; `]` only closes the option list outside braces.
+    let braces = 0;
+    for (i++; i < text.length; i++) {
+      const c = text[i];
+      if (c === "%" && text[i - 1] !== "\\") {
+        while (i < text.length && text[i] !== "\n") i++;
+      } else if (c === "{") braces++;
+      else if (c === "}") {
+        if (braces === 0) break; // closes `{names}`
+        braces--;
+      } else if (c === "]" && open === "[" && braces === 0) break;
+    }
+    i++;
+    if (open === "{") return i;
+  }
+}
+
+/** The end of the line `pos` is on (before a trailing comment's line break). */
+function lineEndAfter(text: string, pos: number): number {
+  const nl = text.indexOf("\n", pos);
+  return nl < 0 ? text.length : nl;
 }

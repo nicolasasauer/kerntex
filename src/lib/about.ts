@@ -1,5 +1,6 @@
 // Version, project links and the "Report a problem" issue template.
 import { ws } from "./workspace.svelte";
+import { fitEncoded } from "./urlText";
 
 export const APP_VERSION = __APP_VERSION__;
 export const REPO_URL = "https://github.com/nicolasasauer/kerntex";
@@ -65,8 +66,8 @@ export function reportProblemUrl(): string {
 
 /** GitHub issue for a crash report from an earlier run; the user reviews and sends it. */
 export function crashReportUrl(report: string): string {
-  // Keep the URL short enough for browsers and GitHub (about 8 KB).
-  const text = report.length > 5000 ? `${report.slice(0, 5000)}\n… (cut, the full report is in the crash reports folder)` : report;
+  // Keep the URL short enough for browsers and GitHub (about 8 KB once encoded).
+  const text = fitEncoded(report, 6500, "\n… (cut, the full report is in the crash reports folder)");
   const body = [
     "**What were you doing when KernTeX closed?**",
     "",
