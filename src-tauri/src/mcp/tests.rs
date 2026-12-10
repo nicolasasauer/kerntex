@@ -425,6 +425,21 @@ async fn searches_disk_and_unsaved_buffers() {
     assert_eq!(out["truncated"], true);
 }
 
+/// `read_file` refuses a link that leads out of the project; `search` must
+/// not read through it either.
+#[cfg(unix)]
+#[tokio::test]
+async fn search_does_not_follow_links_out_of_the_project() {
+    let h = harness("search-link", true, true).await;
+    let outside = std::env::temp_dir().join(format!("kerntex-mcp-secret-{}", std::process::id()));
+    std::fs::write(&outside, "TOPSECRET key\n").unwrap();
+    std::os::unix::fs::symlink(&outside, h.root.join("notes.tex")).unwrap();
+    assert!(h.err("read_file", json!({ "path": "notes.tex" })).await.contains("outside the project"));
+    let out = h.ok("search", json!({ "query": "TOPSECRET" })).await;
+    std::fs::remove_file(&outside).ok();
+    assert_eq!(out["hits"].as_array().unwrap().len(), 0, "{out}");
+}
+
 #[tokio::test]
 async fn compiles_and_reports_diagnostics_errors_first() {
     let h = harness("compile", true, true).await;

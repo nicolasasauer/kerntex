@@ -792,11 +792,16 @@ impl KernTexServer {
                 let mut hits = Vec::new();
                 let mut searched = 0;
                 let mut truncated = false;
+                let real_root = root.canonicalize().ok();
                 for f in files {
                     let text = match buffers.get(&f.path) {
                         Some(t) => t.clone(),
                         None => {
                             let Ok(abs) = project::resolve(&root, &f.path) else { continue };
+                            // Like `read_file`: a link that leads out of the project isn't read.
+                            if !real_root.as_ref().is_some_and(|r| abs.canonicalize().is_ok_and(|real| real.starts_with(r))) {
+                                continue;
+                            }
                             if std::fs::metadata(&abs).map(|m| m.len() > MAX_SEARCH_FILE_BYTES).unwrap_or(true) {
                                 continue;
                             }

@@ -37,7 +37,21 @@ fn version() -> u32 {
 
 pub fn load(root: &Path) -> ProjectSettings {
     let path = root.join(BUILD_DIR).join(SETTINGS_FILE);
-    fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    fs::read_to_string(path).ok().map(|s| parse(&s)).unwrap_or_default()
+}
+
+/// Lenient: a value this version doesn't understand (a newer KernTeX wrote
+/// `"engine": "…"` it doesn't know, or a hand edit) drops only that setting,
+/// not all of them. A UTF-8 BOM (Notepad) is fine too.
+fn parse(text: &str) -> ProjectSettings {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if let Ok(s) = serde_json::from_str(text) {
+        return s;
+    }
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(text) else { return ProjectSettings::default() };
+    let usable: serde_json::Map<String, serde_json::Value> =
+        map.into_iter().filter(|(k, v)| serde_json::from_value::<ProjectSettings>(serde_json::json!({ k.as_str(): v })).is_ok()).collect();
+    serde_json::from_value(serde_json::Value::Object(usable)).unwrap_or_default()
 }
 
 pub fn save(root: &Path, settings: &ProjectSettings) -> Result<()> {
@@ -77,6 +91,8 @@ pub fn build_hints(root: &Path, main_file: Option<&str>) -> BuildHints {
 
 /// Reads `% !TEX <key> = value` (also `%!TeX`) from the first lines of a file.
 pub fn magic_comment(text: &str, key: &str) -> Option<String> {
+    // Some Windows editors start the file with a BOM, which isn't whitespace.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for line in text.lines().take(30) {
         let t = line.trim_start();
         let Some(rest) = t.strip_prefix('%') else {
@@ -186,5 +202,18 @@ mod tests {
         assert_eq!(h.flavor, Some(TexFlavor::Lualatex));
         assert!(h.has_latexmkrc);
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn settings_survive_unknown_values_and_a_bom() {
+        let s = parse("\u{feff}{\"version\":9,\"mainFile\":\"thesis.tex\",\"engine\":\"quantum\"}");
+        assert_eq!(s.main_file.as_deref(), Some("thesis.tex"));
+        assert_eq!(s.engine, None);
+        assert_eq!(parse("not json").main_file, None);
+    }
+
+    #[test]
+    fn magic_comment_after_a_bom() {
+        assert_eq!(magic_comment("\u{feff}% !TEX root = main.tex\n", "root").as_deref(), Some("main.tex"));
     }
 }
