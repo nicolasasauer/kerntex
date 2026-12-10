@@ -14,7 +14,10 @@ export const PROVIDED_BY: Record<string, string> = {
   "env:tikzpicture": "tikz", tikz: "tikz", usetikzlibrary: "tikz",
   url: "url", href: "hyperref", hypersetup: "hyperref", autoref: "hyperref",
   textcolor: "xcolor", color: "xcolor", colorbox: "xcolor", definecolor: "xcolor", rowcolor: "xcolor",
-  cite: "biblatex", printbibliography: "biblatex", addbibresource: "biblatex", parencite: "biblatex", textcite: "biblatex", autocite: "biblatex",
+  // \cite and \nocite are LaTeX kernel commands: they work with plain BibTeX,
+  // natbib or biblatex. Adding biblatex to a BibTeX document breaks it.
+  cite: "", nocite: "",
+  printbibliography: "biblatex", addbibresource: "biblatex", parencite: "biblatex", textcite: "biblatex", autocite: "biblatex",
   "env:lstlisting": "listings", lstinputlisting: "listings", lstset: "listings",
   "env:minted": "minted",
   "env:subfigure": "subcaption", subcaption: "subcaption",
@@ -130,7 +133,9 @@ export function findMissingPackages(doc: string, preambleSource: string = doc): 
   if (!docClass && preambleSource === doc) return [];
   const provided = new Set([...packages, ...(CLASS_PROVIDES[docClass ?? ""] ?? [])]);
   // biblatex also counts as "bibliography set up" when using plain \bibliography.
-  const hasBib = /\\bibliography\{/.test(preambleSource) || /\\bibliography\{/.test(doc);
+  // A BibTeX setup (\bibliography / \bibliographystyle) can't take biblatex.
+  const bibtexRe = /\\bibliography(?:style)?\s*\{/;
+  const hasBib = bibtexRe.test(stripComments(preambleSource)) || bibtexRe.test(stripComments(doc));
   const out: MissingPackage[] = [];
   const seen = new Set<string>();
   const body = preambleSource === doc && preambleEnd >= 0 ? preambleEnd : 0;
