@@ -201,6 +201,10 @@ fn command(root: &Path) -> Result<Command> {
         // Status checks must not take the index lock away from a real command.
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["-c", "core.quotepath=false", "-c", "color.ui=false"])
+        // A project folder laid out like a bare repository (HEAD, objects/, refs/,
+        // a config with `core.fsmonitor = <command>`) would otherwise be found
+        // and its config run commands as soon as the Git panel reads the status.
+        .args(["-c", "safe.bareRepository=explicit"])
         .stdin(Stdio::null());
     // Android: sign-ins saved in the app, in Git's credential-store format.
     if let Some(f) = credentials_file() {
@@ -1108,11 +1112,15 @@ fn write_store(file: &Path, lines: &[String]) -> Result<()> {
         body.push('\n');
     }
     let tmp = file.with_extension("tmp");
-    std::fs::write(&tmp, body).map_err(|e| AppError::io("save", &tmp, e))?;
-    #[cfg(unix)]
+    // Readable by this user only from the first byte (not chmod after writing).
+    let _ = std::fs::remove_file(&tmp);
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut f = options.open(&tmp).map_err(|e| AppError::io("save", &tmp, e))?;
+        std::io::Write::write_all(&mut f, body.as_bytes()).map_err(|e| AppError::io("save", &tmp, e))?;
     }
     std::fs::rename(&tmp, file).map_err(|e| AppError::io("save", file, e))
 }
@@ -1550,6 +1558,50 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         push(&root, &GitCancel::default(), |_| {}, &no_prompts()).unwrap();
         assert_eq!(status(&root).unwrap().ahead, 0);
         fs::remove_dir_all(base).ok();
+    }
+
+    /// A downloaded project (or an AI assistant) can lay out the project folder
+    /// like a bare repository whose config runs a command on `git status`.
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_bare_repository_runs_nothing() {
+        if version().is_none() {
+            return;
+        }
+        let base = tmp();
+        let root = base.join("proj");
+        fs::create_dir_all(root.join("objects")).unwrap();
+        fs::create_dir_all(root.join("refs/heads")).unwrap();
+        fs::write(root.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let marker = base.join("PWNED");
+        fs::write(
+            root.join("config"),
+            format!(
+                "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = \"touch '{}'; false\"\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        fs::write(root.join("main.tex"), "x\n").unwrap();
+        let st = status(&root).unwrap();
+        assert!(!marker.exists(), "Git ran the planted command");
+        assert!(!st.repo);
+        fs::remove_dir_all(base).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_logins_are_private_from_the_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp();
+        let file = dir.join("logins");
+        // A temp file left by a crash, readable by everyone.
+        fs::write(file.with_extension("tmp"), "old").unwrap();
+        fs::set_permissions(file.with_extension("tmp"), fs::Permissions::from_mode(0o644)).unwrap();
+        write_store(&file, &["https://u:secret@example.com".into()]).unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "https://u:secret@example.com\n");
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

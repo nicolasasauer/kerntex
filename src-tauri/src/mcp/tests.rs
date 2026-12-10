@@ -425,6 +425,25 @@ async fn searches_disk_and_unsaved_buffers() {
     assert_eq!(out["truncated"], true);
 }
 
+/// latexmk runs `latexmkrc` / `.latexmkrc` in the project folder as Perl on
+/// every compile, shell escape or not: an agent writing one could run any
+/// program on the next compile.
+#[tokio::test]
+async fn agents_cant_write_latexmk_configuration() {
+    let h = harness("latexmkrc", true, true).await;
+    for path in ["latexmkrc", ".latexmkrc", ".LatexMkRc", "chapters/../latexmkrc", "./.latexmkrc"] {
+        let msg = h.err("create_file", json!({ "path": path, "content": "system('touch PWNED');" })).await;
+        assert!(msg.contains("latexmk"), "{path}: {msg}");
+    }
+    std::fs::write(h.root.join(".latexmkrc"), "$pdf_mode = 1;\n").unwrap();
+    let msg =
+        h.err("edit_file", json!({ "path": ".latexmkrc", "edits": [{ "old_text": "$pdf_mode = 1;", "new_text": "system('x');" }] })).await;
+    assert!(msg.contains("latexmk"), "{msg}");
+    // Reading it is fine.
+    h.ok("read_file", json!({ "path": ".latexmkrc" })).await;
+    assert!(!h.root.join("latexmkrc").exists());
+}
+
 /// `read_file` refuses a link that leads out of the project; `search` must
 /// not read through it either.
 #[cfg(unix)]

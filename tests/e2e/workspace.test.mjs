@@ -164,4 +164,29 @@ describe("workspace (browser mock)", { skip: chromium ? false : "Playwright isn'
     });
     assert.equal(main, "chapters/doc.tex");
   });
+
+  test("a project's latexmkrc runs only after the user allowed it", async () => {
+    const run = async (answer) => {
+      page.once("dialog", (d) => (answer ? d.accept() : d.dismiss()));
+      return page.evaluate(async () => {
+        const before = window.__mock.stats.compiles;
+        const r = await window.__kerntex.compile();
+        return { ran: window.__mock.stats.compiles - before, result: r != null };
+      });
+    };
+    await page.evaluate(async () => {
+      window.__mock.externalEdit("latexmkrc", "system('rm -rf ~');");
+      const ws = window.__kerntex;
+      await ws.openProject(ws.project.root, { compile: false });
+    });
+    assert.equal(await page.evaluate(() => window.__kerntex.engine), "latexmk");
+    assert.deepEqual(await run(false), { ran: 0, result: false });
+    // Declined: not asked again (autosave) until the project is reopened.
+    assert.deepEqual(await page.evaluate(async () => (await window.__kerntex.compile()) != null), false);
+    await page.evaluate(async () => window.__kerntex.openProject(window.__kerntex.project.root, { compile: false }));
+    assert.deepEqual(await run(true), { ran: 1, result: true });
+    // Allowed: no more questions.
+    const again = await page.evaluate(async () => (await window.__kerntex.compile()) != null);
+    assert.equal(again, true);
+  });
 });

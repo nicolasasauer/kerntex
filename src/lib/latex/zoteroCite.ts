@@ -36,7 +36,22 @@ export function insideCiteKeys(before: string): boolean {
   return /\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[[^\]]*\]){0,2}\{[^{}]*$/.test(before);
 }
 
+/** A citation key as LaTeX can take it: keys never contain these, and a key
+ *  like `x}\input{/etc/passwd}\cite{y` (from a hostile Zotero stand-in on the
+ *  local port, or an Extra field) must not become code in the document. */
+function texKey(key: string): string {
+  return key.replace(/[\s{}\\,%#~]/g, "");
+}
+
+/** A pre- or postnote: no commands, braces or comments; `]` kept inside braces. */
+function texNote(note: string): string {
+  const plain = note.replace(/[\\{}%#]/g, "");
+  return plain.includes("]") ? `{${plain}}` : plain;
+}
+
 function latex(picks: ZoteroPick[], before: string): string {
+  picks = picks.map((p) => ({ ...p, citationKey: texKey(p.citationKey) })).filter((p) => p.citationKey);
+  if (picks.length === 0) return "";
   if (insideCiteKeys(before)) {
     const keys = picks.map((p) => p.citationKey).join(",");
     return /[{,]\s*$/.test(before) ? keys : `,${keys}`;
@@ -46,8 +61,8 @@ function latex(picks: ZoteroPick[], before: string): string {
     ? `\\cite{${picks.map((p) => p.citationKey).join(",")}}`
     : picks
         .map((p) => {
-          const pre = p.prefix?.trim() ?? "";
-          const post = postnote(p);
+          const pre = texNote(p.prefix?.trim() ?? "");
+          const post = texNote(postnote(p));
           const opts = pre ? `[${pre}][${post}]` : post ? `[${post}]` : "";
           return `\\cite${opts}{${p.citationKey}}`;
         })

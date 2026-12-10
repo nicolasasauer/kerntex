@@ -213,7 +213,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       if (cmd === "new_project") files.set("main.tex", articleTex);
       return ROOT;
     case "open_project": {
-      const info: ProjectInfo = { root: ROOT, name: PROJECT_NAME, tree: tree(), mainFile: (settings.mainFile as string) ?? MAIN, settings: settings as any, hints: { flavor: null, hasLatexmkrc: false } };
+      const info: ProjectInfo = { root: ROOT, name: PROJECT_NAME, tree: tree(), mainFile: (settings.mainFile as string) ?? MAIN, settings: settings as any, hints: { flavor: null, hasLatexmkrc: files.has("latexmkrc") || files.has(".latexmkrc") } };
       return info;
     }
     case "read_tree":

@@ -1196,6 +1196,13 @@ fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, P
     if writes && (first.eq_ignore_ascii_case(".git") || first.eq_ignore_ascii_case(BUILD_DIR)) {
         return Err(format!("{rel} is in a folder KernTeX manages ({first}); it can't be changed by an agent."));
     }
+    // latexmk runs these as Perl on every compile, with or without shell escape.
+    let name = rel.rsplit('/').next().unwrap_or_default();
+    if writes && (name.eq_ignore_ascii_case("latexmkrc") || name.eq_ignore_ascii_case(".latexmkrc")) {
+        return Err(format!(
+            "{rel} is latexmk's configuration, which latexmk runs as a program on every compile, so agents can't change it. Ask the user to edit it in KernTeX."
+        ));
+    }
     // Symlinks must not lead out of the project.
     if let (Ok(root), Some(existing)) = (project.root.canonicalize(), abs.ancestors().find(|p| p.exists())) {
         if let Ok(real) = existing.canonicalize() {

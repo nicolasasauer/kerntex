@@ -9,6 +9,7 @@ import { settings, addRecent, removeRecent } from "./settings.svelte";
 import { toast, toastError } from "./toasts.svelte";
 import { usepackageInsertPos } from "./latex/packages";
 import { mergeDownloads } from "./downloads";
+import { applyEdits } from "./textEdits";
 import type { EditorController } from "./latex/editor";
 import type {
   CompileResult, Diagnostic, EngineStatus, FileNode, FsChange, ProjectInfo, ProjectRefs, ProjectSettings, Progress, Template, TexFlavor, Engine,
@@ -181,6 +182,35 @@ class Workspace {
     return true;
   }
 
+  /** Asked once per project: latexmk runs the project's latexmkrc as a program
+   *  (Perl) on every compile, with or without shell escape. A downloaded or
+   *  cloned project must not get that without the user knowing. */
+  #latexmkrcQuestion: Promise<boolean> | null = null;
+  #latexmkrcDeclined: string | null = null;
+
+  async #latexmkrcTrusted(): Promise<boolean> {
+    const p = this.project;
+    if (!p || this.engine !== "latexmk" || !p.hints.hasLatexmkrc || settings.latexmkrcProjects.includes(p.root)) return true;
+    if (this.#latexmkrcDeclined === p.root) return false;
+    this.#latexmkrcQuestion ??= confirmDialog(
+      `Run the latexmkrc of “${p.name}”?\n\n` +
+        "This project has a latexmkrc file. latexmk runs it as a program every time it compiles — with your rights, whether shell escape is on or not. " +
+        "It can read, change or delete your files.\n\n" +
+        "Only allow it for projects you wrote or trust. Otherwise compile with Tectonic (Settings → This project → Engine), which ignores latexmkrc.",
+      "latexmkrc",
+      { ok: "Allow and compile", cancel: "Don't compile" },
+    ).finally(() => (this.#latexmkrcQuestion = null));
+    const ok = await this.#latexmkrcQuestion;
+    if (this.project !== p) return false;
+    if (ok) {
+      if (!settings.latexmkrcProjects.includes(p.root)) settings.latexmkrcProjects = [...settings.latexmkrcProjects, p.root];
+      return true;
+    }
+    this.#latexmkrcDeclined = p.root;
+    toast({ kind: "info", source: "KernTeX", title: "Not compiled", body: "The project's latexmkrc wasn't allowed. Choose Tectonic in Settings → This project → Engine, or reopen the project to be asked again." });
+    return false;
+  }
+
   disallowShellEscape() {
     const root = this.project?.root;
     if (root) settings.shellEscapeProjects = settings.shellEscapeProjects.filter((r) => r !== root);
@@ -229,6 +259,7 @@ class Workspace {
       this.#watch(info.root);
       this.#lastOkBuildMs = this.#lastBuildMs = null;
       this.#toldAutoCompilePaused = false;
+      this.#latexmkrcDeclined = null;
       this.diagnostics = [];
       this.log = "";
       this.status = { state: "idle" };
@@ -379,7 +410,7 @@ class Workspace {
     if (!dest) return;
     try {
       const n = await api.exportZip(p.root, dest, clean);
-      toast({ kind: "success", source: "ZIP", title: `Exported ${n} files`, body: dest });
+      toast({ kind: "success", source: "ZIP", title: `Exported ${n} ${n === 1 ? "file" : "files"}`, body: dest });
     } catch (e) {
       toastError(toAppError(e));
     }
@@ -988,6 +1019,9 @@ class Workspace {
       this.#pendingCompile = true;
       return null;
     }
+    if (!(await this.#latexmkrcTrusted())) return null;
+    // A build may have started while the question was open.
+    if ((this.status as CompileStatus).state === "running" || this.project !== p) return null;
     // Mark the build as running before anything is awaited: a second compile
     // (Ctrl+S held, autosave) must queue behind it, not start a second engine.
     const firstRun = this.engine === "tectonic" && this.engines != null && !this.engines.tectonicCacheReady;
@@ -1150,20 +1184,5 @@ class Workspace {
   }
 }
 
-/** `text` with the edits applied, or null if one of them no longer matches. */
-export function applyEdits(text: string, edits: TextEdit[]): string | null {
-  const starts = [0];
-  for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
-  const offset = (line: number, column: number) => (line - 1 < starts.length ? starts[line - 1] + column - 1 : -1);
-  const spans = edits
-    .map((e) => ({ e, from: offset(e.line, e.column), to: offset(e.endLine, e.endColumn) }))
-    .sort((a, b) => b.from - a.from);
-  let out = text;
-  for (const { e, from, to } of spans) {
-    if (from < 0 || to < from || out.slice(from, to) !== e.old) return null;
-    out = out.slice(0, from) + e.new + out.slice(to);
-  }
-  return out;
-}
 
 export const ws = new Workspace();
