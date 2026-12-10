@@ -47,10 +47,19 @@ const defaults = {
   shellEscapeProjects: [] as string[],
   /** Native menu bar (File / Edit / View …) in the desktop app. */
   menuBar: true,
-  layout: { tree: 240, pdf: 0.45, problems: 200, treeOpen: true, pdfOpen: true, problemsOpen: false, side: "files" as "files" | "git" },
+  /** Document outline: also list figures and tables (with their captions). */
+  outlineFloats: false,
+  /** Project search options. */
+  searchCase: false,
+  searchWord: false,
+  searchRegex: false,
+  layout: { tree: 240, pdf: 0.45, problems: 200, treeOpen: true, pdfOpen: true, problemsOpen: false, side: "files" as SidePanel },
 };
 
 export type Settings = typeof defaults;
+
+/** What the sidebar shows. */
+export type SidePanel = "files" | "outline" | "search" | "git";
 
 function load(): Settings {
   try {

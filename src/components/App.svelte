@@ -12,6 +12,8 @@
   import StartScreen from "./StartScreen.svelte";
   import FileTree from "./FileTree.svelte";
   import GitPanel from "./GitPanel.svelte";
+  import OutlinePanel from "./OutlinePanel.svelte";
+  import SearchPanel from "./SearchPanel.svelte";
   import EditorPane from "./EditorPane.svelte";
   import PdfView from "./PdfView.svelte";
   import ProblemsPanel from "./ProblemsPanel.svelte";
@@ -61,7 +63,7 @@
   $effect(() => {
     const a = ws.active;
     if (a && a !== lastActive && compact) untrack(() => (ui.mobileView = "editor"));
-    if (a && a !== lastActive && overlayTree && L.side === "files") untrack(() => (L.treeOpen = false));
+    if (a && a !== lastActive && overlayTree && L.side !== "git") untrack(() => (L.treeOpen = false));
     lastActive = a;
   });
   // Tablet in portrait: start with the editor and PDF, the sidebar a tap away.
@@ -223,6 +225,10 @@
 
 <svelte:window onkeydown={handleGlobalKey} />
 
+{#snippet sidebar()}
+  {#if L.side === "git"}<GitPanel />{:else if L.side === "outline"}<OutlinePanel />{:else if L.side === "search"}<SearchPanel />{:else}<FileTree />{/if}
+{/snippet}
+
 <div class="app">
   {#if ws.project || !platform.mobile}<Toolbar />{/if}
 
@@ -258,11 +264,11 @@
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="scrim" onclick={() => (L.treeOpen = false)}></div>
         <aside class="tree floating" style:width="{Math.max(L.tree, 300)}px">
-          {#if L.side === "git"}<GitPanel />{:else}<FileTree />{/if}
+          {@render sidebar()}
         </aside>
       {:else if L.treeOpen}
         <aside class="tree" style:width="{L.tree}px">
-          {#if L.side === "git"}<GitPanel />{:else}<FileTree />{/if}
+          {@render sidebar()}
         </aside>
         <Splitter
           dir="x"
