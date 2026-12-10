@@ -52,7 +52,8 @@ export interface Command {
   run: () => unknown;
 }
 
-const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+/** macOS: ⌘ shortcuts and an app-wide menu bar that can't be hidden. */
+export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const modKey = isMac ? "⌘" : "Ctrl";
 export function fmt(shortcut?: string) {
   return shortcut?.replace("Mod", modKey);
@@ -128,7 +129,7 @@ export const commands: Command[] = [
   { id: "themeSystem", title: "Theme: Follow system", group: "Preferences", run: () => (settings.theme = "system") },
   { id: "toggleCompileOnSave", title: "Toggle compile on save", group: "Preferences", run: () => (settings.compileOnSave = !settings.compileOnSave) },
   { id: "toggleWrap", keywords: "soft wrap word wrap", title: "Toggle line wrapping", group: "Preferences", run: () => (settings.wrap = !settings.wrap) },
-  { id: "toggleMenuBar", title: "Toggle menu bar", group: "View", when: () => isTauri, run: () => (settings.menuBar = !settings.menuBar) },
+  { id: "toggleMenuBar", title: "Toggle menu bar", group: "View", when: () => isTauri && !isMac, run: () => (settings.menuBar = !settings.menuBar) },
   { id: "zoomIn", title: "Editor: larger font", group: "View", shortcut: "Mod+=", run: () => (settings.fontSize = Math.min(28, settings.fontSize + 1)) },
   { id: "zoomOut", title: "Editor: smaller font", group: "View", shortcut: "Mod+-", run: () => (settings.fontSize = Math.max(9, settings.fontSize - 1)) },
   { id: "docs", title: "LaTeX help on CTAN", group: "Help", run: () => openUrl("https://www.ctan.org/") },
