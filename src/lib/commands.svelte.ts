@@ -11,6 +11,7 @@ import { openSearchPanel } from "@codemirror/search";
 import { mcp, disconnectAgents } from "./mcp.svelte";
 import { platform, isCompact } from "./platform.svelte";
 import { zotero, citeFromZotero, addMissingCited, zoteroReachable } from "./zotero.svelte";
+import { openProjectSearch } from "./search.svelte";
 
 export const ui = $state({
   palette: false,
@@ -113,6 +114,9 @@ export const commands: Command[] = [
   { id: "addFiles", title: "Add files to project…", group: "File", when: hasProject, run: () => ws.addFiles("") },
   { id: "showInPdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
   { id: "find", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
+  { id: "projectSearch", title: "Search in project", group: "Edit", shortcut: "Mod+Shift+F", when: () => hasProject() && !isCompact(), run: () => openProjectSearch() },
+  { id: "projectReplace", title: "Replace in project", group: "Edit", shortcut: "Mod+Shift+H", when: () => hasProject() && !isCompact(), run: () => openProjectSearch({ replace: true }) },
+  { id: "outline", title: "Show document outline", group: "View", shortcut: "Mod+Shift+O", when: () => hasProject() && !isCompact(), run: () => { settings.layout.treeOpen = true; settings.layout.side = "outline"; } },
   { id: "zoteroCite", title: "Insert citation from Zotero…", group: "Edit", when: () => desktop() && ws.active != null && /\.(tex|typ|ltx)$/i.test(ws.active) && !zotero.picking, run: () => citeFromZotero() },
   { id: "zoteroAddCited", title: "Zotero: add cited references missing from the .bib", group: "Edit", when: () => zoteroReachable(desktop()) && hasProject() && !zotero.adding, run: () => addMissingCited() },
   { id: "spellFix", title: "Spelling: suggestions for the word at the cursor", group: "Edit", shortcut: "Mod+.", when: () => ws.active != null && settings.spellcheck, run: () => { if (!ws.editor?.spellMenuAtCursor()) toast({ kind: "info", source: "KernTeX", title: "No misspelled word at the cursor" }); } },

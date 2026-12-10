@@ -125,6 +125,10 @@ class Workspace {
   lastTextTab: string | null = null;
   /** Tab whose conflict is shown side by side (compare dialog). */
   comparing: string | null = $state(null);
+  /** Bumped on every edit in the editor (the outline and the project search follow it). */
+  editVersion = $state(0);
+  /** File and 1-based line of the editor's cursor. */
+  cursor: { path: string; line: number } | null = $state(null);
 
   #pendingCompile = false;
   /** Duration of the last successful and of the last finished build (ms), for auto-compile. */
@@ -658,6 +662,7 @@ class Workspace {
     const tab = this.tabs.find((t) => t.path === path);
     if (!tab) return;
     tab.dirty = text !== tab.saved;
+    this.editVersion++;
     if (this.#applyingDisk) return;
     if (settings.autosave && tab.dirty) {
       clearTimeout(this.#autosaveTimer);

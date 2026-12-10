@@ -13,7 +13,7 @@ import typstPdfUrl from "./typst-sample.pdf?url";
 import exampleImageUrl from "../../../src-tauri/templates/welcome/images/example.png?url";
 import sampleDetails from "./details.json";
 import { contentTag } from "../workspace.svelte";
-import type { BuildDetails, CiteRef, CompileRequest, CompileResult, Diagnostic, FileNode, ProjectInfo } from "../types";
+import type { BuildDetails, CiteRef, CompileRequest, CompileResult, Diagnostic, FileNode, ProjectInfo, SearchQuery, SearchMatch, MatchAt } from "../types";
 
 const emptyDetails: BuildDetails = { program: null, format: null, documentClass: null, packages: [], passes: 0, enginePath: null, outDir: null, logPath: null };
 
@@ -23,12 +23,14 @@ const PROJECT_NAME = demoTypst ? "Welcome to Typst" : "Welcome to KernTeX";
 const ROOT = `/home/demo/Documents/${PROJECT_NAME}`;
 const MAIN = demoTypst ? "main.typ" : "main.tex";
 const samplePdfUrl = demoTypst ? typstPdfUrl : latexPdfUrl;
+// The appendix is included, so the outline and project search span two files.
+const mockMainTex = welcomeTex.replace("\\end{document}", "\\appendix\n\\input{chapters/appendix}\n\n\\end{document}");
 const files = new Map<string, string>(demoTypst ? [
   ["main.typ", welcomeTyp],
   ["references.bib", welcomeTypBib],
   ["images/example.png", "<binary>"],
 ] : [
-  ["main.tex", welcomeTex],
+  ["main.tex", mockMainTex],
   ["references.bib", welcomeBib],
   ["images/example.png", "<binary>"],
   ["chapters/appendix.tex", "% !TEX root = ../main.tex\n\\section{Appendix}\nMore contnet, see teh \\ref{sec:intro}.\n"],
@@ -49,6 +51,57 @@ let demoFirstRun = typeof location !== "undefined" && new URLSearchParams(locati
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const err = (title: string, hint?: string) => ({ source: "fileSystem", title, detail: null, hint: hint ?? null });
+
+function mockSearchRegex(q: SearchQuery): RegExp {
+  if (!q.query) throw { source: "app", title: "Nothing to search for", detail: null, hint: "Type the text you want to find." };
+  let src = q.regex ? q.query : q.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (q.wholeWord) src = (/^\w/.test(q.query) ? "\\b" : "") + `(?:${src})` + (/\w$/.test(q.query) ? "\\b" : "");
+  try {
+    return new RegExp(src, `gmu${q.caseSensitive ? "" : "i"}`);
+  } catch (e) {
+    throw { source: "app", title: "The regular expression isn't valid", detail: String((e as Error).message), hint: `Check brackets and escapes in “${q.query}”. To search for a character like ( [ . * + ? \\ literally, put a backslash before it, or switch off “Regular expression”.` };
+  }
+}
+
+function mockMatches(text: string, re: RegExp): SearchMatch[] {
+  const starts = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+  const pos = (o: number) => {
+    let l = starts.length - 1;
+    while (starts[l] > o) l--;
+    return [l + 1, o - starts[l] + 1];
+  };
+  const out: SearchMatch[] = [];
+  for (const m of text.matchAll(re)) {
+    if (!m[0]) continue;
+    const [line, column] = pos(m.index!);
+    const [endLine, endColumn] = pos(m.index! + m[0].length);
+    const lineText = text.slice(starts[line - 1], starts[line] != null ? starts[line] - 1 : text.length);
+    const indent = lineText.length - lineText.trimStart().length;
+    const from = Math.max(0, column - 1 - indent);
+    out.push({ line, column, endLine, endColumn, preview: lineText.trimStart(), previewFrom: from, previewTo: endLine === line ? endColumn - 1 - indent : lineText.length - indent });
+  }
+  return out;
+}
+
+function mockReplace(text: string, re: RegExp, replacement: string, regex: boolean, only: MatchAt[] | null): { text: string; count: number } {
+  const want = only ? new Set(only.map((o) => `${o.line}:${o.column}`)) : null;
+  let count = 0;
+  let found = 0;
+  const out = text.replace(re, (...args) => {
+    const m = args[0] as string;
+    const offset = args.find((x, i) => i > 0 && typeof x === "number") as number;
+    const before = text.slice(0, offset);
+    const line = before.split("\n").length;
+    const col = offset - before.lastIndexOf("\n");
+    if (!m || (want && !want.has(`${line}:${col}`))) return m;
+    if (want) found++;
+    count++;
+    return regex ? m.replace(new RegExp(re.source, re.flags.replace("g", "")), replacement) : replacement;
+  });
+  if (want && found !== want.size) throw { source: "app", title: "The text changed since the search", detail: null, hint: "Nothing was replaced. Search again, then replace." };
+  return { text: out, count };
+}
 
 function tree(): FileNode[] {
   const rootNodes: FileNode[] = [];
@@ -303,6 +356,57 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
         .filter((f) => f != null)
         .map((f) => `@${f.kind === "book" ? "book" : "article"}{${f.key},\n  title = {${f.title}},\n  author = {${f.authors.join(" and ")}},\n  ${a.biblatex ? "date" : "year"} = {${f.year}},\n}`)
         .join("\n\n");
+    case "search_project": {
+      // Rough stand-in for core/search.rs (JavaScript regex syntax, no .gitignore).
+      const q = a.query as SearchQuery;
+      const re = mockSearchRegex(q);
+      const buffers = a.buffers as Record<string, string>;
+      const out = [];
+      let matchCount = 0;
+      let searched = 0;
+      for (const path of [...files.keys()].sort()) {
+        const raw = buffers[path] ?? files.get(path)!;
+        if (raw === "<binary>" || /\.(aux|log)$/.test(path)) continue;
+        searched++;
+        const text = raw.replace(/\r\n?/g, "\n");
+        const matches = mockMatches(text, re);
+        if (matches.length) {
+          matchCount += matches.length;
+          out.push({ path, matches, tag: path in buffers ? null : contentTag(raw), buffer: path in buffers });
+        }
+      }
+      await delay(60);
+      return { files: out, matchCount, filesSearched: searched, truncated: false, skippedLarge: [] };
+    }
+    case "replace_in_text": {
+      const re = mockSearchRegex(a.query as SearchQuery);
+      return mockReplace(a.text as string, re, a.replacement as string, a.query.regex, a.only as MatchAt[] | null);
+    }
+    case "replace_in_files": {
+      const re = mockSearchRegex(a.query as SearchQuery);
+      const replaced = [];
+      const failed = [];
+      for (const t of a.targets as { path: string; expected: string | null; only: MatchAt[] | null }[]) {
+        const raw = files.get(t.path);
+        if (raw == null || (t.expected != null && contentTag(raw) !== t.expected)) {
+          failed.push({ path: t.path, reason: "Changed on disk since the search; search again" });
+          continue;
+        }
+        const crlf = raw.includes("\r\n");
+        let r: { text: string; count: number };
+        try {
+          r = mockReplace(raw.replace(/\r\n?/g, "\n"), re, a.replacement as string, a.query.regex, t.only);
+        } catch (e) {
+          failed.push({ path: t.path, reason: (e as { title: string }).title });
+          continue;
+        }
+        if (r.count === 0) continue;
+        const next = crlf ? r.text.replace(/\n/g, "\r\n") : r.text;
+        files.set(t.path, next);
+        replaced.push({ path: t.path, original: raw, tag: contentTag(next), count: r.count });
+      }
+      return { replaced, failed };
+    }
     case "scan_refs": {
       const labels: { name: string; file: string; line: number }[] = [];
       const citations: CiteRef[] = [];
@@ -488,7 +592,7 @@ const gitRepo = {
 };
 const committed = new Map(files);
 // The last commit had an older heading and sentence: a small, typical diff.
-if (!demoTypst) committed.set("main.tex", welcomeTex.replace("\\section{Structure}", "\\section{Document structure}").replace("The table of contents above is generated automatically.", "The table of contents is generated."));
+if (!demoTypst) committed.set("main.tex", mockMainTex.replace("\\section{Structure}", "\\section{Document structure}").replace("The table of contents above is generated automatically.", "The table of contents is generated."));
 committed.delete("chapters/appendix.tex");
 let lastCommit = { hash: "3f2c1ab", subject: "Add bibliography", time: Math.floor(Date.now() / 1000) - 7200 };
 let gitCancel = false;
