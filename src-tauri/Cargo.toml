@@ -85,6 +85,8 @@ windows-sys = { version = "0.101", features = [
   "Win32_Security_Authorization",
   "Win32_Security_Isolation",
   "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Kernel",
   "Win32_System_Com",
   "Win32_System_SystemServices",
   "Win32_System_Threading",
@@ -98,5 +100,9 @@ rmcp = { version = "3.11", default-features = false, features = ["client", "serv
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+# Unwind, not abort: a panic in a background thread or command must not take the
+# whole app down (the Typst compile and the Tauri command runtime catch it), and
+# core/crash.rs writes a local report either way. FFI entry points still abort
+# on a panic (extern "C" does that since Rust 1.81).
+panic = "unwind"
 strip = true

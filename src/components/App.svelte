@@ -7,6 +7,7 @@
   import { isTauri } from "../lib/api";
   import { initMenu } from "../lib/menu.svelte";
   import { toast } from "../lib/toasts.svelte";
+  import { checkCrashReport } from "../lib/crash";
   import Toolbar from "./Toolbar.svelte";
   import StartScreen from "./StartScreen.svelte";
   import FileTree from "./FileTree.svelte";
@@ -149,6 +150,7 @@
     window.addEventListener("focusin", focusIn);
     window.addEventListener("focusout", () => setTimeout(() => (editorFocused = !!document.activeElement?.closest(".cm-editor")), 0));
     ws.init();
+    void checkCrashReport();
     initMcp();
     git.init();
     const disposeMenu = initMenu();

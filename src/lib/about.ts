@@ -62,3 +62,25 @@ export function reportProblemUrl(): string {
   ].join("\n");
   return `${LINKS.issues}/new?body=${encodeURIComponent(body)}`;
 }
+
+/** GitHub issue for a crash report from an earlier run; the user reviews and sends it. */
+export function crashReportUrl(report: string): string {
+  // Keep the URL short enough for browsers and GitHub (about 8 KB).
+  const text = report.length > 5000 ? `${report.slice(0, 5000)}\n… (cut, the full report is in the crash reports folder)` : report;
+  const body = [
+    "**What were you doing when KernTeX closed?**",
+    "",
+    "",
+    "---",
+    `- KernTeX: ${APP_VERSION}`,
+    `- OS: ${osName()}`,
+    "",
+    "<details><summary>Crash report</summary>",
+    "",
+    "```",
+    text,
+    "```",
+    "</details>",
+  ].join("\n");
+  return `${LINKS.issues}/new?title=${encodeURIComponent("KernTeX closed unexpectedly")}&body=${encodeURIComponent(body)}`;
+}

@@ -19,6 +19,10 @@ use tauri::Manager;
 #[cfg(feature = "app")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Local crash reports (core/crash.rs), set up before anything can panic.
+    if let Some(dir) = core::crash::default_dir(APP_ID) {
+        core::crash::install(dir);
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -49,6 +53,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::detect_engines,
+            commands::take_crash_report,
+            commands::open_crash_folder,
+            commands::is_store_install,
+            commands::open_store_review,
             commands::open_project,
             commands::read_tree,
             commands::project_exists,
@@ -124,5 +132,14 @@ pub fn run() {
             commands::set_menu,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running KernTeX");
+        .unwrap_or_else(|e| {
+            // E.g. no usable WebView2: note it and exit, instead of a panic.
+            core::crash::record_error("KernTeX couldn't start", &e.to_string());
+            eprintln!("error while running KernTeX: {e}");
+            std::process::exit(1);
+        });
 }
+
+/// The app identifier from tauri.conf.json (also the local data folder's name).
+#[cfg(feature = "app")]
+const APP_ID: &str = "io.github.nicolasasauer.kerntex";

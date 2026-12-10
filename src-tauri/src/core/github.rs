@@ -123,7 +123,7 @@ pub struct SignIn {
 
 impl SignIn {
     fn lock(&self, file: &Path) -> MutexGuard<'_, State> {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !s.loaded {
             s.loaded = true;
             s.pending = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok());

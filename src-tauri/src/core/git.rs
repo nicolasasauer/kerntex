@@ -148,7 +148,7 @@ pub struct GitCancel {
 
 impl GitCancel {
     pub fn cancel(&self) -> bool {
-        if let Some(child) = self.child.lock().unwrap().as_mut() {
+        if let Some(child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             self.canceled.store(true, Ordering::SeqCst);
             kill_tree(child);
             return true;
@@ -1089,7 +1089,7 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
     }
     c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut stdout, mut stderr) = {
-        let mut slot = cancel.child.lock().unwrap();
+        let mut slot = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
         cancel.canceled.store(false, Ordering::SeqCst);
         let mut child = c.spawn().map_err(|e| AppError::new(ErrorSource::Git, "Couldn't start Git").detail(e.to_string()))?;
         let io = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
@@ -1127,9 +1127,9 @@ fn run_network(root: &Path, op: &str, args: &[&str], cancel: &GitCancel, mut pro
         }
     }
     let out = t_out.join().unwrap_or_default();
-    let status = cancel.child.lock().unwrap().take().map(|mut ch| ch.wait());
+    let status = cancel.child.lock().unwrap_or_else(|e| e.into_inner()).take().map(|mut ch| ch.wait());
     drop(askpass);
-    let sign_in = std::mem::take(&mut *session.lock().unwrap());
+    let sign_in = std::mem::take(&mut *session.lock().unwrap_or_else(|e| e.into_inner()));
     if cancel.canceled.swap(false, Ordering::SeqCst) {
         return Err(
             AppError::new(ErrorSource::Git, format!("{} canceled", capitalize(op))).hint("Nothing was lost. Try again whenever you like.")
@@ -1235,7 +1235,7 @@ fn start_askpass(root: &Path, session: &Arc<Mutex<SignIn>>, ask: Ask) -> Option<
             remember: None,
         };
         {
-            let mut s = session.lock().unwrap();
+            let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(t) = &target {
                 if s.target.as_ref().is_some_and(|old| old.host != t.host || old.protocol != t.protocol) {
                     // Another host (e.g. a submodule): start over.
@@ -1253,7 +1253,7 @@ fn start_askpass(root: &Path, session: &Arc<Mutex<SignIn>>, ask: Ask) -> Option<
         }
         // Wait for the user without holding the lock.
         let outcome = ask(prompt);
-        let mut s = session.lock().unwrap();
+        let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
         match outcome {
             Outcome::Answered(a) => {
                 match kind {

@@ -305,7 +305,7 @@ impl Cache {
         let path = file_for(root, main_file).ok_or_else(missing)?;
         let meta = std::fs::metadata(&path).map_err(|e| AppError::io("read the SyncTeX file", &path, e))?;
         let stamp = (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len());
-        let mut slot = self.slot.lock().unwrap();
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = slot.as_ref().filter(|c| c.path == path && c.stamp == stamp) {
             return Ok(c.data.clone());
         }
