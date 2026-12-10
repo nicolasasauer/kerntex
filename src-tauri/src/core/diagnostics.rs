@@ -117,7 +117,9 @@ pub fn parse_tectonic(output: &str) -> Vec<Diagnostic> {
             }
             j += 1;
         }
-        if let Some(blocked) = blocked_access(rest, &message, writing.take().filter(|_| severity == Severity::Error)) {
+        if is_null_device_probe(rest) {
+            // A package finding out the operating system, see `is_null_device_probe`.
+        } else if let Some(blocked) = blocked_access(rest, &message, writing.take().filter(|_| severity == Severity::Error)) {
             push(&mut out, Severity::Error, "KernTeX".into(), None, None, blocked);
         } else if severity == Severity::Warning && is_font_request(rest) {
             // XeTeX reporting each font it loads, not a problem.
@@ -199,6 +201,53 @@ fn blocked_access(rest: &str, message: &str, writing: Option<&str>) -> Option<St
     Some(format!("{BLOCKED} write “{shown}”, which is outside the build folder"))
 }
 
+/// Start of the message for a program a package wanted to run (shell escape).
+pub(crate) const SHELL_ESCAPE_REFUSED: &str = "Shell escape is off, so this command wasn't run:";
+
+/// `runsystem(mkdir x)...disabled.` (also `...disabled (restricted).`) → "mkdir x".
+fn refused_shell_command(line: &str) -> Option<&str> {
+    let rest = line.trim_end().strip_prefix("runsystem(")?;
+    let (command, tail) = rest.rsplit_once(")...")?;
+    tail.starts_with("disabled").then_some(command)
+}
+
+/// A message that only says shell escape is off: TeX's refusals, shellesc's and
+/// ifplatform's notes about it, and a package's error that it needs it.
+pub(crate) fn is_about_shell_escape(d: &Diagnostic) -> bool {
+    let m = d.message.to_lowercase();
+    m.starts_with(&SHELL_ESCAPE_REFUSED.to_lowercase())
+        || m.contains("shell escape")
+        || m.contains("shell-escape")
+        || m.contains("write18")
+        || (d.source == "ifplatform" && m.contains("windows or *nix"))
+}
+
+/// When a package stops the build because it needs shell escape, the notes
+/// leading up to it (`Shell escape disabled`, `runsystem(…)…disabled`,
+/// ifplatform's guesses) only say the same: they go, and the error says why.
+/// Without such an error they stay, as notes.
+pub fn fold_shell_escape(diags: &mut Vec<Diagnostic>) {
+    let needed = diags.iter().any(|d| d.severity == Severity::Error && is_about_shell_escape(d));
+    if needed {
+        diags.retain(|d| d.severity == Severity::Error || !is_about_shell_escape(d));
+        return;
+    }
+    for d in diags.iter_mut().filter(|d| d.severity == Severity::Warning && is_about_shell_escape(d)) {
+        d.severity = Severity::Info;
+        d.hint.get_or_insert_with(|| SHELL_ESCAPE_HINT.to_string());
+    }
+    diags.sort_by_key(|d| d.severity);
+}
+
+const SHELL_ESCAPE_HINT: &str = "A package wanted to run a program on your computer while compiling (shell escape). KernTeX doesn't allow that, so a document can't run programs or touch files outside the project. The package went on without it; if something is missing in the PDF, use a package that works without shell escape.";
+
+/// ifplatform tries to open the Windows null device (`nul:`) to find out the
+/// operating system; Windows refuses that kind of open. Harmless.
+fn is_null_device_probe(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    ["open of input nul:", "open of input nul ", "open of input /dev/null"].iter().any(|p| m.starts_with(p))
+}
+
 fn is_engine_gave_up(msg: &str) -> bool {
     msg.starts_with("something bad happened inside") || msg.contains("engine had an unrecoverable error")
 }
@@ -260,11 +309,20 @@ pub fn parse_tex_log_in(log: &str, root: Option<&Path>) -> Vec<Diagnostic> {
                     message.push(' ');
                     message.push_str(l[cont_prefix.len()..].trim());
                     j += 1;
+                } else if lines[j].starts_with([' ', '\t']) && !l.is_empty() {
+                    // Packages that break the line themselves (ifplatform) indent the rest.
+                    if !message.is_empty() {
+                        message.push(' ');
+                    }
+                    message.push_str(l.trim_end());
+                    j += 1;
                 } else {
                     break;
                 }
             }
-            let ln = extract_input_line(&message);
+            // "on input line N" counts lines of the file TeX is reading: a package's
+            // own lines say nothing about the project file around it.
+            let ln = extract_input_line(&message).filter(|_| files.innermost_is_project());
             let message = strip_input_line(&message);
             let severity = if ["may have changed", "Rerun"].iter().any(|k| message.contains(k)) || is_bibtex_fallback(&message) {
                 Severity::Info
@@ -274,6 +332,13 @@ pub fn parse_tex_log_in(log: &str, root: Option<&Path>) -> Vec<Diagnostic> {
             push(&mut out, severity, source, files.current(), ln, message);
             files.scan(line);
             i = j;
+            continue;
+        }
+
+        // `runsystem(mkdir _minted-main)...disabled.`: a package wanted to run a program.
+        if let Some(command) = refused_shell_command(line) {
+            push(&mut out, Severity::Warning, "LaTeX".into(), files.current(), None, format!("{SHELL_ESCAPE_REFUSED} “{command}”"));
+            i += 1;
             continue;
         }
 
@@ -546,6 +611,11 @@ pub fn mark_foreign_files(diags: &mut Vec<Diagnostic>, in_project: impl Fn(&str)
             out.push((d, vec![]));
             continue;
         };
+        // A package file with a Latin-1 character (lineno.sty has one in a comment):
+        // nothing the user can do, and saving their own files as UTF-8 wouldn't help.
+        if d.severity != Severity::Error && d.message.starts_with("Invalid UTF-8") {
+            continue;
+        }
         d.file = None;
         d.line = None;
         d.column = None;
@@ -585,6 +655,10 @@ pub fn mark_foreign_files(diags: &mut Vec<Diagnostic>, in_project: impl Fn(&str)
 }
 
 fn push(out: &mut Vec<Diagnostic>, severity: Severity, source: String, file: Option<String>, line: Option<u32>, message: String) {
+    // A message without words helps nobody (and shows as an empty row).
+    if message.trim().is_empty() {
+        return;
+    }
     let file = file.map(|f| normalize_file(&f));
     let hint = hint_for(&message);
     let d = Diagnostic { severity, source, file, line, column: None, end_line: None, end_column: None, message, hint, fixes: vec![] };
@@ -597,7 +671,7 @@ fn push(out: &mut Vec<Diagnostic>, severity: Severity, source: String, file: Opt
 /// ("Object @figure.12 already defined" ×33) becomes one entry.
 fn finish(out: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let mut grouped: Vec<(Diagnostic, usize)> = Vec::new();
-    for mut d in out {
+    for mut d in out.into_iter().filter(|d| !d.message.trim().is_empty()) {
         place_generated(&mut d);
         let key = |x: &Diagnostic| (x.severity, x.source.clone(), x.file.is_none(), group_key(&x.message));
         match grouped.iter_mut().find(|(g, _)| d.file.is_none() && key(g) == key(&d)) {
@@ -1008,6 +1082,8 @@ pub fn hint_for(msg: &str) -> Option<String> {
         "KernTeX runs the TeX engine in a sandbox that can only read the project, TeX's packages and system fonts, so documents can't reach your other files. Copy the file into the project and use a relative path such as images/logo.png.".to_string()
     } else if m.starts_with(BLOCKED) {
         "KernTeX runs the TeX engine in a sandbox that can only write into the build folder. Use a plain file name in \\openout (e.g. notes.txt, without ../ or C:/); it ends up in .kerntex/out.".to_string()
+    } else if m.starts_with(SHELL_ESCAPE_REFUSED) {
+        SHELL_ESCAPE_HINT.to_string()
     } else if m.contains("Invalid font") {
         format!("The PDF writer (xdvipdfmx) couldn't embed a font. {VARIABLE_FONT}")
     } else if m.contains("Undefined control sequence") {
@@ -1113,6 +1189,11 @@ struct Frame {
 impl FileStack<'_> {
     fn current(&self) -> Option<String> {
         self.stack.iter().rev().find_map(|f| f.project.clone())
+    }
+
+    /// Whether the file TeX is reading is one of the project's (or nothing is known).
+    fn innermost_is_project(&self) -> bool {
+        self.stack.last().is_none_or(|f| f.project.is_some())
     }
 
     /// The project file `name` stands for, if it is one.
@@ -1423,21 +1504,42 @@ mod tests {
         assert_eq!(warnings.len(), 8, "{warnings:#?}");
     }
 
+    fn warning_in(file: &str, message: &str) -> Diagnostic {
+        Diagnostic {
+            severity: Severity::Warning,
+            source: "LaTeX".into(),
+            file: Some(file.into()),
+            line: Some(3),
+            column: None,
+            end_line: None,
+            end_column: None,
+            message: message.into(),
+            hint: None,
+            fixes: vec![],
+        }
+    }
+
+    /// [`mark_foreign_files`] in a project that has only main.tex.
+    fn mark_foreign(mut d: Vec<Diagnostic>) -> Vec<Diagnostic> {
+        mark_foreign_files(&mut d, |f| f == "main.tex");
+        d
+    }
+
     #[test]
     fn package_files_are_notes_with_their_own_hint() {
         let root = kit_project("packages");
         let d = kit_diagnostics(&root);
         std::fs::remove_dir_all(&root).ok();
-        let utf8: Vec<_> = d.iter().filter(|x| x.message.contains("Invalid UTF-8")).collect();
-        assert_eq!(utf8.len(), 1, "{utf8:#?}");
-        let u = utf8[0];
-        assert_eq!((u.severity, u.file.as_deref(), u.line), (Severity::Info, None, None));
-        assert!(
-            u.message.contains("fmtcount.sty") && u.message.contains("fcprefix.sty") && u.message.contains("fc-english.def"),
-            "{}",
-            u.message
-        );
-        assert!(!u.hint.as_deref().unwrap().contains("XeLaTeX"), "{u:?}");
+        // fmtcount.sty, fcprefix.sty and fc-english.def aren't UTF-8: nothing to do about that.
+        assert!(!d.iter().any(|x| x.message.contains("Invalid UTF-8")), "{d:#?}");
+        // Other notes of package files are kept, with the hint that says where they come from.
+        let foreign = mark_foreign(vec![
+            warning_in("fmtcount.sty", "Some note"),
+            warning_in("fmtcount.sty", "Invalid UTF-8 byte or sequence at line 3 replaced by U+FFFD."),
+        ]);
+        assert_eq!(foreign.len(), 1, "{foreign:#?}");
+        assert_eq!((foreign[0].severity, foreign[0].message.as_str()), (Severity::Info, "Some note (in the package file fmtcount.sty)"));
+        assert!(foreign[0].hint.as_deref().unwrap().contains("TeX package"), "{foreign:?}");
         // In a project file the hint is about the file's encoding, not about the engine.
         let own = parse_tectonic("warning: main.tex:3: Invalid UTF-8 byte or sequence at line 3 replaced by U+FFFD.\n");
         assert!(own[0].hint.as_deref().unwrap().contains("UTF-8") && !own[0].hint.as_deref().unwrap().contains("XeLaTeX"));
@@ -1563,6 +1665,54 @@ mod tests {
         assert_eq!(d[0].source, "hyperref");
         assert_eq!(d[0].line, Some(9));
         assert!(d[0].message.contains("removing"));
+    }
+
+    #[test]
+    fn indented_warning_lines_and_package_lines() {
+        // ifplatform breaks its warnings itself; shellesc's line 73 is a line of shellesc.sty.
+        let log = "(./main.tex (minted.sty (shellesc.sty\n\nPackage shellesc Warning: Shell escape disabled on input line 73.\n\n)\
+            (ifplatform.sty\n\nPackage ifplatform Warning: \n    shell escape is disabled, so I can only detect \\ifwindows.\n\n)\
+            )\nrunsystem(mkdir _minted-main)...disabled (restricted).\n\nPackage foo Warning: Own text on input line 9.\n)";
+        let d = parse_tex_log(log);
+        assert!(d.iter().all(|x| !x.message.trim().is_empty()), "{d:#?}");
+        let at = |m: &str| {
+            d.iter().find(|x| x.message.contains(m)).map(|x| (x.file.as_deref(), x.line)).unwrap_or_else(|| panic!("{m}: {d:#?}"))
+        };
+        assert_eq!(at("Shell escape disabled"), (Some("main.tex"), None));
+        assert_eq!(at("shell escape is disabled, so I can only detect \\ifwindows"), (Some("main.tex"), None));
+        assert_eq!(at("Own text"), (Some("main.tex"), Some(9)));
+        assert_eq!(at(SHELL_ESCAPE_REFUSED), (Some("main.tex"), None));
+        assert!(d.iter().any(|x| x.message == format!("{SHELL_ESCAPE_REFUSED} “mkdir _minted-main”")), "{d:#?}");
+    }
+
+    #[test]
+    fn shell_escape_notes_fold_into_the_error_that_needs_it() {
+        let log = "(./main.tex\nPackage shellesc Warning: Shell escape disabled on input line 2.\n\
+            runsystem(pdfcrop x.pdf)...disabled.\nLaTeX Warning: Reference `a' on page 1 undefined on input line 5.\n)";
+        // Without an error, the package went on without it: notes that say why.
+        let mut notes = parse_tex_log(log);
+        fold_shell_escape(&mut notes);
+        let shell: Vec<_> = notes.iter().filter(|x| is_about_shell_escape(x)).collect();
+        assert_eq!(shell.len(), 2, "{notes:#?}");
+        assert!(shell.iter().all(|x| x.severity == Severity::Info && x.hint.as_deref().is_some_and(|h| h.contains("shell escape"))));
+        // With minted's error they only repeat it.
+        let mut d = parse_tex_log(
+            &log.replace("\n)", "\n./main.tex:3: Package minted Error: You must invoke LaTeX with the -shell-escape flag.\n)"),
+        );
+        fold_shell_escape(&mut d);
+        assert_eq!(d.len(), 2, "{d:#?}");
+        assert!(d[0].source == "minted" && d[1].message.starts_with("Reference `a'"), "{d:#?}");
+    }
+
+    #[test]
+    fn null_device_probe_and_empty_messages_are_dropped() {
+        // Real Tectonic output on Windows: ifplatform opening `nul:`, and the warning
+        // whose text (`runsystem(…)…disabled.`) is on the next line.
+        let out = "warning: open of input nul: failed\ncaused by: Unzulässige Funktion. (os error 1)\n\
+            warning: main.tex:4: \nrunsystem(if not exist _minted-main mkdir _minted-main)...disabled.\nwarning: \n";
+        assert!(parse_tectonic(out).is_empty(), "{:#?}", parse_tectonic(out));
+        // Any other file that can't be opened is still reported.
+        assert_eq!(parse_tectonic("warning: open of input null.tex failed\ncaused by: not found (os error 2)\n").len(), 1);
     }
 
     #[test]
