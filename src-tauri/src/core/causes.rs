@@ -14,7 +14,9 @@
 //! * An undefined command that a common package provides gets "load the package".
 //! * A package's warning without a line points at where the package is loaded.
 
-use super::diagnostics::{find_loaded_name, Diagnostic, ErrorSite, Fix, LogTrace, Severity, TextEdit};
+use super::diagnostics::{
+    find_loaded_name, fold_shell_escape, is_about_shell_escape, Diagnostic, ErrorSite, Fix, LogTrace, Severity, TextEdit,
+};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,6 +217,8 @@ pub struct Build<'a> {
     /// How KernTeX ran it, e.g. "Tectonic" or "latexmk (pdfLaTeX)".
     pub engine_label: &'a str,
     pub main_file: &'a str,
+    /// The user allowed shell escape for this project and the engine got it (latexmk).
+    pub shell_escape: bool,
 }
 
 /// Re-locates, explains and adds fixes to the LaTeX diagnostics of a build.
@@ -255,10 +259,302 @@ pub fn explain(diags: &mut Vec<Diagnostic>, build: &Build, read: impl Fn(&str) -
         });
     }
 
+    for d in diags.iter_mut().filter(|d| d.severity == Severity::Error) {
+        locate_package_error(d, &mut sources);
+        if d.source == "minted" && is_about_shell_escape(d) {
+            explain_minted(d, build, &mut sources);
+        }
+    }
+
     for d in diags.iter_mut().filter(|d| d.severity != Severity::Error) {
         locate_package_message(d, &mut sources);
     }
+    fold_shell_escape(diags);
     diags.sort_by_key(|d| d.severity);
+}
+
+/// `\PackageError` while the package loads (minted's in `\AtEndOfPackage`) is
+/// reported on the line TeX had read up to: `\usepackage` looks ahead for an
+/// optional `[version]`, so that's the next line, often another `\usepackage`.
+/// Point such an error at the `\usepackage` of the package that raised it.
+fn locate_package_error(d: &mut Diagnostic, sources: &mut Sources) {
+    let (Some(file), Some(line)) = (d.file.clone(), d.line) else { return };
+    if d.column.is_some() || !d.message.starts_with(&format!("Package {} Error", d.source)) {
+        return; // located already, or not a package's error
+    }
+    let Some(text) = sources.get(&file) else { return };
+    let code = blank_comments(&text);
+    let Some(cmd) = load_commands(&text).into_iter().find(|c| c.is_package && c.names.items.iter().any(|&(s, e)| text[s..e] == d.source))
+    else {
+        return;
+    };
+    let (cmd_line, _) = position(&text, cmd.start);
+    // TeX's line: the command's own, or the next line with code after it.
+    let after = skip_ws(&code, cmd.names.close + 1);
+    let next_code_line = if after < code.len() { position(&text, after).0 } else { cmd_line };
+    if line != cmd_line && line != next_code_line {
+        return;
+    }
+    let Some(&(s, e)) = cmd.names.items.iter().find(|&&(s, e)| text[s..e] == d.source) else { return };
+    let (l, column) = position(&text, s);
+    set_location(d, &file, l, column, column + utf16_len(&text[s..e]));
+    // The "near …" snippet showed TeX's line, which is no longer the one meant.
+    if let Some(idx) = d.message.find(" — near “") {
+        d.message.truncate(idx);
+    }
+}
+
+/// minted runs Pygments (a Python program) for its colours, which needs shell
+/// escape. listings highlights code within TeX; or the user allows shell escape
+/// for the project, which only latexmk gets (Tectonic stays in its sandbox).
+fn explain_minted(d: &mut Diagnostic, build: &Build, sources: &mut Sources) {
+    if build.shell_escape {
+        // Allowed, and TeX still refused: something outside KernTeX turns it off.
+        d.hint = Some("Shell escape is allowed for this project, but TeX still didn't run Pygments. A latexmkrc in the project or your TeX distribution's settings may turn it off (MiKTeX: Console → Settings), or switch to listings, which needs no shell escape.".into());
+        return;
+    }
+    d.message = "minted needs shell escape, which is off for this project".into();
+    let tectonic = build.engine_label.starts_with("Tectonic");
+    let sandbox = if tectonic { " Tectonic also runs in a sandbox that keeps documents inside the project." } else { "" };
+    let mut hint = format!(
+        "minted colours code with Pygments, a Python program it runs while compiling (“shell escape”). KernTeX compiles without shell escape, because with it a document can run any program on your computer and read or change your files.{sandbox} The package listings colours code within TeX and needs nothing of that."
+    );
+    let usage = minted_usage(sources);
+    let fix = match &usage {
+        Usage::None => {
+            hint.push_str(" Nothing in the project uses minted, so the line can go.");
+            let label = if sources.loads_package("xcolor") {
+                "Remove \\usepackage{minted}"
+            } else {
+                "Replace \\usepackage{minted} with \\usepackage{xcolor}"
+            };
+            minted_package_fix(sources, &[], label)
+        }
+        Usage::Convertible(edits) => {
+            hint.push_str(" “Switch to listings” turns minted's code blocks into listings ones; languages listings doesn't know are shown without colours.");
+            minted_package_fix(sources, edits, "Switch from minted to listings")
+        }
+        Usage::Blocked(what) => {
+            hint.push_str(&format!(
+                " This project uses {what}, which can't be switched automatically: replace \\begin{{minted}}{{lang}} with \\begin{{lstlisting}}[language=lang] (and \\mintinline with \\lstinline) by hand."
+            ));
+            None
+        }
+    };
+    let with = if tectonic { ", compiled with latexmk (needs TeX Live or MiKTeX)" } else { "" };
+    hint.push_str(&format!(
+        " To keep minted, allow shell escape for this project{with}, and only for documents you trust: Python and Pygments must be installed."
+    ));
+    let label = if tectonic { "Allow shell escape (compile with latexmk)" } else { "Allow shell escape for this project" };
+    d.hint = Some(hint);
+    d.fixes = fix.into_iter().chain([Fix::AllowShellEscape { label: label.into() }]).collect();
+}
+
+enum Usage {
+    None,
+    /// Edits that turn every use into listings.
+    Convertible(Vec<TextEdit>),
+    /// Something without a listings counterpart, e.g. "\\setminted".
+    Blocked(String),
+}
+
+/// pygments lexer names → listings languages.
+const LISTINGS_LANGUAGES: &[(&[&str], &str)] = &[
+    (&["python", "py", "python3", "py3", "ipython"], "Python"),
+    (&["java"], "Java"),
+    (&["c"], "C"),
+    (&["cpp", "c++", "cxx"], "C++"),
+    (&["bash", "sh", "shell", "zsh"], "bash"),
+    (&["tex", "latex"], "TeX"),
+    (&["html"], "HTML"),
+    (&["xml"], "XML"),
+    (&["sql"], "SQL"),
+    (&["matlab"], "Matlab"),
+    (&["octave"], "Octave"),
+    (&["r", "rout"], "R"),
+    (&["ruby", "rb"], "Ruby"),
+    (&["perl", "pl"], "Perl"),
+    (&["php"], "PHP"),
+    (&["haskell", "hs"], "Haskell"),
+    (&["fortran"], "Fortran"),
+    (&["lisp", "common-lisp", "cl"], "Lisp"),
+    (&["pascal"], "Pascal"),
+    (&["delphi"], "Delphi"),
+    (&["prolog"], "Prolog"),
+    (&["erlang"], "erlang"),
+    (&["make", "makefile"], "make"),
+    (&["ocaml"], "Caml"),
+    (&["tcl"], "tcl"),
+    (&["vhdl"], "VHDL"),
+    (&["verilog"], "Verilog"),
+    (&["awk"], "Awk"),
+    (&["gnuplot"], "Gnuplot"),
+    (&["mathematica"], "Mathematica"),
+    (&["scilab"], "Scilab"),
+    (&["ada"], "Ada"),
+    (&["cobol"], "Cobol"),
+    (&["postscript"], "PostScript"),
+    (&["xslt"], "XSLT"),
+    (&["vbscript"], "VBScript"),
+    (&["sparql"], "SPARQL"),
+    (&["csh", "tcsh"], "csh"),
+    (&["ksh"], "ksh"),
+];
+
+/// minted's options that listings has too (as listings names them).
+fn listings_option(key: &str, value: Option<&str>) -> Option<String> {
+    let on = value.is_none_or(|v| v.trim() == "true");
+    Some(match (key, value) {
+        ("linenos", _) if on => "numbers=left".into(),
+        ("linenos", _) => String::new(),
+        ("breaklines", _) if on => "breaklines=true".into(),
+        ("breaklines", _) => String::new(),
+        ("autogobble", _) => String::new(),
+        ("frame", Some(v)) if ["single", "lines", "leftline", "topline", "bottomline", "none"].contains(&v.trim()) => {
+            format!("frame={}", v.trim())
+        }
+        ("fontsize", Some(v)) => format!("basicstyle=\\ttfamily{}", v.trim()),
+        ("tabsize" | "firstnumber" | "firstline" | "lastline" | "gobble", Some(v)) => format!("{key}={}", v.trim()),
+        ("mathescape", _) if on => "mathescape=true".into(),
+        ("escapeinside", Some(v)) => format!("escapeinside={}", v.trim()),
+        _ => return None,
+    })
+}
+
+/// minted's commands that listings has no one-to-one counterpart for.
+const MINTED_ONLY: &[&str] = &[
+    "\\setminted",
+    "\\setmintedinline",
+    "\\usemintedstyle",
+    "\\newminted",
+    "\\newmint",
+    "\\newmintinline",
+    "\\newmintedfile",
+    "\\listoflistings",
+    "\\begin{listing}",
+    "\\mint{",
+    "\\mint[",
+];
+
+/// How the project uses minted, and the edits that switch it to listings.
+fn minted_usage(sources: &mut Sources) -> Usage {
+    let defined = sources.defined_lst_languages();
+    let mut edits = vec![];
+    for file in sources.files.clone() {
+        let Some(text) = sources.get(&file) else { continue };
+        let code = blank_comments(&text);
+        let code_str = String::from_utf8_lossy(&code);
+        let mut i = 0;
+        while let Some(at) = code_str[i..].find('\\').map(|p| p + i) {
+            let rest = &code_str[at..];
+            let whole = |c: &str| {
+                rest.starts_with(c)
+                    && (c.ends_with(['{', '[', '}']) || !rest.as_bytes().get(c.len()).is_some_and(|b| b.is_ascii_alphabetic()))
+            };
+            if let Some(what) = MINTED_ONLY.iter().find(|c| whole(c)) {
+                return Usage::Blocked(what.trim_end_matches(['{', '[']).to_string());
+            }
+            let (command, replacement) = if rest.starts_with("\\begin{minted}") {
+                ("\\begin{minted}", "\\begin{lstlisting}")
+            } else if rest.starts_with("\\mintinline") && !rest.as_bytes().get(11).is_some_and(|b| b.is_ascii_alphabetic()) {
+                ("\\mintinline", "\\lstinline")
+            } else if rest.starts_with("\\inputminted") && !rest.as_bytes().get(12).is_some_and(|b| b.is_ascii_alphabetic()) {
+                ("\\inputminted", "\\lstinputlisting")
+            } else {
+                i = at + 1;
+                continue;
+            };
+            // `[options]{language}` after the command.
+            let mut j = skip_ws(&code, at + command.len());
+            let mut options: Vec<String> = vec![];
+            if code.get(j) == Some(&b'[') {
+                let Some(list) = read_list(&code, j, b'[', b']') else { return Usage::Blocked(command.into()) };
+                for &(s, e) in &list.items {
+                    let item = &text[s..e];
+                    let (key, value) = item.split_once('=').map_or((item.trim(), None), |(k, v)| (k.trim(), Some(v)));
+                    match listings_option(key, value) {
+                        Some(o) if o.is_empty() => {}
+                        Some(o) => options.push(o),
+                        None => return Usage::Blocked(format!("{command} with the option “{key}”")),
+                    }
+                }
+                j = skip_ws(&code, list.close + 1);
+            }
+            let Some(lang) = read_list(&code, j, b'{', b'}') else { return Usage::Blocked(command.into()) };
+            let lexer = text[lang.open + 1..lang.close].trim();
+            if let Some(name) = listings_language(lexer, &defined) {
+                options.insert(0, format!("language={name}"));
+            }
+            let new = if options.is_empty() { replacement.to_string() } else { format!("{replacement}[{}]", options.join(", ")) };
+            edits.push(text_edit(&file, &text, at, lang.close + 1, new));
+            i = lang.close + 1;
+            if command == "\\begin{minted}" {
+                // The code itself is verbatim: skip to its end.
+                let Some(end) = code_str[i..].find("\\end{minted}").map(|p| p + i) else { return Usage::Blocked(command.into()) };
+                edits.push(text_edit(&file, &text, end, end + "\\end{minted}".len(), "\\end{lstlisting}".into()));
+                i = end + "\\end{minted}".len();
+            }
+        }
+    }
+    if edits.is_empty() {
+        Usage::None
+    } else {
+        Usage::Convertible(edits)
+    }
+}
+
+fn listings_language(lexer: &str, defined: &[String]) -> Option<String> {
+    let lower = lexer.to_lowercase();
+    if let Some(name) = defined.iter().find(|d| d.to_lowercase() == lower) {
+        return Some(name.clone());
+    }
+    LISTINGS_LANGUAGES.iter().find(|(names, _)| names.contains(&lower.as_str())).map(|(_, l)| l.to_string())
+}
+
+fn text_edit(file: &str, text: &str, s: usize, e: usize, new: String) -> TextEdit {
+    let (line, column) = position(text, s);
+    let (end_line, end_column) = position(text, e);
+    TextEdit { file: file.into(), line, column, end_line, end_column, old: text[s..e].into(), new }
+}
+
+/// Replaces `\usepackage{minted}` and, with `uses`, its usages: by listings
+/// (unless the project loads it already) and by xcolor, which minted loads and
+/// documents often rely on.
+fn minted_package_fix(sources: &mut Sources, uses: &[TextEdit], label: &str) -> Option<Fix> {
+    let mut lines: Vec<&str> = vec![];
+    if !sources.loads_package("xcolor") {
+        lines.push("\\usepackage{xcolor}");
+    }
+    if !uses.is_empty() && !sources.loads_package("listings") {
+        lines.push("\\usepackage{listings}");
+        lines.push("\\lstset{basicstyle=\\ttfamily, columns=fullflexible, keepspaces=true}");
+    }
+    let (file, text, cmd) = sources.files.clone().into_iter().find_map(|f| {
+        let text = sources.get(&f)?;
+        let cmd = load_commands(&text).into_iter().find(|c| c.is_package && c.names.items.iter().any(|&(s, e)| &text[s..e] == "minted"))?;
+        Some((f, text, cmd))
+    })?;
+    let package_edit = if lines.is_empty() {
+        let Some(Fix::Edit { edits, .. }) = remove_package_fix(&file, &text, "minted") else { return None };
+        edits.into_iter().next()?
+    } else {
+        // The command without minted (nothing if it loads only minted), then the new lines.
+        let (start, end) = (cmd.start, cmd.names.close + 1);
+        let kept = if cmd.names.items.len() == 1 {
+            String::new()
+        } else {
+            let k = cmd.names.items.iter().position(|&(s, e)| &text[s..e] == "minted")?;
+            let mut command = text[start..end].to_string();
+            for (s, e) in removal_ranges(&cmd.names, &[k]).into_iter().rev() {
+                command.replace_range(s - start..e - start, "");
+            }
+            format!("{command}\n")
+        };
+        text_edit(&file, &text, start, end, format!("{kept}{}", lines.join("\n")))
+    };
+    let mut edits = uses.to_vec();
+    edits.push(package_edit);
+    Some(Fix::Edit { label: label.into(), edits })
 }
 
 fn explain_error(
@@ -513,6 +809,28 @@ impl<'a> Sources<'a> {
             self.cache.insert(file.to_string(), text);
         }
         self.cache[file].clone()
+    }
+
+    /// Languages the project defines with `\lstdefinelanguage{name}`.
+    fn defined_lst_languages(&mut self) -> Vec<String> {
+        let mut out = vec![];
+        for file in self.files.clone() {
+            let Some(text) = self.get(&file) else { continue };
+            let code = blank_comments(&text);
+            let cmd = b"\\lstdefinelanguage";
+            let mut from = 0;
+            while let Some(at) = code[from..].windows(cmd.len()).position(|w| w == cmd).map(|p| p + from) {
+                let mut j = skip_ws(&code, at + cmd.len());
+                if let Some(dialect) = read_list(&code, j, b'[', b']') {
+                    j = skip_ws(&code, dialect.close + 1);
+                }
+                if let Some(name) = read_list(&code, j, b'{', b'}') {
+                    out.push(text[name.open + 1..name.close].trim().to_string());
+                }
+                from = at + cmd.len();
+            }
+        }
+        out
     }
 
     fn loads_package(&mut self, pkg: &str) -> bool {
@@ -837,7 +1155,7 @@ mod tests {
         let mut d = parse_tectonic(console);
         merge_tex_log(&mut d, log, Some(root));
         let trace = trace_log(log, Some(root));
-        let build = Build { trace: &trace, engine, engine_label: label, main_file: "thesis.tex" };
+        let build = Build { trace: &trace, engine, engine_label: label, main_file: "thesis.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         d
     }
@@ -904,7 +1222,8 @@ mod tests {
         let log = LOG;
         merge_tex_log(&mut d, log, Some(&root));
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "thesis.tex" };
+        let build =
+            Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "thesis.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         let w = d.iter().find(|x| x.message.contains("inputenc package ignored")).unwrap_or_else(|| panic!("{d:#?}"));
@@ -927,7 +1246,7 @@ mod tests {
         );
         let mut d = parse_tectonic("error: foo-core.tex:12: Missing number, treated as zero\n");
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex" };
+        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         assert_eq!((d[0].file.as_deref(), d[0].line, d[0].column), (Some("mypkgs.sty"), Some(2), Some(22)), "{:#?}", d[0]);
@@ -941,7 +1260,7 @@ mod tests {
         let root = project("addpkg", &[("main.tex", "\\documentclass{article}\n\\begin{document}\n\\includegraphics{x.png}\n")]);
         let mut d = parse_tectonic("error: main.tex:3: Undefined control sequence\n");
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex" };
+        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         assert!(d[0].message.starts_with("Undefined control sequence \\includegraphics"), "{}", d[0].message);
@@ -954,7 +1273,7 @@ mod tests {
         let root = project("primitive", &[("main.tex", "\\documentclass{article}\n\\pdfoutput=1\n")]);
         let mut d = parse_tectonic("error: main.tex:2: Undefined control sequence\n");
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex" };
+        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex", shell_escape: false };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         assert_eq!((d[0].file.as_deref(), d[0].line), (Some("main.tex"), Some(2)));
@@ -969,11 +1288,156 @@ mod tests {
         let mut d =
             parse_tectonic("error: fontspec-xetex.sty:40: Package fontspec Error: The fontspec package requires either XeTeX or LuaTeX\n");
         let trace = trace_log(log, Some(&root));
-        let build = Build { trace: &trace, engine: TexEngine::PdfTex, engine_label: "latexmk (pdfLaTeX)", main_file: "main.tex" };
+        let build = Build {
+            trace: &trace,
+            engine: TexEngine::PdfTex,
+            engine_label: "latexmk (pdfLaTeX)",
+            main_file: "main.tex",
+            shell_escape: false,
+        };
         explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
         std::fs::remove_dir_all(&root).ok();
         assert_eq!((d[0].file.as_deref(), d[0].line), (Some("main.tex"), Some(2)), "{:#?}", d[0]);
         assert!(matches!(&d[0].fixes[0], Fix::UseEngine { engine, .. } if engine == "tectonic"), "{:?}", d[0].fixes);
+    }
+
+    /// Runs a Tectonic build's console and log through the steps `compile` takes.
+    fn pipeline(root: &std::path::Path, console: &str, log: &str) -> Vec<Diagnostic> {
+        use crate::core::diagnostics::{locate_missing_files, mark_follow_ups, mark_foreign_files};
+        let mut d = parse_tectonic(console);
+        merge_tex_log(&mut d, log, Some(root));
+        let trace = trace_log(log, Some(root));
+        let build = Build { trace: &trace, engine: TexEngine::XeTex, engine_label: "Tectonic", main_file: "main.tex", shell_escape: false };
+        explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
+        mark_foreign_files(&mut d, |f| root.join(f).is_file());
+        mark_follow_ups(&mut d);
+        locate_missing_files(&mut d, |f| std::fs::read_to_string(root.join(f)).ok());
+        d
+    }
+
+    /// minted without shell escape, compiled with Tectonic 0.15 on Windows
+    /// (testdata/tectonic-minted.*): one error on `\usepackage{minted}`, nothing else.
+    #[test]
+    fn minted_without_shell_escape_is_one_error_at_its_usepackage() {
+        let tex = include_str!("testdata/tectonic-minted.tex");
+        let root = project("minted", &[("main.tex", tex)]);
+        let d = pipeline(&root, include_str!("testdata/tectonic-minted-console.txt"), include_str!("testdata/tectonic-minted.log"));
+        std::fs::remove_dir_all(&root).ok();
+        // Not `Shell escape disabled`, ifplatform's empty-looking warnings, the `nul`
+        // probe or lineno.sty's Latin-1 byte.
+        assert_eq!(d.len(), 1, "{d:#?}");
+        let e = &d[0];
+        assert_eq!(e.severity, Severity::Error);
+        // TeX said line 4 (`\usepackage{bera}`): the error is minted's.
+        assert_eq!((e.file.as_deref(), e.line, e.column, e.end_column), (Some("main.tex"), Some(3), Some(13), Some(19)), "{e:#?}");
+        assert!(!e.message.contains("near"), "{}", e.message);
+        let hint = e.hint.as_deref().unwrap();
+        assert!(hint.contains("shell escape") && hint.contains("listings") && hint.contains("sandbox"), "{hint}");
+        // Nothing uses minted here: the line goes, and xcolor is loaded already.
+        let Fix::Edit { label, edits } = &e.fixes[0] else { panic!("{:?}", e.fixes) };
+        assert_eq!(label, "Remove \\usepackage{minted}");
+        // Git may check the file out with CRLF (Windows): the whole line goes either way.
+        let eol = if tex.contains("\r\n") { "\r\n" } else { "\n" };
+        assert_eq!(apply(tex, edits), tex.replace(&format!("\\usepackage{{minted}}{eol}"), ""));
+        assert!(matches!(&e.fixes[1], Fix::AllowShellEscape { label } if label.contains("latexmk")), "{:?}", e.fixes);
+    }
+
+    /// minted's error as Tectonic reports it when TeX had read up to `line`: (console, log).
+    fn minted_error(line: u32) -> (String, String) {
+        let msg = "Package minted Error: You must invoke LaTeX with the -shell-escape flag.";
+        (
+            format!("error: main.tex:{line}: {msg}\n"),
+            format!("(main.tex (minted.sty (shellesc.sty\n\nPackage shellesc Warning: Shell escape disabled on input line 73.\n\n))\nrunsystem(if not exist _minted-main mkdir _minted-main)...disabled.\n\n! {msg}\n\nl.{line} \\x\n"),
+        )
+    }
+
+    #[test]
+    fn minted_code_switches_to_listings() {
+        let tex = "\\documentclass{article}\n\\usepackage{amsmath, minted}\n\\lstdefinelanguage{JSON}{morestring=[b]\"}\n\
+            % \\setminted{} in a comment doesn't count\n\\usepackage{xcolor}\n\\begin{document}\n\
+            \\begin{minted}[linenos, frame=lines]{python}\nprint(\"\\mintinline{x}\")\n\\end{minted}\n\
+            Inline \\mintinline{json}|{\"a\": 1}| and \\inputminted{go}{main.go}.\n\\end{document}\n";
+        let root = project("minted-switch", &[("main.tex", tex)]);
+        let (console, log) = minted_error(3);
+        let d = pipeline(&root, &console, &log);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!((d[0].line, d[0].column), (Some(2), Some(22)), "{:#?}", d[0]);
+        let Fix::Edit { label, edits } = &d[0].fixes[0] else { panic!("{:?}", d[0].fixes) };
+        assert_eq!(label, "Switch from minted to listings");
+        assert_eq!(
+            apply(tex, edits),
+            "\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{listings}\n\
+            \\lstset{basicstyle=\\ttfamily, columns=fullflexible, keepspaces=true}\n\\lstdefinelanguage{JSON}{morestring=[b]\"}\n\
+            % \\setminted{} in a comment doesn't count\n\\usepackage{xcolor}\n\\begin{document}\n\
+            \\begin{lstlisting}[language=Python, numbers=left, frame=lines]\nprint(\"\\mintinline{x}\")\n\\end{lstlisting}\n\
+            Inline \\lstinline[language=JSON]|{\"a\": 1}| and \\lstinputlisting{main.go}.\n\\end{document}\n"
+        );
+    }
+
+    #[test]
+    fn minted_features_without_a_listings_counterpart_only_offer_shell_escape() {
+        let tex = "\\documentclass{article}\n\\usepackage{minted}\n\\setminted{fontsize=\\small}\n\\begin{document}\n\\end{document}\n";
+        let root = project("minted-blocked", &[("main.tex", tex)]);
+        let (console, log) = minted_error(3);
+        let d = pipeline(&root, &console, &log);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].line, Some(2), "{:#?}", d[0]);
+        assert!(matches!(&d[0].fixes[..], [Fix::AllowShellEscape { label }] if label.contains("latexmk")), "{:?}", d[0].fixes);
+        assert!(d[0].hint.as_deref().unwrap().contains("\\setminted"), "{:?}", d[0].hint);
+    }
+
+    /// minted's error after a latexmk build: with shell escape off, and allowed.
+    fn minted_with_latexmk(shell_escape: bool) -> Diagnostic {
+        let tex = "\\documentclass{article}\n\\usepackage{minted}\n\\begin{document}\n\\end{document}\n";
+        let root = project(&format!("minted-latexmk-{shell_escape}"), &[("main.tex", tex)]);
+        let log = "(./main.tex (minted.sty)\n./main.tex:3: Package minted Error: You must invoke LaTeX with the -shell-escape flag.\n\nl.3 \\begin\n";
+        let mut d = crate::core::diagnostics::parse_tex_log(log);
+        let trace = trace_log(log, Some(&root));
+        let build =
+            Build { trace: &trace, engine: TexEngine::PdfTex, engine_label: "latexmk (pdfLaTeX)", main_file: "main.tex", shell_escape };
+        explain(&mut d, &build, |f| std::fs::read_to_string(root.join(f)).ok());
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(d.len(), 1, "{d:#?}");
+        d.remove(0)
+    }
+
+    #[test]
+    fn minted_with_latexmk_offers_shell_escape_until_it_is_allowed() {
+        let off = minted_with_latexmk(false);
+        assert_eq!(off.line, Some(2), "{off:#?}");
+        let hint = off.hint.as_deref().unwrap();
+        assert!(!hint.contains("sandbox") && hint.contains("documents you trust"), "{hint}");
+        assert!(
+            matches!(&off.fixes[..], [Fix::Edit { .. }, Fix::AllowShellEscape { label }] if label == "Allow shell escape for this project"),
+            "{:?}",
+            off.fixes
+        );
+        // Allowed and still refused: no offer to allow it again.
+        let on = minted_with_latexmk(true);
+        assert!(on.fixes.is_empty(), "{on:#?}");
+        assert!(on.hint.as_deref().unwrap().contains("latexmkrc"), "{on:#?}");
+    }
+
+    #[test]
+    fn package_error_while_loading_points_at_that_package() {
+        let tex = "\\documentclass{article}\n\\usepackage{foo}% loads\n\n% a comment\n\\usepackage{bar}\nx\n";
+        let root = project("pkg-error", &[("main.tex", tex)]);
+        let run = |line: u32| {
+            let console = format!("error: main.tex:{line}: Package foo Error: Something is off.\n");
+            let log = format!("(main.tex (foo.sty)\n! Package foo Error: Something is off.\n\nl.{line} \\usepackage\n");
+            pipeline(&root, &console, &log)
+        };
+        // TeX's line is the next one with code after \usepackage{foo}, or its own.
+        for line in [5, 2] {
+            let d = run(line);
+            assert_eq!((d[0].line, d[0].column, d[0].end_column), (Some(2), Some(13), Some(16)), "{line}: {:#?}", d[0]);
+        }
+        // Further down it's about something else: TeX's line stays.
+        let d = run(6);
+        assert_eq!((d[0].line, d[0].column), (Some(6), None), "{:#?}", d[0]);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

@@ -489,7 +489,12 @@ async fn progress_keeps_a_slow_build_alive() {
     tokio::spawn(async move {
         for i in 0..5 {
             tokio::time::sleep(Duration::from_millis(400)).await;
-            hub.compile_progress(&Progress { stage: "Downloading packages".into(), detail: Some(format!("pkg{i}.sty")), elapsed_ms: 0 });
+            hub.compile_progress(&Progress {
+                stage: "Downloading packages".into(),
+                detail: Some(format!("pkg{i}.sty")),
+                elapsed_ms: 0,
+                downloads: None,
+            });
         }
         FakeControl(build).cancel();
     });

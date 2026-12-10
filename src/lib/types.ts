@@ -113,13 +113,16 @@ export interface TextEdit {
 export type Fix =
   | { kind: "edit"; label: string; edits: TextEdit[] }
   | { kind: "addPackage"; label: string; package: string }
-  | { kind: "useEngine"; label: string; engine: Engine; flavor?: TexFlavor };
+  | { kind: "useEngine"; label: string; engine: Engine; flavor?: TexFlavor }
+  | { kind: "allowShellEscape"; label: string };
 
 export interface CompileRequest {
   root: string;
   mainFile: string;
   engine: Engine;
   flavor: TexFlavor;
+  /** latexmk only: let the document run programs (`-shell-escape`). */
+  shellEscape?: boolean;
 }
 
 export interface PackageRef {
@@ -155,6 +158,15 @@ export interface Progress {
   stage: string;
   detail: string | null;
   elapsedMs: number;
+  /** Package downloads so far in this build; null until the first one. */
+  downloads?: DownloadProgress | null;
+}
+
+/** Overall download progress: counts only grow. No engine reports a total, so there is no percentage. */
+export interface DownloadProgress {
+  files: number;
+  /** Bytes that arrived so far; null where they can't be measured. */
+  bytes: number | null;
 }
 
 export interface EngineStatus {

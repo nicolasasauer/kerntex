@@ -22,6 +22,7 @@
   import { ws } from "../lib/workspace.svelte";
   import { settings, effectiveTheme } from "../lib/settings.svelte";
   import { ui, fmt, modKey } from "../lib/commands.svelte";
+  import { downloadSummary } from "../lib/downloads";
 
   // Elapsed time ticks while compiling.
   let now = $state(performance.now());
@@ -40,11 +41,9 @@
   /** No new file for this long while downloading: reassure that it isn't stuck. */
   const STALL_MS = 30_000;
 
-  const download = $derived.by(() => {
-    if (ws.status.state !== "running") return null;
-    const m = ws.status.stage.match(/^Downloading packages(?: \((\d+)\))?/);
-    return m ? { count: m[1] ? Number(m[1]) : null } : null;
-  });
+  /** Downloading right now (the stage), and everything downloaded so far in this build. */
+  const downloading = $derived(ws.status.state === "running" && ws.status.stage.startsWith("Downloading packages"));
+  const downloads = $derived(ws.status.state === "running" ? ws.status.downloads : null);
 
   function secs(ms: number) {
     return ms < 10000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms / 1000) + " s";
@@ -99,12 +98,22 @@
         <div class="status running" role="status" aria-live="polite">
           <span class="spinner"></span>
           <span class="stage">
-            {#if download}
-              {ws.status.firstRun ? "First run: downloading TeX packages" : "Downloading packages"}{download.count ? ` (${download.count})` : ""}
+            {#if downloading}
+              {ws.status.firstRun ? "First run: downloading TeX packages" : "Downloading packages"}
             {:else}
               {ws.status.stage}
             {/if}
           </span>
+          {#if downloads}
+            <!-- Overall progress: files and size only grow; no engine reports a total, so no fake percentage. -->
+            <span class="dl" title="Downloaded so far in this build: {downloadSummary(downloads)}">{downloadSummary(downloads)}</span>
+            <div
+              class="dl-bar"
+              role="progressbar"
+              aria-label="Package downloads"
+              aria-valuetext="{downloadSummary(downloads)} downloaded"
+            ><div class="dl-run" class:paused={!downloading}></div></div>
+          {/if}
           {#if stalled}
             <span class="detail wide muted">Still downloading — this only happens on the first compile</span>
           {:else if ws.status.detail}
@@ -288,8 +297,52 @@
     background: var(--hover);
   }
   .status.running {
+    position: relative;
     cursor: default;
     min-width: 280px;
+  }
+  .dl {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Indeterminate: a slow, steady sweep along the bottom edge of the status. */
+  .dl-bar {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 1px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--accent-soft);
+    overflow: hidden;
+    animation: fade-in var(--dur) var(--ease);
+  }
+  .dl-run {
+    width: 30%;
+    height: 100%;
+    border-radius: 1px;
+    background: var(--accent);
+    animation: dl-sweep 1.6s ease-in-out infinite;
+    transition: opacity var(--dur) var(--ease);
+  }
+  /* Typesetting between downloads: keep the count, calm the bar. */
+  .dl-run.paused {
+    opacity: 0.35;
+  }
+  @keyframes dl-sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(340%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dl-run {
+      width: 100%;
+      animation: none;
+      opacity: 0.6;
+    }
   }
   .status.running:hover {
     background: transparent;

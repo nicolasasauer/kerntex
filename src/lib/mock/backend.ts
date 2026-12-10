@@ -103,9 +103,21 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
   const stages: [string, string | null, number][] = demoTypst ? [["Typesetting", "Typst 0.15.1", 60]] : downloads.length ? [...downloads, ["Typesetting (pass 1)", null, 500], ["Writing PDF", null, 200]] : req.engine === "tectonic"
     ? [["Starting engine", "Tectonic", 80], ["Typesetting (pass 1)", null, 500], ["Processing bibliography", null, 250], ["Typesetting (pass 2)", "because of changed references", 400], ["Writing PDF", null, 200]]
     : [["Starting engine", "latexmk (pdfLaTeX)", 80], ["Typesetting (pass 1)", "pdflatex", 500], ["Processing bibliography", "bibtex", 250], ["Typesetting (pass 2)", "pdflatex", 400]];
+  // Like core/downloads.rs: files and bytes so far, sent with every later step.
+  const sizes: Record<string, number> = { "SHA256SUM": 9_000, "xelatex.fmt": 4_600_000, "article.cls": 21_000, "amsmath.sty": 88_000, "hyperref.sty": 230_000, "biblatex.sty": 410_000 };
+  let dl = null as { files: number; bytes: number | null } | null;
   for (const [stage, detail, ms] of stages) {
-    emit("compile://progress", { stage, detail, elapsedMs: Math.round(performance.now() - start) });
-    await delay(ms);
+    if (stage.startsWith("Downloading packages") && detail) dl = { files: (dl?.files ?? 0) + 1, bytes: dl?.bytes ?? null };
+    emit("compile://progress", { stage, detail, elapsedMs: Math.round(performance.now() - start), downloads: dl });
+    if (dl && detail && sizes[detail]) {
+      // Bytes trickle in while the file downloads.
+      for (let i = 1; i <= 2; i++) {
+        await delay(ms / 3);
+        dl = { ...dl, bytes: (dl.bytes ?? 0) + sizes[detail] / 2 };
+        emit("compile://progress", { stage, detail, elapsedMs: Math.round(performance.now() - start), downloads: dl });
+      }
+    }
+    await delay(dl && detail && sizes[detail] ? ms / 3 : ms);
     if (cancelFlag) {
       return { ok: false, canceled: true, pdfPath: null, diagnostics: [], durationMs: Math.round(performance.now() - start), log: "", engineLabel: "Tectonic", details: emptyDetails };
     }
@@ -118,6 +130,17 @@ async function compile(req: CompileRequest): Promise<CompileResult> {
       if (m) diagnostics.push({ severity: "error", source: "LaTeX", file: path, line: i + 1, message: `Undefined control sequence — near “\\${m[1]}”`, hint: "This command isn't defined. Check its spelling, or load the package that provides it with \\usepackage{…} in the preamble." });
       const pkg = line.match(/\\usepackage\{(nonexistentpkg)\}/);
       if (pkg) diagnostics.push({ severity: "error", source: "LaTeX", file: path, line: i + 1, message: `LaTeX Error: File \`${pkg[1]}.sty' not found`, hint: `LaTeX can't find “${pkg[1]}.sty”.` });
+      // Like core/causes.rs: minted without shell escape (only latexmk gets it, when allowed).
+      if (/\\usepackage\{minted\}/.test(line) && !(req.engine === "latexmk" && req.shellEscape)) {
+        const column = line.indexOf("minted") + 1;
+        const tectonic = req.engine === "tectonic";
+        diagnostics.push({
+          severity: "error", source: "minted", file: path, line: i + 1, column, endLine: i + 1, endColumn: column + 6,
+          message: "minted needs shell escape, which is off for this project",
+          hint: "minted colours code with Pygments, a Python program it runs while compiling (“shell escape”). KernTeX compiles without shell escape, because with it a document can run any program on your computer and read or change your files. The package listings colours code within TeX and needs nothing of that.",
+          fixes: [{ kind: "allowShellEscape", label: tectonic ? "Allow shell escape (compile with latexmk)" : "Allow shell escape for this project" }],
+        });
+      }
       // Like core/causes.rs: a driver option for pdfTeX while compiling with Tectonic (XeTeX).
       const drv = line.match(/\\usepackage\[pdftex\]\{(\w+)\}/);
       if (drv) {

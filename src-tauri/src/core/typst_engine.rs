@@ -5,13 +5,14 @@
 use super::buildinfo::{BuildDetails, PackageRef};
 use super::compile::{CancelHandle, CompileResult, Progress};
 use super::diagnostics::{Diagnostic, Severity};
+use super::downloads::{CountingReader, DownloadTracker};
 use super::error::{AppError, ErrorSource, Result};
 use super::project::{self, BUILD_DIR};
 use super::typst_sync::{self, Snapshot};
 use std::any::Any;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -54,17 +55,19 @@ fn fonts() -> &'static FontStore {
     })
 }
 
-/// Forwards package downloads to the progress display.
+/// Forwards package downloads to the progress display and counts their bytes.
 struct ReportingDownloader {
     inner: SystemDownloader,
     tx: Mutex<Sender<String>>,
+    bytes: Arc<AtomicU64>,
 }
 
 impl Downloader for ReportingDownloader {
     fn stream(&self, key: &dyn Any, url: &str) -> io::Result<(Option<usize>, Box<dyn Read>)> {
         let name = url.rsplit('/').next().unwrap_or(url).trim_end_matches(".tar.gz").to_string();
         let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(name);
-        self.inner.stream(key, url)
+        let (len, read) = self.inner.stream(key, url)?;
+        Ok((len, Box::new(CountingReader::new(read, self.bytes.clone()))))
     }
 }
 
@@ -123,15 +126,19 @@ pub fn compile(root: &Path, main_file: &str, cancel: &CancelHandle, mut on_progr
     let start = Instant::now();
     let elapsed = || start.elapsed().as_millis() as u64;
 
-    on_progress(Progress { stage: "Typesetting".into(), detail: Some(label.clone()), elapsed_ms: 0 });
+    on_progress(Progress { stage: "Typesetting".into(), detail: Some(label.clone()), elapsed_ms: 0, downloads: None });
 
     // Compile on a worker thread so progress (package downloads) and
     // cancellation stay responsive.
     let (tx, rx) = mpsc::channel::<String>();
     let main = project_file(main_file)?;
     let root_buf: PathBuf = root.to_path_buf();
-    let downloader =
-        ReportingDownloader { inner: SystemDownloader::new(format!("kerntex/{}", env!("CARGO_PKG_VERSION"))), tx: Mutex::new(tx) };
+    let streamed = Arc::new(AtomicU64::new(0));
+    let downloader = ReportingDownloader {
+        inner: SystemDownloader::new(format!("kerntex/{}", env!("CARGO_PKG_VERSION"))),
+        tx: Mutex::new(tx),
+        bytes: streamed.clone(),
+    };
     // The kept document of the last build no longer matches what is being
     // built. Put it back if this build ends without a new PDF: the old PDF
     // stays on screen and still matches it.
@@ -167,11 +174,30 @@ pub fn compile(root: &Path, main_file: &str, cancel: &CancelHandle, mut on_progr
     });
 
     // Wait, relaying download progress; stop early if cancelled.
-    let mut downloads = 0u32;
+    let mut downloads = DownloadTracker::default();
+    let mut current: Option<String> = None;
+    let mut sent = None;
     loop {
+        let mut report = false;
         while let Ok(name) = rx.try_recv() {
-            downloads += 1;
-            on_progress(Progress { stage: format!("Downloading packages ({downloads})"), detail: Some(name), elapsed_ms: elapsed() });
+            downloads.file_started();
+            current = Some(name);
+            report = true;
+        }
+        // Bytes arrive between package names too; report them at a calm pace.
+        if current.is_some() && downloads.sample_due(Instant::now()) {
+            downloads.set_streamed(streamed.load(Ordering::Relaxed));
+            report |= downloads.summary() != sent;
+        }
+        if report {
+            sent = downloads.summary();
+            let files = sent.map_or(0, |d| d.files);
+            on_progress(Progress {
+                stage: format!("Downloading packages ({files})"),
+                detail: current.clone(),
+                elapsed_ms: elapsed(),
+                downloads: sent,
+            });
         }
         if worker.is_finished() {
             break;
@@ -212,7 +238,8 @@ pub fn compile(root: &Path, main_file: &str, cancel: &CancelHandle, mut on_progr
 
     match (&pdf, snapshot) {
         (Some(bytes), Some(snapshot)) => {
-            on_progress(Progress { stage: "Writing PDF".into(), detail: None, elapsed_ms: elapsed() });
+            downloads.set_streamed(streamed.load(Ordering::Relaxed));
+            on_progress(Progress { stage: "Writing PDF".into(), detail: None, elapsed_ms: elapsed(), downloads: downloads.summary() });
             // Atomic write so the preview never sees a half-written file.
             let tmp = out_dir.join(format!("{stem}.pdf.kerntex-tmp"));
             if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &pdf_path)) {
