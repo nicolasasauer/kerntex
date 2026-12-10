@@ -90,9 +90,21 @@ function externalEdit(path: string, text: string | null) {
   else files.set(path, text);
   emit("fs://changed", { root: ROOT, changes: [{ path, exists: text != null }] });
 }
-if (typeof window !== "undefined") (window as any).__mock = { externalEdit, read: (p: string) => files.get(p), requireSignIn: (on = true) => (mockSignIn = on), denyGithub: (on = true) => (mockGithubDenied = on) };
+/** Counters for the end-to-end tests (`tests/e2e/`): builds started, running now, most at once. */
+const stats = { compiles: 0, running: 0, maxRunning: 0 };
+if (typeof window !== "undefined") (window as any).__mock = { externalEdit, read: (p: string) => files.get(p), requireSignIn: (on = true) => (mockSignIn = on), denyGithub: (on = true) => (mockGithubDenied = on), stats };
 
 async function compile(req: CompileRequest): Promise<CompileResult> {
+  stats.compiles++;
+  stats.maxRunning = Math.max(stats.maxRunning, ++stats.running);
+  try {
+    return await compileNow(req);
+  } finally {
+    stats.running--;
+  }
+}
+
+async function compileNow(req: CompileRequest): Promise<CompileResult> {
   cancelFlag = false;
   const start = performance.now();
   const downloads: [string, string | null, number][] = demoFirstRun

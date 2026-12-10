@@ -136,6 +136,8 @@ class Workspace {
   #unlistenFs: (() => void) | null = null;
   /** Saves in flight: watcher events for them are checked again once the save is done. */
   #saving = new Set<string>();
+  /** Last save queued per file (see `saveFile`). */
+  #saveQueue = new Map<string, Promise<boolean>>();
   #recheck = new Set<string>();
   /** True while the editor takes over a version from disk (no autosave for that). */
   #applyingDisk = false;
@@ -684,8 +686,22 @@ class Workspace {
     return false;
   }
 
-  /** `force`: overwrite even if the file changed on disk (conflict → "Keep mine"). */
-  async saveFile(path: string, opts: { force?: boolean } = {}): Promise<boolean> {
+  /** `force`: overwrite even if the file changed on disk (conflict → "Keep mine").
+   *  Saves of the same file run one after another: a second save started while
+   *  one is in flight (autosave + Ctrl+S, Ctrl+S held) would otherwise send the
+   *  old fingerprint and mistake the first save for a change made outside. */
+  saveFile(path: string, opts: { force?: boolean } = {}): Promise<boolean> {
+    const before = this.#saveQueue.get(path) ?? Promise.resolve(true);
+    const run = before.catch(() => false).then(() => this.#saveFileNow(path, opts));
+    this.#saveQueue.set(path, run);
+    const done = () => {
+      if (this.#saveQueue.get(path) === run) this.#saveQueue.delete(path);
+    };
+    run.then(done, done);
+    return run;
+  }
+
+  async #saveFileNow(path: string, opts: { force?: boolean }): Promise<boolean> {
     const p = this.project;
     const tab = this.tabs.find((t) => t.path === path);
     if (!p || !tab || tab.kind !== "text") return true;
@@ -797,7 +813,9 @@ class Workspace {
           t.path = np;
         }
       }
-      if (this.mainFile === from) await this.updateProjectSettings({ mainFile: to });
+      // Also when the main file is inside a renamed folder.
+      const main = this.mainFile;
+      if (main === from || main?.startsWith(from + "/")) await this.updateProjectSettings({ mainFile: to + main.slice(from.length) });
       await this.refreshTree();
     } catch (e) {
       toastError(toAppError(e));
@@ -970,11 +988,14 @@ class Workspace {
       this.#pendingCompile = true;
       return null;
     }
-    await this.saveAll();
+    // Mark the build as running before anything is awaited: a second compile
+    // (Ctrl+S held, autosave) must queue behind it, not start a second engine.
     const firstRun = this.engine === "tectonic" && this.engines != null && !this.engines.tectonicCacheReady;
     const t0 = performance.now();
     this.status = { state: "running", stage: "Starting", detail: null, startedAt: t0, firstRun, lastChangeAt: t0, downloads: null };
     try {
+      await this.saveAll();
+      if (this.project !== p) return null;
       const shellEscape = this.engine === "latexmk" && this.shellEscapeAllowed;
       const result = await api.compile({ root: p.root, mainFile: main, engine: this.engine, flavor: this.flavor, shellEscape });
       if (this.project !== p) return null;
