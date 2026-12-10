@@ -91,19 +91,19 @@
   <div class="head">
     {#if isCompact()}<span class="ptitle">Files</span>{:else}<SideTabs />{/if}
     <div class="tools">
-      <button class="icon-btn" title="New file" aria-label="New file" onclick={() => (ui.treeCreate = { dir: "", kind: "file" })}><FilePlus size={15} /></button>
-      <button class="icon-btn" title="New folder" aria-label="New folder" onclick={() => (ui.treeCreate = { dir: "", kind: "folder" })}><FolderPlus size={15} /></button>
-      <button class="icon-btn" title="Add files (images, .bib, …) — or drag them here" aria-label="Add files" onclick={() => ws.addFiles("")}><FileUp size={15} /></button>
+      <button class="icon-btn" title="New file" aria-label="New file" onclick={() => (ui.treeCreate = { dir: "", kind: "file" })}><FilePlus size={16} /></button>
+      <button class="icon-btn" title="New folder" aria-label="New folder" onclick={() => (ui.treeCreate = { dir: "", kind: "folder" })}><FolderPlus size={16} /></button>
+      <button class="icon-btn" title="Add files (images, .bib, …) — or drag them here" aria-label="Add files" onclick={() => ws.addFiles("")}><FileUp size={16} /></button>
       <button
         class="icon-btn"
-        class:on={settings.showGenerated}
+        aria-pressed={settings.showGenerated}
         title={settings.showGenerated ? "Hide generated files (.aux, .log …)" : "Show generated files (.aux, .log …)"}
         aria-label="Toggle generated files"
         onclick={() => (settings.showGenerated = !settings.showGenerated)}
       >
-        {#if settings.showGenerated}<Eye size={15} />{:else}<EyeOff size={15} />{/if}
+        {#if settings.showGenerated}<Eye size={16} />{:else}<EyeOff size={16} />{/if}
       </button>
-      <button class="icon-btn" class:spin={spinning} title="Refresh file tree" aria-label="Refresh file tree" onclick={refresh}><RefreshCw size={15} /></button>
+      <button class="icon-btn" class:spin={spinning} title="Refresh file tree" aria-label="Refresh file tree" onclick={refresh}><RefreshCw size={16} /></button>
     </div>
   </div>
   <div class="list" role="tree" data-dir="">
@@ -137,8 +137,8 @@
 
 <style>
   .ptitle {
-    font-size: 11.5px;
-    font-weight: 700;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     letter-spacing: 0.06em;
     text-transform: uppercase;
     padding: 0 10px;
@@ -164,19 +164,18 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 36px;
-    padding: 0 6px 0 6px;
+    height: var(--panel-head-h);
+    padding: 0 var(--space-1_5);
     border-bottom: 1px solid var(--border);
-    /* SideTabs drops its labels when this gets narrow. */
-    container: sidebar-head / inline-size;
   }
   .tools {
     display: flex;
     flex: none;
+    gap: var(--space-0_5);
   }
   .tools .icon-btn {
-    width: 26px;
-    height: var(--row-h, 26px);
+    width: var(--row-h);
+    height: var(--row-h);
   }
   .filetree.drop-root .list {
     background: var(--accent-soft);

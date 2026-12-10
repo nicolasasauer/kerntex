@@ -60,28 +60,45 @@
   function toggle() {
     if (!fill) L.problemsOpen = !L.problemsOpen;
   }
+
+  /** A view tab: selects the view and opens the panel if it was closed. */
+  function show(tab: typeof ui.bottomTab) {
+    ui.bottomTab = tab;
+    if (tab === "details") L.problems = Math.max(L.problems, 320);
+    if (!fill) L.problemsOpen = true;
+  }
 </script>
 
 <section class="problems" class:open class:fill>
+  <!-- One row: collapse button, the panel's views as tabs (Problems carries the counts),
+       and on the right the severity filter. The views never move: the filter only
+       appears to their right, and selecting changes colour, not width. -->
   <div class="head">
-    <button class="title" onclick={toggle} aria-expanded={open} title="Toggle problems panel ({fmt('Mod+J')})">
-      {#if !fill}<span class="chev" class:open><ChevronUp size={15} /></span>{/if}
-      <span>Problems</span>
-      <span class="count err" class:zero={counts.error === 0}><CircleX size={13} /> {counts.error}</span>
-      <span class="count warn" class:zero={counts.warning === 0}><TriangleAlert size={13} /> {counts.warning}</span>
-      <span class="count inf" class:zero={counts.info === 0}><Info size={13} /> {counts.info}</span>
-    </button>
-    {#if open}
-      <div class="tabs">
-        {#if ui.bottomTab === "problems"}
-          {#each [["all", "All"], ["error", "Errors"], ["warning", "Warnings"], ["info", "Info"]] as [v, label]}
-            <button class="chip" class:on={filter === v} onclick={() => (filter = v as Severity | "all")}>{label}</button>
-          {/each}
-          <span class="sep"></span>
-        {/if}
-        <button class="chip" class:on={ui.bottomTab === "problems"} onclick={() => (ui.bottomTab = "problems")}>Problems</button>
-        <button class="chip" class:on={ui.bottomTab === "details"} onclick={() => { ui.bottomTab = "details"; L.problems = Math.max(L.problems, 320); }} title="Engine, versions and the packages your document uses">Build details</button>
-        <button class="chip" class:on={ui.bottomTab === "log"} onclick={() => (ui.bottomTab = "log")}>Raw log</button>
+    {#if !fill}
+      <button class="icon-btn collapse" onclick={toggle} aria-expanded={open} aria-label={open ? "Hide panel" : "Show panel"} title="{open ? 'Hide' : 'Show'} the problems panel ({fmt('Mod+J')})">
+        <span class="chev" class:open><ChevronUp size={16} /></span>
+      </button>
+    {/if}
+    <div class="views" role="tablist" aria-label="Build output">
+      <button role="tab" class="view" aria-selected={open && ui.bottomTab === "problems"} onclick={() => show("problems")}>
+        <span>Problems</span>
+        <span class="counts">
+          <span class="count err" class:zero={counts.error === 0} aria-label="{counts.error} errors"><CircleX size={13} /> {counts.error}</span>
+          <span class="count warn" class:zero={counts.warning === 0} aria-label="{counts.warning} warnings"><TriangleAlert size={13} /> {counts.warning}</span>
+          <span class="count inf" class:zero={counts.info === 0} aria-label="{counts.info} notes"><Info size={13} /> {counts.info}</span>
+        </span>
+      </button>
+      <button role="tab" class="view" aria-selected={open && ui.bottomTab === "details"} onclick={() => show("details")} title="Engine, versions and the packages your document uses">Build details</button>
+      <button role="tab" class="view" aria-selected={open && ui.bottomTab === "log"} onclick={() => show("log")}>Raw log</button>
+    </div>
+    {#if open && ui.bottomTab === "problems"}
+      <div class="seg filter" role="radiogroup" aria-label="Show">
+        {#each [["all", "All"], ["error", "Errors"], ["warning", "Warnings"], ["info", "Info"]] as [v, label]}
+          <button role="radio" aria-checked={filter === v} aria-label={label} title={label} onclick={() => (filter = v as Severity | "all")}>
+            {#if v === "error"}<CircleX size={13} />{:else if v === "warning"}<TriangleAlert size={13} />{:else if v === "info"}<Info size={13} />{/if}
+            <span class="flabel" class:always={v === "all"}>{label}</span>
+          </button>
+        {/each}
       </div>
     {/if}
   </div>
@@ -176,88 +193,92 @@
     flex-direction: column;
     background: var(--surface);
     border-top: 1px solid var(--border);
+    container: problems / inline-size;
   }
   .head {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    height: 32px;
-    padding: 0 6px;
+    align-items: stretch;
+    gap: var(--space-1);
+    height: var(--panel-head-h);
+    padding: 0 var(--space-1_5);
   }
-  .title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 26px;
-    padding: 0 8px 0 4px;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    font-weight: 600;
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .title:hover {
-    background: var(--hover);
-  }
-  .title:active {
-    background: var(--pressed);
+  .collapse {
+    align-self: center;
   }
   .chev {
     display: grid;
-    color: var(--text-muted);
     transition: transform var(--dur) var(--ease);
   }
   .chev.open {
     transform: rotate(180deg);
   }
+  /* Underline tabs, the same pattern as the sidebar tabs. */
+  .views {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .view {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+    border: none;
+    border-top: 2px solid transparent;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  }
+  .view:hover {
+    color: var(--text);
+  }
+  .view:active {
+    background: var(--pressed);
+  }
+  .view[aria-selected="true"] {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+  }
+  .counts {
+    display: inline-flex;
+    gap: var(--space-2);
+  }
   .count {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
   .count.err {
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .count.warn {
-    color: var(--warning);
+    color: var(--warning-text);
   }
   .count.inf {
-    color: var(--info);
+    color: var(--info-text);
   }
   .count.zero {
     color: var(--text-faint);
   }
-  .tabs {
-    display: flex;
-    align-items: center;
-    gap: 2px;
+  .filter {
+    align-self: center;
+    margin-left: auto;
+    flex: none;
   }
-  .sep {
-    width: 1px;
-    height: 16px;
-    background: var(--border);
-    margin: 0 6px;
+  .filter > button {
+    padding: 0 var(--space-2);
   }
-  .chip {
-    height: 24px;
-    padding: 0 9px;
-    border: none;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .chip:hover {
-    background: var(--hover);
-  }
-  .chip.on {
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 600;
+  /* Too narrow for the words: the filter keeps its icons (names stay as tooltips and for screen readers). */
+  @container problems (max-width: 620px) {
+    .flabel:not(.always) {
+      display: none;
+    }
   }
   .problems.fill {
     flex: 1;
@@ -271,14 +292,14 @@
     padding: 6px;
     gap: 6px;
   }
-  .problems.fill .tabs {
+  .problems.fill .views {
     width: 100%;
+    min-height: var(--control-h-lg);
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .problems.fill .chip {
-    flex: none;
-    white-space: nowrap;
+  .problems.fill .filter {
+    margin-left: 0;
   }
   .problems.fill .body {
     flex: 1;
@@ -299,11 +320,11 @@
     display: grid;
     grid-template-columns: auto 1fr auto auto;
     align-items: start;
-    gap: 10px;
+    gap: var(--space-2);
     width: 100%;
-    padding: 7px 8px;
+    padding: var(--space-1_5) var(--space-2);
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -347,9 +368,9 @@
     line-height: 1.45;
   }
   .src {
-    font-size: 11px;
-    padding: 1px 7px;
-    border-radius: 999px;
+    font-size: var(--text-xs);
+    padding: 1px var(--space-1_5);
+    border-radius: var(--radius-xs);
     background: var(--surface-2);
     border: 1px solid var(--border);
     color: var(--text-muted);
@@ -377,7 +398,7 @@
     padding: 10px 12px;
     border: 1px solid var(--border);
     border-left: 3px solid var(--danger);
-    border-radius: 8px;
+    border-radius: var(--radius);
     background: var(--surface-2);
   }
   .pkg-head {

@@ -14,6 +14,7 @@
     "build:mcp": "node scripts/build-mcp-proxy.mjs",
     "build:embed": "vite build --config vite.embed.config.ts",
     "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
+    "test:ui": "node --test scripts/ui-stability.mjs",
     "version:set": "node scripts/version.mjs",
     "build:msix": "node scripts/build-msix.mjs",
     "screenshots": "node scripts/screenshots.mjs"

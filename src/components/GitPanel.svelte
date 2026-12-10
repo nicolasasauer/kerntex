@@ -107,13 +107,13 @@
     {#if isCompact()}<span class="ptitle">Git</span>{:else}<SideTabs />{/if}
     <div class="tools">
       {#if platform.managesGitLogins}
-        <button class="icon-btn" title="Git sign-ins (access tokens)" aria-label="Git sign-ins" onclick={() => (ui.gitAccounts = true)}><KeyRound size={15} /></button>
+        <button class="icon-btn" title="Git sign-ins (access tokens)" aria-label="Git sign-ins" onclick={() => (ui.gitAccounts = true)}><KeyRound size={16} /></button>
       {/if}
       {#if st?.repo}
-        <button class="icon-btn" title={st.upstream ? `Pull: get changes from ${st.upstream}` : "Pull (available after the first push)"} aria-label="Pull" disabled={!st.upstream || !!git.op} onclick={() => git.pull()}><ArrowDownToLine size={15} /></button>
-        <button class="icon-btn" title={st.remote ? `Push to ${st.remote}` : "Push (add a remote first)"} aria-label="Push" disabled={!st.remote || !st.hasCommits || !!git.op} onclick={() => git.push()}><ArrowUpFromLine size={15} /></button>
+        <button class="icon-btn" title={st.upstream ? `Pull: get changes from ${st.upstream}` : "Pull (available after the first push)"} aria-label="Pull" disabled={!st.upstream || !!git.op} onclick={() => git.pull()}><ArrowDownToLine size={16} /></button>
+        <button class="icon-btn" title={st.remote ? `Push to ${st.remote}` : "Push (add a remote first)"} aria-label="Push" disabled={!st.remote || !st.hasCommits || !!git.op} onclick={() => git.push()}><ArrowUpFromLine size={16} /></button>
       {/if}
-      <button class="icon-btn" class:spin={spinning || git.loading} title="Refresh the Git status and check the remote for new commits" aria-label="Refresh Git status" onclick={refresh}><RefreshCw size={15} /></button>
+      <button class="icon-btn" class:spin={spinning || git.loading} title="Refresh the Git status and check the remote for new commits" aria-label="Refresh Git status" onclick={refresh}><RefreshCw size={16} /></button>
     </div>
   </div>
 
@@ -327,12 +327,13 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 36px;
-    padding: 0 6px;
+    height: var(--panel-head-h);
+    padding: 0 var(--space-1_5);
     border-bottom: 1px solid var(--border);
   }
   .tools {
     display: flex;
+    gap: var(--space-0_5);
   }
   .tools .icon-btn {
     width: 26px;

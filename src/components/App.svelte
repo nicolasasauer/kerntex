@@ -341,6 +341,9 @@
     background: var(--surface);
     border-right: 1px solid var(--border);
     min-width: 0;
+    /* SideTabs shows its labels only when the sidebar is wide enough — the same
+       for every tab, so switching tabs never changes the tab strip. */
+    container: sidebar / inline-size;
     animation: slide-in var(--dur) var(--ease);
   }
   .workspace.overlay-tree {

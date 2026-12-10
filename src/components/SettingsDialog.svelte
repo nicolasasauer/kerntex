@@ -267,19 +267,20 @@
 
 <style>
   .body {
-    padding: 4px 20px 20px;
+    padding: var(--space-1) var(--space-5) var(--space-5);
     overflow: auto;
   }
   section {
-    padding: 10px 0;
+    padding: var(--space-3) 0;
     border-bottom: 1px solid var(--border);
   }
   section:last-child {
     border-bottom: none;
   }
   h3 {
-    margin: 6px 0 8px;
-    font-size: 12px;
+    margin: var(--space-1) 0 var(--space-2);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-muted);
@@ -304,37 +305,12 @@
   }
   label small {
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   select.input {
     max-width: 290px;
   }
-  .seg {
-    display: flex;
-    padding: 2px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface-2);
-  }
-  .seg button {
-    height: 26px;
-    padding: 0 12px;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    cursor: pointer;
-    color: var(--text-muted);
-    transition: background var(--dur) var(--ease);
-  }
-  .seg button:active {
-    transform: scale(0.97);
-  }
-  .seg button.on {
-    background: var(--surface-raised);
-    color: var(--text);
-    box-shadow: var(--shadow-sm);
-    font-weight: 600;
-  }
+  /* .seg comes from app.css (the shared segmented control). */
   .num {
     display: flex;
     align-items: center;

@@ -71,8 +71,8 @@ const SCENES = [
     storeName: "build-details",
     theme: "light",
     async run(page) {
-      await page.getByRole("button", { name: /^Problems/ }).first().click();
-      await page.getByRole("button", { name: "Build details", exact: true }).click();
+      // The view tab opens the bottom panel too.
+      await page.getByRole("tab", { name: "Build details", exact: true }).click();
       await page.getByText(/loaded by your document/).waitFor();
     },
   },

@@ -8,7 +8,10 @@
 
   onMount(() => {
     prev = document.activeElement;
-    (box?.querySelector("input, select, button:not(.x)") as HTMLElement | null)?.focus();
+    let first = box?.querySelector<HTMLElement>("input, select, button:not(.x)") ?? null;
+    // A radio group first: focus its selected option, so the focus ring doesn't look like the choice.
+    if (first?.getAttribute("role") === "radio") first = first.parentElement?.querySelector<HTMLElement>('[aria-checked="true"]') ?? first;
+    first?.focus();
     return () => (prev as HTMLElement | null)?.focus?.();
   });
 
@@ -68,19 +71,20 @@
     flex-direction: column;
     background: var(--surface-raised);
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
-    animation: pop-in 180ms var(--ease);
+    animation: pop-in var(--dur) var(--ease);
   }
   .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 14px 14px 6px 20px;
+    padding: var(--space-3) var(--space-3) var(--space-1) var(--space-5);
   }
   h2 {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
   }
 </style>
