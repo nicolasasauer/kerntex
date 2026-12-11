@@ -2,11 +2,14 @@ name: Screenshots
 
 # Retakes the README and Store screenshots from the browser mock
 # (scripts/screenshots.mjs) and opens a pull request when they changed.
-# Runs after every release tag and on demand (Actions → Screenshots → Run workflow).
+# Runs after every release (called by ship.yml) and on demand (Actions → Screenshots → Run workflow).
+# The tag push below only fires for tags pushed by a person: a tag pushed with the
+# workflow's own token (as ship.yml does) starts no other workflow.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write
