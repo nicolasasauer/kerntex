@@ -416,6 +416,7 @@
     color: var(--text-faint);
     font-size: var(--text-xs);
     padding: var(--space-0_5) var(--space-1);
+    min-height: 24px; /* WCAG 2.5.8 target size */
     border-radius: var(--radius-sm);
     cursor: pointer;
   }
@@ -644,14 +645,15 @@
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
   }
+  /* The text variants: 4.5:1 (the plain status colours are for icons and fills). */
   .kind.mod {
-    color: var(--warning);
+    color: var(--warning-text);
   }
   .kind.add {
-    color: var(--success);
+    color: var(--success-text);
   }
   .kind.del {
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .kind.ren {
     color: var(--info);
