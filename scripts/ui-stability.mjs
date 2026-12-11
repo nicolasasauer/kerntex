@@ -198,6 +198,32 @@ test("Settings: the theme switch keeps its segments in place", async () => {
   await page.context().close();
 });
 
+test("Narrow window (200 % zoom): the sidebar floats over the editor instead of squeezing it", async () => {
+  const page = await open({ width: 700, height: 760 });
+  const editorLeft = async () => (await page.locator("main .editor").boundingBox()).x;
+  assert.equal(await page.locator("aside.tree").count(), 0, "with a file open, the editor gets the whole width");
+  const left = await editorLeft();
+  assert.ok(left < 10, `the editor starts at the left edge (x = ${left})`);
+  await page.keyboard.press("Control+b");
+  await page.locator("aside.tree.floating").waitFor();
+  assert.equal(await editorLeft(), left, "opening the sidebar doesn't move the editor");
+  assert.equal(await page.locator("main[inert]").count(), 1, "what's under the sidebar is out of reach, like under a dialog");
+  await page.locator("aside.tree [role=treeitem]").first().focus();
+  await page.keyboard.press("Escape");
+  await page.locator("aside.tree").waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Toggle file tree", "Escape closes it and focus goes back to its button");
+  assert.equal(await page.locator("main[inert]").count(), 0);
+  await page.keyboard.press("Control+b");
+  await page.locator("aside.tree [role=treeitem]", { hasText: "references.bib" }).click();
+  await page.locator("aside.tree").waitFor({ state: "detached" });
+  await page.context().close();
+  // A wide window keeps the sidebar as a column.
+  const wide = await open();
+  assert.equal(await wide.locator("aside.tree:not(.floating)").count(), 1, "1280 px: the sidebar is a column");
+  assert.equal(await wide.locator("main[inert]").count(), 0);
+  await wide.context().close();
+});
+
 test("Screen readers can find their way: landmarks, a heading, an editor named after its file", async () => {
   for (const query of ["", "?demo"]) {
     let page;
@@ -333,7 +359,8 @@ function audit() {
   const describe = (el) => `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).filter((c) => !c.startsWith("svelte-")).join(".") : ""} "${name(el).slice(0, 30)}"`;
   // Content, not chrome: the editor text, the PDF and its link overlays.
   const content = (el) => el.closest(".cm-editor, .pdf .page, .pdflink, .textLayer, .annotationLayer");
-  const controls = [...document.querySelectorAll("button, a[href], input, select, textarea, [role=tab], [role=radio], [role=menuitem]")].filter((el) => visible(el) && !content(el));
+  // Inert content (under the floating sidebar) can't be reached on purpose, like the page under a dialog.
+  const controls = [...document.querySelectorAll("button, a[href], input, select, textarea, [role=tab], [role=radio], [role=menuitem]")].filter((el) => visible(el) && !content(el) && !el.closest("[inert]"));
 
   for (const el of controls) {
     if (!name(el) && !el.labels?.length && !el.getAttribute("aria-labelledby") && !el.getAttribute("placeholder")) problems.push(`no accessible name: ${describe(el)}`);
@@ -390,7 +417,7 @@ function audit() {
   for (const el of document.querySelectorAll("button, a[href], input, select, textarea, [role=tab], [role=radio], [role=menuitem]")) {
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
-    if (!r.width || !r.height || s.visibility === "hidden" || content(el)) continue;
+    if (!r.width || !r.height || s.visibility === "hidden" || content(el) || el.closest("[inert]")) continue;
     let a = el.parentElement;
     while (a && a !== document.body && !scrolls(a)) a = a.parentElement;
     if (a && a !== document.body) continue; // reachable by scrolling that container
@@ -408,6 +435,13 @@ function audit() {
   return [...new Set(problems)];
 }
 
+/** Opens the sidebar (Ctrl+B) when it is closed. */
+async function openSidebar(page) {
+  if (!(await page.locator("aside.tree").count())) await page.keyboard.press("Control+b");
+  await page.locator("aside.tree").waitFor();
+  await page.waitForTimeout(300);
+}
+
 test("Every screen: names, target sizes, contrast, truncation, nothing cut off, no horizontal scroll, no script errors", async () => {
   const failures = [];
   const modes = [
@@ -417,9 +451,10 @@ test("Every screen: names, target sizes, contrast, truncation, nothing cut off, 
     { id: "typst", query: "?demo=typst" },
     { id: "agent", query: "?demo=agent", settings: { mcpEnabled: true } },
     // The other sidebar tabs, search with results.
-    { id: "outline", query: "?demo", settings: { layout: { side: "outline" } } },
-    { id: "search", query: "?demo", settings: { layout: { side: "search" } }, then: async (page) => { await page.getByPlaceholder("Search in project").fill("section"); await page.locator(".search button[title*=':']").first().waitFor({ timeout: 5000 }); } },
-    { id: "git", query: "?demo", settings: { layout: { side: "git" } } },
+    // (In a narrow window the sidebar floats and closes once a file is open: open it as a person would.)
+    { id: "outline", query: "?demo", settings: { layout: { side: "outline" } }, then: openSidebar },
+    { id: "search", query: "?demo", settings: { layout: { side: "search" } }, then: async (page) => { await openSidebar(page); await page.getByPlaceholder("Search in project").fill("section"); await page.locator(".search button[title*=':']").first().waitFor({ timeout: 5000 }); } },
+    { id: "git", query: "?demo", settings: { layout: { side: "git" } }, then: openSidebar },
   ];
   for (const mode of modes)
     for (const theme of ["light", "dark"])
