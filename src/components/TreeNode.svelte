@@ -67,7 +67,11 @@
     onclick={click}
     oncontextmenu={(e) => onMenu(e, node)}
     title={node.path}
+    role="treeitem"
+    aria-level={depth + 1}
+    aria-selected={ws.active === node.path}
     aria-expanded={node.isDir ? open : undefined}
+    data-path={node.path}
   >
     <span class="chev" class:open>{#if node.isDir}<ChevronRight size={14} />{/if}</span>
     <span class="icon" class:main={isMain}><Icon size={14} /></span>
@@ -78,7 +82,7 @@
 {/if}
 
 {#if node.isDir && open}
-  <div class="children">
+  <div class="children" role="group">
     {#if creatingHere && ui.treeCreate}
       {@const kind = ui.treeCreate.kind}
       <div class="row" style:padding-left="{8 + (depth + 1) * 14}px">
