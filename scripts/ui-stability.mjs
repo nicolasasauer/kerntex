@@ -257,9 +257,6 @@ const AXE_KNOWN = [
   ["scrollable-region-focusable", ".cm-scroller"],
   // Pinch zoom on Android (A11Y-13).
   ["meta-viewport", "meta"],
-  // Editor colours: line numbers and comments (A11Y-05).
-  ["color-contrast", ".cm-"],
-  ["color-contrast", ".ͼ"],
 ];
 
 test("axe-core finds nothing new on any screen", async () => {
