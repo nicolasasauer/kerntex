@@ -103,8 +103,9 @@
   }
   /* A narrow sidebar: icons only, so the tools next to the tabs aren't cut off.
      Decided by the sidebar's width, not by what the current tab puts beside the
-     tabs, so the strip looks the same on every tab. The names stay for screen readers. */
-  @container sidebar (max-width: 299px) {
+     tabs, so the strip looks the same on every tab. Four labelled tabs take about
+     310 px, plus the file tree's tools. The names stay for screen readers. */
+  @container sidebar (max-width: 469px) {
     .label {
       position: absolute;
       width: 1px;
