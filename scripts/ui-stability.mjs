@@ -395,6 +395,10 @@ test("Every screen: names, target sizes, contrast, truncation, nothing cut off, 
     { id: "problems", query: "?demo=problems", settings: { layout: { problemsOpen: true, problems: 220 } } },
     { id: "typst", query: "?demo=typst" },
     { id: "agent", query: "?demo=agent", settings: { mcpEnabled: true } },
+    // The other sidebar tabs, search with results.
+    { id: "outline", query: "?demo", settings: { layout: { side: "outline" } } },
+    { id: "search", query: "?demo", settings: { layout: { side: "search" } }, then: async (page) => { await page.getByPlaceholder("Search in project").fill("section"); await page.locator(".search button[title*=':']").first().waitFor({ timeout: 5000 }); } },
+    { id: "git", query: "?demo", settings: { layout: { side: "git" } } },
   ];
   for (const mode of modes)
     for (const theme of ["light", "dark"])
@@ -408,6 +412,7 @@ test("Every screen: names, target sizes, contrast, truncation, nothing cut off, 
         await page.goto(`${BASE}/${mode.query}`);
         if (mode.noBuild) await page.waitForTimeout(800);
         else await idle(page);
+        await mode.then?.(page);
         await page.addStyleTag({ content: ".toasts { display: none !important; }" });
         for (const p of [...errors, ...(await page.evaluate(audit))]) failures.push(`${mode.id} ${theme} ${width}px — ${p}`);
         await context.close();

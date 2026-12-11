@@ -203,8 +203,10 @@
   }
   .chev {
     flex: none;
-    width: 16px;
-    height: 16px;
+    /* A 24 px target (WCAG 2.5.8) that takes the room of 16 px, so the rows don't grow. */
+    width: 24px;
+    height: 24px;
+    margin: -4px;
     display: grid;
     place-items: center;
     padding: 0;

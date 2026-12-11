@@ -249,7 +249,7 @@
   .toggle-replace,
   .indent {
     flex: none;
-    width: 20px;
+    width: 24px; /* WCAG 2.5.8 target size */
     height: 30px;
   }
   .toggle-replace :global(svg) {
