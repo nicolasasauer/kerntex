@@ -247,8 +247,9 @@ function audit() {
     return layers.reverse().reduce((base, c) => base.map((v, i) => v * (1 - (c[3] ?? 1)) + c[i] * (c[3] ?? 1)), [255, 255, 255]);
   };
   for (const el of document.querySelectorAll("body *")) {
-    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || !visible(el) || content(el)) continue;
-    if (el.closest(":disabled, .generated, [aria-hidden=true], .cm-gutters")) continue;
+    // The editor's own text counts too (line numbers, comments): only the PDF is someone else's colours.
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || !visible(el) || (content(el) && !el.closest(".cm-editor"))) continue;
+    if (el.closest(":disabled, .generated, [aria-hidden=true]")) continue;
     let o = 1;
     for (let e = el; e; e = e.parentElement) o *= +getComputedStyle(e).opacity;
     if (o < 0.99) continue;
@@ -260,7 +261,8 @@ function audit() {
     const [l1, l2] = [lum(f), lum(bg)];
     const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     const large = parseFloat(s.fontSize) >= 18.66 || (parseFloat(s.fontSize) >= 14 && +s.fontWeight >= 700);
-    if (ratio < (large ? 3 : 4.5) - 0.05) problems.push(`contrast ${ratio.toFixed(2)}:1: ${describe(el)}`);
+    // Only rounding tolerance: 4.45:1 is not 4.5:1.
+    if (ratio < (large ? 3 : 4.5) - 0.005) problems.push(`contrast ${ratio.toFixed(2)}:1: ${describe(el)}`);
   }
 
   if (document.documentElement.scrollWidth > innerWidth || document.body.scrollWidth > innerWidth) problems.push("horizontal page scroll");

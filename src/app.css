@@ -16,7 +16,7 @@
   --border-strong: #cfd4dc;
   --text: #1d2330;
   --text-muted: #5b6474;
-  --text-faint: #6f7888; /* 4.4:1 on --surface; was too faint to read */
+  --text-faint: #697282; /* 4.5:1 on --surface, --bg and the editor's active line */
   --accent: #3b5bdb;
   --accent-hover: #3451c4;
   --accent-soft: #e7ecfd;
@@ -45,11 +45,11 @@
   --syn-command: #3b5bdb;
   --syn-keyword: #9c36b5;
   --syn-atom: #c2255c;
-  --syn-number: #e8590c;
+  --syn-number: #c24a0a;
   --syn-math: #0b7285;
-  --syn-comment: #8c95a4;
+  --syn-comment: #697282; /* comments are text too: 4.5:1, dimmed only next to --text */
   --syn-bracket: #5b6474;
-  --syn-string: #2b8a3e;
+  --syn-string: #28813a;
 
   /* Text variants of the status colours: 4.5:1 on --surface and --surface-2.
      The plain colours stay for icons, borders and fills. */
@@ -154,7 +154,7 @@
   --syn-atom: #f783ac;
   --syn-number: #ffa94d;
   --syn-math: #66d9e8;
-  --syn-comment: #6b7484;
+  --syn-comment: #808999; /* 4.5:1 on the active line */
   --syn-bracket: #9aa3b2;
   --syn-string: #8ce99a;
 
