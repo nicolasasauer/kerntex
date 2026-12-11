@@ -311,9 +311,9 @@ button {
    The selected item changes colour and fill, never font weight, so nothing shifts. --- */
 .seg {
   display: inline-flex;
-  align-items: center;
+  align-items: stretch; /* segments fill the 24 px inside, and grow with larger text */
   gap: var(--space-0_5);
-  height: var(--control-h);
+  min-height: var(--control-h);
   padding: 1px; /* 28 px outside, 24 px segments inside (WCAG 2.5.8) */
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -324,7 +324,6 @@ button {
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  height: 100%;
   padding: 0 var(--space-3);
   border: none;
   border-radius: var(--radius-sm);

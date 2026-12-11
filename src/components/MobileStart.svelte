@@ -147,7 +147,7 @@
                 {#if p.kind === "typst"}<Sigma size={20} />{:else if p.kind === "latex"}<FileText size={20} />{:else}<Folder size={20} />{/if}
               </span>
               <span class="txt">
-                <span class="name">{p.name}</span>
+                <span class="name" title={p.name}>{p.name}</span>
                 <span class="meta muted">
                   {p.kind === "typst" ? "Typst" : p.kind === "latex" ? "LaTeX" : "Folder"}{#if p.git} · <GitBranch size={12} /> Git{/if} · {ago(p.modified)}
                 </span>
@@ -375,6 +375,7 @@
     border: none;
     background: none;
     padding: 0;
+    min-height: 24px; /* WCAG 2.5.8 target size */
     color: var(--accent);
     font: inherit;
     cursor: pointer;
