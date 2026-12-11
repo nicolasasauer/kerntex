@@ -12,6 +12,7 @@ use crate::core::menu::MenuSpec;
 use crate::core::menu::{self, MenuStyle, NativeItem, TopMenu};
 use crate::core::project::{self, FileNode, ProjectInfo, BUILD_DIR};
 use crate::core::refs::{self, ProjectRefs};
+use crate::core::search::{self, MatchAt, ReplaceOutcome, ReplaceTarget, SearchQuery, SearchResults};
 use crate::core::settings::{self, ProjectSettings};
 use crate::core::spell::{self, Lang, SpellResult};
 use crate::core::synctex::{self, PdfSpot, SourceSpot};
@@ -22,7 +23,6 @@ use crate::core::zotero;
 use crate::core::zotero_library::{Found, Wanted};
 use crate::core::zotero_web;
 use crate::mcp::{self, Hub};
-#[cfg(desktop)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -178,6 +178,40 @@ pub async fn scan_refs(root: String) -> Result<ProjectRefs> {
         let root = PathBuf::from(root);
         let tree = project::read_tree(&root)?;
         Ok(refs::scan(&root, &tree))
+    })
+    .await
+}
+
+/// Project-wide search. `buffers`: the editor's unsaved text by project path,
+/// searched instead of the files on disk.
+#[tauri::command]
+pub async fn search_project(root: String, query: SearchQuery, buffers: HashMap<String, String>) -> Result<SearchResults> {
+    blocking(move || search::search(Path::new(&root), &query, &buffers)).await
+}
+
+/// Replaces in files without unsaved edits, on disk (each only if unchanged since the search).
+#[tauri::command]
+pub async fn replace_in_files(
+    root: String,
+    query: SearchQuery,
+    replacement: String,
+    targets: Vec<ReplaceTarget>,
+) -> Result<ReplaceOutcome> {
+    blocking(move || search::replace_in_files(Path::new(&root), &query, &replacement, &targets)).await
+}
+
+/// The replaced text of an editor buffer, with the same rules as [`replace_in_files`]; the editor applies it (undoable).
+#[tauri::command]
+pub async fn replace_in_text(
+    query: SearchQuery,
+    replacement: String,
+    text: String,
+    only: Option<Vec<MatchAt>>,
+) -> Result<search::TextReplaced> {
+    blocking(move || {
+        let m = search::Matcher::new(&query)?;
+        let (text, count) = search::replace_text(&m, &search::to_lf_owned(text), &replacement, only.as_deref())?;
+        Ok(search::TextReplaced { text, count })
     })
     .await
 }

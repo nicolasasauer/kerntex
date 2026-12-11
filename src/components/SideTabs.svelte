@@ -1,5 +1,7 @@
 <script lang="ts">
   import Files from "@lucide/svelte/icons/files";
+  import ListTree from "@lucide/svelte/icons/list-tree";
+  import Search from "@lucide/svelte/icons/search";
   import { settings } from "../lib/settings.svelte";
   import { git } from "../lib/git.svelte";
   import { fmt } from "../lib/commands.svelte";
@@ -31,6 +33,14 @@
   <button role="tab" class="tab" class:active={L.side === "files"} aria-selected={L.side === "files"} title="Files ({fmt('Mod+B')} toggles the sidebar)" onclick={() => (L.side = "files")}>
     <Files size={14} aria-hidden="true" />
     <span class="label">Files</span>
+  </button>
+  <button role="tab" class="tab" class:active={L.side === "outline"} aria-selected={L.side === "outline"} title="Outline: chapters and sections ({fmt('Mod+Shift+O')})" onclick={() => (L.side = "outline")}>
+    <ListTree size={14} aria-hidden="true" />
+    <span class="label">Outline</span>
+  </button>
+  <button role="tab" class="tab" class:active={L.side === "search"} aria-selected={L.side === "search"} title="Search in project ({fmt('Mod+Shift+F')})" onclick={() => (L.side = "search")}>
+    <Search size={14} aria-hidden="true" />
+    <span class="label">Search</span>
   </button>
   <button role="tab" class="tab" class:active={L.side === "git"} aria-selected={L.side === "git"} title="Git: commit, push, pull ({fmt('Mod+Shift+G')})" onclick={() => (L.side = "git")}>
     {#key pop}
@@ -93,8 +103,9 @@
   }
   /* A narrow sidebar: icons only, so the tools next to the tabs aren't cut off.
      Decided by the sidebar's width, not by what the current tab puts beside the
-     tabs, so the strip looks the same on every tab. The names stay for screen readers. */
-  @container sidebar (max-width: 299px) {
+     tabs, so the strip looks the same on every tab. Four labelled tabs take about
+     310 px, plus the file tree's tools. The names stay for screen readers. */
+  @container sidebar (max-width: 469px) {
     .label {
       position: absolute;
       width: 1px;

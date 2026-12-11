@@ -333,6 +333,7 @@
   }
   .tools {
     display: flex;
+    flex: none;
     gap: var(--space-0_5);
   }
   .tools .icon-btn {

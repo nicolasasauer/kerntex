@@ -5,6 +5,7 @@ import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
   ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, Resolution, GitProgress, FsChange,
   PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode, GithubProgress, ZoteroPick, ZoteroFound, ZoteroAccount,
+  SearchQuery, SearchResults, ReplaceTarget, ReplaceOutcome, MatchAt,
 } from "./types";
 
 /** What the native menu bar shows: every command, grouped and enabled like in the palette. */
@@ -99,6 +100,14 @@ export const api = {
   importFiles: (root: string, dir: string, sources: string[]) => call<string[]>("import_files", { root, dir, sources }),
   readBinary: (root: string, path: string) => call<unknown>("read_binary", { root, path }).then(asArrayBuffer),
   scanRefs: (root: string) => call<ProjectRefs>("scan_refs", { root }),
+  /** Searches every text file; `buffers` (path → unsaved editor text) replace the files on disk. */
+  searchProject: (root: string, query: SearchQuery, buffers: Record<string, string>) => call<SearchResults>("search_project", { root, query, buffers }),
+  /** Replaces in files on disk (each only if unchanged since the search). */
+  replaceInFiles: (root: string, query: SearchQuery, replacement: string, targets: ReplaceTarget[]) =>
+    call<ReplaceOutcome>("replace_in_files", { root, query, replacement, targets }),
+  /** An editor buffer's text after replacing, by the same rules. */
+  replaceInText: (query: SearchQuery, replacement: string, text: string, only: MatchAt[] | null) =>
+    call<{ text: string; count: number }>("replace_in_text", { query, replacement, text, only }),
   /** Opens Zotero's citation picker (Better BibTeX) and waits; [] = closed without a pick. */
   zoteroPick: () => call<ZoteroPick[]>("zotero_pick"),
   /** Zotero items whose title, creators, year or citation key match. */

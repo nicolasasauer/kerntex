@@ -376,7 +376,7 @@ pub fn read_text(root: &Path, rel: &str) -> Result<String> {
 }
 
 /// What kind of binary file `bytes` is, by its signature or a NUL byte.
-fn binary_kind(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn binary_kind(bytes: &[u8]) -> Option<&'static str> {
     const SIGNATURES: &[(&[u8], &str)] = &[
         (b"\x89PNG", "PNG image"),
         (b"\xff\xd8\xff", "JPEG image"),

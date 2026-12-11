@@ -14,9 +14,9 @@ Effort: **small** = under an hour, local change; **medium** = a day or so; **lar
 
 | # | Screen | Problem | Sev. | Effort | Status |
 |---|---|---|---|---|---|
-| 1 | Editor | No **document outline**. In an 80-page thesis, getting to a chapter or section means scrolling or Ctrl+F. Overleaf users rely on its file outline. | high | medium | open |
+| 1 | Editor | No **document outline**. In an 80-page thesis, getting to a chapter or section means scrolling or Ctrl+F. Overleaf users rely on its file outline. | high | medium | ✅ (#112) |
 | 2 | Editor | **Ctrl+B toggles the sidebar**, while Overleaf, Word and most editors use it for bold. There are no bold or italic shortcuts at all (Ctrl+I only selects the enclosing syntax node, CodeMirror's default). Overleaf users will hit this within minutes. | high | small–medium | open |
-| 3 | Editor | **Search covers only the current file.** No project-wide search (and replace) across `chapters/*.tex`, which theses rely on (renaming a label, a term, a macro). | high | medium | open |
+| 3 | Editor | **Search covers only the current file.** No project-wide search (and replace) across `chapters/*.tex`, which theses rely on (renaming a label, a term, a macro). | high | medium | ✅ (#112) |
 | 4 | Toolbar | **Narrow windows (< 820 px):** the compile status ran under the icons on the right (the text overlapped the Export button), and the PDF's "Page 1 / 4" wrapped onto two lines. | medium | small | ✅ |
 | 5 | Everywhere | **Faint text had 2.6:1 contrast** in light mode (`--text-faint` #98a0ae on white), well below WCAG AA. It is used for real information: palette categories, folder hints in the Git list, shortcuts in context menus, diff line numbers. Now 4.4:1 (light) and 4.9:1 (dark). | medium | small | ✅ |
 | 6 | Command palette | **Common search words found nothing:** "synctex", "search", "download", "preferences", "recompile". SyncTeX in particular is a well-known term that led nowhere. Commands now carry hidden `keywords`. | medium | small | ✅ |
@@ -40,9 +40,9 @@ Effort: **small** = under an hour, local change; **medium** = a day or so; **lar
 
 | Screen | Problem | Sev. | Suggestion | Effort | Status |
 |---|---|---|---|---|---|
-| Editor | No outline (see Top 10 #1). | high | Sidebar tab *Outline*: sections, figures and tables from all `\input` files; click to jump; highlight the current section. | medium | open |
+| Editor | No outline (see Top 10 #1). | high | Sidebar tab *Outline*: sections, figures and tables from all `\input` files; click to jump; highlight the current section. | medium | ✅ (#112) |
 | Editor | Ctrl+B is the sidebar; no bold or italic (see #2). | high | Ctrl+B / Ctrl+I wrap the selection in `\textbf{}` / `\emph{}` (Typst: `*…*` / `_…_`). Move the sidebar to Ctrl+Shift+B or Ctrl+\\ . | small–medium | open |
-| Editor | No project-wide search (see #3). | high | Ctrl+Shift+F: results grouped by file, then replace. | medium | open |
+| Editor | No project-wide search (see #3). | high | Ctrl+Shift+F: results grouped by file, then replace. | medium | ✅ (#112) |
 | Editor | Keyboard users leave the editor with Esc, then Tab (CodeMirror's convention), because Tab indents or accepts a suggestion. Nothing tells them this. | low | Mention it in the shortcuts list (feature idea 5) and in the editor's `aria-describedby`. | small | open |
 | Completion | `\cite{` lists keys, authors and titles, which is good. Command suggestions show only a short name ("Section"), with no hint of arguments or which package a command needs. | low | Show the signature and package in the info pane (completions.ts already knows many). | medium | open |
 
@@ -95,8 +95,8 @@ Effort: **small** = under an hour, local change; **medium** = a day or so; **lar
 
 These follow from the review. None is in [roadmap.md](roadmap.md) or the GitHub issues as of 2026-12-10.
 
-1. **Document outline** (sidebar tab). *Why:* the most-used way to move around a long document in Overleaf and TeXstudio. A thesis has 5–10 chapter files, and the file tree doesn't show what is in them. The parser that finds `\section`/`\label` for completion can provide it.
-2. **Project-wide search and replace** (Ctrl+Shift+F). *Why:* renaming a label, a term or a macro across chapter files is routine. Today it means opening every file and pressing Ctrl+F in each.
+1. **Document outline** (sidebar tab) — ✅ done in #112. *Why:* the most-used way to move around a long document in Overleaf and TeXstudio. A thesis has 5–10 chapter files, and the file tree doesn't show what is in them. The parser that finds `\section`/`\label` for completion can provide it.
+2. **Project-wide search and replace** (Ctrl+Shift+F) — ✅ done in #112. *Why:* renaming a label, a term or a macro across chapter files is routine. Today it means opening every file and pressing Ctrl+F in each.
 3. **Formatting shortcuts and Overleaf-compatible keys.** Ctrl+B and Ctrl+I for bold and italic, Ctrl+/ shown as "toggle comment", and an optional "Overleaf keymap" preset. *Why:* habits carry over; a shortcut that does something unexpected (sidebar instead of bold) feels like a bug.
 4. **Word count** (whole document and the current chapter, without commands and comments, optionally including footnotes). *Why:* theses and papers have word limits, and Overleaf has this in its menu. Students look for it right before submitting.
 5. **Keyboard shortcut overview** (`?` or Ctrl+/ in the palette), generated from the command registry. *Why:* shortcuts are in tooltips, but there is no single place to learn them. It would also explain Esc, Tab to leave the editor.

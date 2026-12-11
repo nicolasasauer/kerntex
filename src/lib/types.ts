@@ -379,3 +379,55 @@ export interface GitLogin {
   host: string;
   username: string;
 }
+
+/** Project-wide search (core/search.rs). */
+export interface SearchQuery {
+  query: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+}
+
+/** Positions are 1-based; columns count UTF-16 code units, like the editor. */
+export interface SearchMatch {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  /** The line, cut around the match if long ("…" marks a cut). */
+  preview: string;
+  previewFrom: number;
+  previewTo: number;
+}
+
+export interface FileMatches {
+  path: string;
+  matches: SearchMatch[];
+  /** Content tag of the file on disk as searched; null when the editor's unsaved text was searched. */
+  tag: string | null;
+  buffer: boolean;
+}
+
+export interface SearchResults {
+  files: FileMatches[];
+  matchCount: number;
+  filesSearched: number;
+  truncated: boolean;
+  skippedLarge: string[];
+}
+
+export interface MatchAt {
+  line: number;
+  column: number;
+}
+
+export interface ReplaceTarget {
+  path: string;
+  expected: string | null;
+  only: MatchAt[] | null;
+}
+
+export interface ReplaceOutcome {
+  replaced: { path: string; original: string; tag: string; count: number }[];
+  failed: { path: string; reason: string }[];
+}
