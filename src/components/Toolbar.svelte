@@ -299,7 +299,7 @@
     gap: var(--space-2);
     min-width: 0;
     max-width: 100%;
-    height: var(--control-h);
+    min-height: var(--control-h); /* grows with the system font size (Android) */
     padding: 0 var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
@@ -418,7 +418,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    height: var(--control-h);
+    min-height: var(--control-h);
     padding: 0 var(--space-1) 0 var(--space-2);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);

@@ -277,6 +277,35 @@ test("Narrow window (200 % zoom): the sidebar floats over the editor instead of 
   await wide.context().close();
 });
 
+test("Android system font size 130 % and 200 %: nothing clipped, cut off or covered (A11Y-20)", async () => {
+  // The Android app passes the system font size on to the web view (textZoom), which scales text but not
+  // the layout. text-size-adjust in a mobile browser does the same, so it stands in for it here.
+  const failures = [];
+  for (const [width, height, device] of [[412, 915, "phone"], [900, 1200, "tablet"]])
+    for (const scale of [130, 200])
+      for (const view of device === "phone" ? ["start", "editor", "files", "pdf", "problems", "git"] : ["start", "editor"]) {
+        const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true, locale: "en-US", reducedMotion: "reduce" });
+        await context.addInitScript((s) => {
+          localStorage.setItem("kerntex.settings.v1", JSON.stringify({ welcomed: true }));
+          document.addEventListener("DOMContentLoaded", () => document.head.append(Object.assign(document.createElement("style"), { textContent: `html { -webkit-text-size-adjust: ${s}%; text-size-adjust: ${s}%; }` })));
+        }, scale);
+        const page = await context.newPage();
+        const errors = [];
+        page.on("pageerror", (e) => errors.push(`script error: ${e.message}`));
+        await page.goto(`${BASE}/?mobile${view === "start" ? "" : "&demo"}`);
+        if (view === "start") await page.waitForTimeout(800);
+        else await idle(page);
+        await page.addStyleTag({ content: ".toasts { display: none !important; }" });
+        if (!["start", "editor"].includes(view)) {
+          await page.locator("nav.tabbar button").filter({ has: page.locator(".tl", { hasText: new RegExp(`^${view}$`, "i") }) }).click();
+          await page.waitForTimeout(400);
+        }
+        for (const p of [...errors, ...(await page.evaluate(audit))]) failures.push(`${device} ${scale}% ${view} — ${p}`);
+        await context.close();
+      }
+  assert.deepEqual(failures, [], `${failures.length} problem(s) with larger system text:\n  ${failures.join("\n  ")}`);
+});
+
 test("Touch: two fingers zoom the PDF, not the app (A11Y-13)", async () => {
   // The app itself doesn't pinch-zoom (meta viewport); the PDF does, around the fingers.
   const context = await browser.newContext({ viewport: { width: 900, height: 1100 }, hasTouch: true, isMobile: true, locale: "en-US" });
@@ -419,6 +448,28 @@ function audit() {
     const inline = getComputedStyle(el).display === "inline" || el.closest("p");
     if ((r.width < 24 || r.height < 24) && !inline && !el.classList.contains("switch") && el.type !== "checkbox" && el.type !== "radio" && el.type !== "range")
       problems.push(`target ${Math.round(r.width)}×${Math.round(r.height)} px: ${describe(el)}`);
+  }
+
+  // Text stays inside its box: a fixed height clips larger text (system font size on Android, WCAG 1.4.4).
+  for (const el of document.querySelectorAll("button, select, input, [role=tab], li, .row")) {
+    if (!visible(el) || content(el) || el.closest("[inert]")) continue;
+    const box = el.getBoundingClientRect();
+    if (el.tagName === "SELECT") {
+      // A select's text can't be measured: its content box must hold a line of its font.
+      const s = getComputedStyle(el);
+      const inner = el.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+      if (inner < parseFloat(s.fontSize) * 1.15) problems.push(`text taller than its box (${Math.round(inner)} px for ${s.fontSize} text): ${describe(el)}`);
+      continue;
+    }
+    const range = document.createRange();
+    for (const node of [...el.querySelectorAll("*"), el].flatMap((t) => [...t.childNodes]).filter((n) => n.nodeType === 3 && n.textContent.trim())) {
+      range.selectNodeContents(node);
+      const r = range.getBoundingClientRect();
+      if (r.height && (r.top < box.top - 1 || r.bottom > box.bottom + 1)) {
+        problems.push(`text sticks out of its box (${Math.round(r.height)} px text, ${Math.round(box.height)} px box): ${describe(el)}`);
+        break;
+      }
+    }
   }
 
   // Truncated text needs a tooltip somewhere up the tree.

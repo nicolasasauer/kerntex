@@ -64,7 +64,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    height: 28px;
+    min-height: 28px;
     padding: 0 var(--space-1_5) 0 var(--space-2);
     border: none;
     border-radius: var(--radius-sm);

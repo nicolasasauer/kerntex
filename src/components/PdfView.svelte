@@ -560,7 +560,7 @@
     gap: var(--space-1);
   }
   .zoom {
-    height: 26px;
+    min-height: 26px; /* grows with the system font size (Android) */
     padding: 0 var(--space-1);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);

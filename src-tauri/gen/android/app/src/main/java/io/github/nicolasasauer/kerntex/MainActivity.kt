@@ -20,6 +20,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
@@ -105,11 +106,23 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
     webView.addJavascriptInterface(Bridge(), "KernTeXAndroid")
+    applyTextZoom(resources.configuration)
+  }
+
+  /**
+   * Text follows the system font size (Settings → Display → Font size), like in
+   * other apps and in the Flutter shell (WCAG 1.4.4). The editor's own font-size
+   * setting comes on top of it.
+   */
+  private fun applyTextZoom(config: Configuration) {
+    webView?.settings?.textZoom = (config.fontScale * 100).roundToInt()
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     applyBackground()
+    // fontScale is in configChanges: the activity (and the open project) stays, only the text size changes.
+    applyTextZoom(newConfig)
     // The activity isn't recreated on a dark-mode switch (uiMode is in
     // configChanges), so the WebView wouldn't notice: tell the UI directly.
     val dark = systemDark()

@@ -506,6 +506,37 @@ await step("UI: dark mode", async () => {
   if (theme !== "dark") throw new Error(`the app stayed “${theme}” in system dark mode`);
 });
 
+// Last: changing the system font size may restart the activity (it shouldn't: fontScale is in configChanges).
+await step("UI: system font size 130 % and 200 %", async () => {
+  // Text of a fixed CSS size, measured: it must grow with the system font size (WebSettings.textZoom), like in other apps.
+  const width = () =>
+    page.evaluate(() => {
+      const s = Object.assign(document.createElement("span"), { textContent: "MMMMMMMMMM" });
+      s.style.cssText = "position:absolute;left:0;top:0;visibility:hidden;white-space:nowrap;font-size:13px";
+      document.body.append(s);
+      const w = s.getBoundingClientRect().width;
+      s.remove();
+      return w;
+    });
+  const base = await width();
+  const seen = [];
+  try {
+    for (const scale of [1.3, 2]) {
+      adb("shell", "settings", "put", "system", "font_scale", String(scale));
+      await sleep(3000);
+      const ratio = (await width()) / base;
+      seen.push(`${Math.round(scale * 100)} % → ${Math.round(ratio * 100)} %`);
+      await screenshot(`07-font-${Math.round(scale * 100)}`);
+      if (Math.abs(ratio - scale) > 0.08) throw new Error(`system font size ${Math.round(scale * 100)} %: text in the app is ${Math.round(ratio * 100)} %`);
+      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error(`system font size ${Math.round(scale * 100)} %: the page scrolls sideways`);
+    }
+  } finally {
+    adb("shell", "settings", "put", "system", "font_scale", "1.0");
+    await sleep(1500);
+  }
+  return seen.join(", ");
+});
+
 // ---------- Report ----------
 
 writeFileSync(path.join(OUT, "console.txt"), consoleLines.join("\n") + "\n");

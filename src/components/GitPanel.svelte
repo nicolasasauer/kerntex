@@ -606,7 +606,7 @@
     align-items: center;
     gap: var(--space-1_5);
     width: 100%;
-    height: 26px;
+    min-height: 26px; /* grows with the system font size (Android) */
     padding: 0 var(--space-1_5);
     border: none;
     border-radius: var(--radius-sm);
