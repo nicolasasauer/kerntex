@@ -93,6 +93,30 @@
     setTimeout(() => (spinning = false), 300);
   }
 
+  function treeKey(e: KeyboardEvent) {
+    const row = (e.target as HTMLElement).closest<HTMLButtonElement>("button[role=treeitem]");
+    if (!row || e.altKey || e.ctrlKey || e.metaKey) return;
+    const rows = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button[role=treeitem]")];
+    const i = rows.indexOf(row);
+    const path = row.dataset.path!;
+    const isDir = row.hasAttribute("aria-expanded");
+    const open = row.getAttribute("aria-expanded") === "true";
+    let to: HTMLButtonElement | undefined;
+    if (e.key === "ArrowDown") to = rows[i + 1];
+    else if (e.key === "ArrowUp") to = rows[i - 1];
+    else if (e.key === "Home") to = rows[0];
+    else if (e.key === "End") to = rows[rows.length - 1];
+    else if (e.key === "ArrowRight" && isDir) {
+      if (!open) toggle(path);
+      else to = rows[i + 1];
+    } else if (e.key === "ArrowLeft") {
+      if (isDir && open) toggle(path);
+      else if (path.includes("/")) to = rows.find((r) => r.dataset.path === path.slice(0, path.lastIndexOf("/")));
+    } else return;
+    e.preventDefault();
+    to?.focus();
+  }
+
   function key(e: KeyboardEvent) {
     if (e.key === "F2" && ws.active) {
       renaming = ws.active;
@@ -122,7 +146,7 @@
       <button class="icon-btn narrow-only" title="More: new folder, add files, refresh" aria-label="More file actions" aria-haspopup="menu" onclick={moreMenu}><Ellipsis size={16} /></button>
     </div>
   </div>
-  <div class="list" role="tree" data-dir="">
+  <div class="list" data-dir="">
     {#if ui.treeCreate && ui.treeCreate.dir === ""}
       {@const kind = ui.treeCreate.kind}
       <div class="row-new">
@@ -136,9 +160,12 @@
         />
       </div>
     {/if}
-    {#each nodes as node (node.path)}
-      <TreeNode {node} depth={0} {expanded} {renaming} onMenu={openMenu} onToggle={toggle} onRenameDone={() => (renaming = null)} />
-    {/each}
+    <!-- Arrow keys move between rows and open / close folders (WAI-ARIA tree pattern); Tab still visits each row. -->
+    <div role="tree" aria-label="Project files" tabindex="-1" onkeydown={treeKey}>
+      {#each nodes as node (node.path)}
+        <TreeNode {node} depth={0} {expanded} {renaming} onMenu={openMenu} onToggle={toggle} onRenameDone={() => (renaming = null)} />
+      {/each}
+    </div>
     {#if platform.mobile}
       <button class="drop-hint add" onclick={() => ws.addFiles("")}><FileUp size={14} /> Add images, .bib or other files from your device</button>
     {:else}

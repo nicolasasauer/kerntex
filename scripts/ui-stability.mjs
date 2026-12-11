@@ -441,3 +441,27 @@ test("Every screen: names, target sizes, contrast, truncation, nothing cut off, 
       }
   assert.deepEqual(failures, [], `UI audit found ${failures.length} problem(s):\n  ${failures.join("\n  ")}`);
 });
+
+test("The file tree is a tree: items with level and state, arrow keys to move and open folders", async () => {
+  const page = await open();
+  const tree = page.getByRole("tree", { name: "Project files" });
+  const main = tree.getByRole("treeitem", { name: "main.tex" });
+  assert.equal(await main.count(), 1, "main.tex is a tree item");
+  assert.equal(await main.getAttribute("aria-selected"), "true", "the open file is the selected item");
+  assert.equal(await main.getAttribute("aria-level"), "1");
+  const chapters = tree.getByRole("treeitem", { name: "chapters" });
+  assert.equal(await chapters.getAttribute("aria-expanded"), "false");
+  const focused = () => page.evaluate(() => `${document.activeElement?.getAttribute("role")} ${document.activeElement?.textContent.trim()} ${document.activeElement?.getAttribute("aria-level")}`);
+  await chapters.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await chapters.getAttribute("aria-expanded"), "true", "→ opens a folder");
+  await page.keyboard.press("ArrowDown");
+  assert.match(await focused(), /^treeitem \S+ 2$/, "↓ moves into the folder");
+  await page.keyboard.press("ArrowLeft");
+  assert.match(await focused(), /^treeitem chapters 1$/, "← on a file goes to its folder");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await chapters.getAttribute("aria-expanded"), "false", "← closes the folder");
+  await page.keyboard.press("End");
+  assert.match(await focused(), /^treeitem references\.bib 1$/, "End goes to the last item");
+  await page.context().close();
+});
