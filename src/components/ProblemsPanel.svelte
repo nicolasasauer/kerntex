@@ -198,9 +198,12 @@
   }
   .head {
     display: flex;
+    /* Too narrow for views and filter on one row (small window, 200 % zoom): the filter
+       moves to a row of its own; the views stay where they are. */
+    flex-wrap: wrap;
     align-items: stretch;
-    gap: var(--space-1);
-    height: var(--panel-head-h);
+    gap: 0 var(--space-1);
+    min-height: var(--panel-head-h);
     padding: 0 var(--space-1_5);
   }
   .collapse {
@@ -218,6 +221,10 @@
     display: flex;
     align-items: stretch;
     min-width: 0;
+    height: var(--panel-head-h);
+    /* Even the views alone may not fit: they scroll sideways rather than hide a tab. */
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .view {
     display: inline-flex;
@@ -269,6 +276,8 @@
   }
   .filter {
     align-self: center;
+    /* Same height as the views' row, also when it wraps onto a row of its own. */
+    margin-block: calc((var(--panel-head-h) - var(--control-h)) / 2);
     margin-left: auto;
     flex: none;
   }
@@ -295,18 +304,22 @@
   }
   .problems.fill .views {
     width: 100%;
+    height: auto;
     min-height: var(--control-h-lg);
     overflow-x: auto;
     scrollbar-width: none;
   }
   .problems.fill .filter {
-    margin-left: 0;
+    margin: 0;
   }
   .problems.fill .body {
+    max-height: none;
     flex: 1;
     min-height: 0;
   }
   .body {
+    /* A short window (200 % zoom, a laptop with the panel dragged high) keeps room for the editor and the PDF. */
+    max-height: calc(100vh - var(--toolbar-h) - var(--panel-head-h) - 160px);
     overflow: auto;
     border-top: 1px solid var(--border);
     animation: fade-in var(--dur) var(--ease);
