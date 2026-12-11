@@ -545,9 +545,11 @@
   .bar {
     flex: none;
     display: flex;
+    /* A narrow panel (small window, 200 % zoom) wraps the second group onto its own row instead of cutting it off. */
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    height: 36px;
+    min-height: 36px;
     padding: 0 var(--space-1_5);
     background: var(--surface);
     border-bottom: 1px solid var(--border);
