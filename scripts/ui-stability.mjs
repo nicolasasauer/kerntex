@@ -271,6 +271,7 @@ test("Escape closes menus and dialogs and puts focus back where it was", async (
  */
 const AXE_KNOWN = [
   // Sidebar and editor tabs: waiting for the outline/search sidebar pull request (#112).
+  ["aria-required-children", ".list"], // file tree: role=tree holds buttons, not treeitems (A11Y-07)
   ["nested-interactive", ".tab."], // editor tab with a close button inside (A11Y-08)
   ["aria-input-field-name", ".cm-content"], // the editor has no accessible name (A11Y-06)
   ["landmark-one-main", "html"], // no <main> landmark (A11Y-12)
