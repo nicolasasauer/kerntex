@@ -52,8 +52,12 @@
   });
 
   const compact = $derived(isCompact());
-  /** Tablet in portrait: the sidebar floats over the editor instead of taking a column. */
-  const overlayTree = $derived(platform.mobile && !compact && viewport.width < 1000);
+  /**
+   * The sidebar floats over the editor instead of taking a column: tablets in portrait,
+   * and narrow desktop windows (a small window, or 200 % zoom), where a 240 px column
+   * would leave the editor a few words per line.
+   */
+  const overlayTree = $derived(!compact && viewport.width < (platform.mobile ? 1000 : 800));
   const errorCount = $derived(ws.diagnostics.filter((d) => d.severity === "error").length);
   /** Editor focused on a phone: show the extra keys, hide the tab bar while typing. */
   let editorFocused = $state(false);
@@ -67,9 +71,16 @@
     lastActive = a;
   });
   // Tablet in portrait: start with the editor and PDF, the sidebar a tap away.
+  // (Desktop keeps the sidebar as the person left it; it closes once they pick a file.)
   $effect(() => {
-    if (ws.project?.root && overlayTree) untrack(() => (L.treeOpen = false));
+    if (ws.project?.root && overlayTree && platform.mobile) untrack(() => (L.treeOpen = false));
   });
+
+  /** Close the floating sidebar and give focus back to the toolbar button that opens it. */
+  function closeOverlayTree() {
+    L.treeOpen = false;
+    queueMicrotask(() => document.querySelector<HTMLElement>('header [aria-label="Toggle file tree"]')?.focus());
+  }
   // A finished, successful build on a phone: point at the PDF.
   let pdfFresh = $state(false);
   $effect(() => {
@@ -264,7 +275,8 @@
       {#if L.treeOpen && overlayTree}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="scrim" onclick={() => (L.treeOpen = false)}></div>
-        <aside class="tree floating" aria-label="Project sidebar" style:width="{Math.max(L.tree, 300)}px">
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <aside class="tree floating" aria-label="Project sidebar" onkeydown={(e) => e.key === "Escape" && !e.defaultPrevented && (e.preventDefault(), closeOverlayTree())} style:width="{Math.max(L.tree, 300)}px">
           {@render sidebar()}
         </aside>
       {:else if L.treeOpen}
@@ -278,7 +290,8 @@
         />
       {/if}
 
-      <main class="center">
+      <!-- Under the floating sidebar: out of reach until it closes, like under a dialog. -->
+      <main class="center" inert={L.treeOpen && overlayTree}>
         <h1 class="sr-only">{ws.project.name} — KernTeX</h1>
         <div class="editor-pdf">
           <div class="editor" style:flex-basis={L.pdfOpen ? `${(1 - L.pdf) * 100}%` : "100%"}>
