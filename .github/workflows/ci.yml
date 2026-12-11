@@ -106,7 +106,7 @@ jobs:
 
       - name: Playwright with Chromium
         run: |
-          npm i --no-save playwright@1.65.1
+          npm i --no-save playwright@1.65.1 axe-core@4.14.0
           npx playwright install --with-deps chromium
 
       - run: npm run test:ui

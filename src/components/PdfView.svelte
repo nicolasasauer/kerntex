@@ -513,8 +513,9 @@
     </div>
   </div>
   <!-- Double-click (PDF → source) is a pointer shortcut on top of the pages, not a control. -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scroller" bind:this={scroller} onscroll={updateCurrentPage} onwheel={wheel} ondblclick={onDblClick}>
+  <!-- Focusable, so the pages can be scrolled with the arrow and Page keys even when they hold no links. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
+  <div class="scroller" role="region" aria-label="PDF pages" tabindex="0" bind:this={scroller} onscroll={updateCurrentPage} onwheel={wheel} ondblclick={onDblClick}>
     {#if pageCount === 0 && !loading}
       <div class="empty">
         {#if error}
@@ -544,9 +545,11 @@
   .bar {
     flex: none;
     display: flex;
+    /* A narrow panel (small window, 200 % zoom) wraps the second group onto its own row instead of cutting it off. */
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    height: 36px;
+    min-height: 36px;
     padding: 0 var(--space-1_5);
     background: var(--surface);
     border-bottom: 1px solid var(--border);
@@ -574,6 +577,10 @@
     position: relative;
     overflow: auto;
     min-height: 0;
+  }
+  /* Inside, so the panel edges don't clip the ring. */
+  .scroller:focus-visible {
+    outline-offset: -2px;
   }
   .scroller :global(.layer) {
     position: absolute;
