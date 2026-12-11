@@ -198,6 +198,31 @@ test("Settings: the theme switch keeps its segments in place", async () => {
   await page.context().close();
 });
 
+test("Screen readers can find their way: landmarks, a heading, an editor named after its file", async () => {
+  for (const query of ["", "?demo"]) {
+    let page;
+    if (query) page = await open({ query });
+    else {
+      // The start screen never builds, so don't wait for one.
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
+      await context.addInitScript(() => localStorage.setItem("kerntex.settings.v1", JSON.stringify({ welcomed: true })));
+      page = await context.newPage();
+      await page.goto(`${BASE}/`);
+      await page.getByRole("heading", { name: "KernTeX" }).waitFor();
+    }
+    assert.equal(await page.getByRole("main").count(), 1, `${query || "start"}: one <main>`);
+    assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1, `${query || "start"}: one level-one heading`);
+    assert.equal(await page.getByRole("banner").count(), 1, `${query || "start"}: the toolbar is the banner`);
+    if (query) {
+      assert.equal(await page.getByRole("complementary", { name: "Project sidebar" }).count(), 1, "the sidebar is a named landmark");
+      assert.equal(await page.getByRole("textbox", { name: "Editor: main.tex" }).count(), 1, "the editor is named after the open file");
+      await page.locator("[role=tree] button.row", { hasText: "references.bib" }).click();
+      await page.getByRole("textbox", { name: "Editor: references.bib" }).waitFor({ timeout: 3000 }).catch(() => assert.fail("the editor's name didn't follow the open file"));
+    }
+    await page.context().close();
+  }
+});
+
 /**
  * Static checks on every screen: names, target sizes, contrast, truncation,
  * horizontal scroll and script errors (docs/ui-quality-checklist.md §5, §8, §9, §12).

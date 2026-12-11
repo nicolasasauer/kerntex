@@ -234,7 +234,8 @@
 
   {#if ws.project && compact}
     <!-- Phone: one panel at a time, all kept alive (editor state, PDF position). -->
-    <div class="phone">
+    <main class="phone">
+      <h1 class="sr-only">{ws.project.name} — KernTeX</h1>
       <div class="pane" class:shown={ui.mobileView === "files"}><FileTree /></div>
       <div class="pane" class:shown={ui.mobileView === "git"}><GitPanel /></div>
       <div class="pane editor" class:shown={ui.mobileView === "editor"}>
@@ -243,7 +244,7 @@
       </div>
       <div class="pane" class:shown={ui.mobileView === "pdf"}><PdfView /></div>
       <div class="pane" class:shown={ui.mobileView === "problems"}><ProblemsPanel fill /></div>
-    </div>
+    </main>
     {#if !(viewport.keyboard && editorFocused)}
       <nav class="tabbar" aria-label="Views">
         {#each TABS as t (t.id)}
@@ -263,11 +264,11 @@
       {#if L.treeOpen && overlayTree}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="scrim" onclick={() => (L.treeOpen = false)}></div>
-        <aside class="tree floating" style:width="{Math.max(L.tree, 300)}px">
+        <aside class="tree floating" aria-label="Project sidebar" style:width="{Math.max(L.tree, 300)}px">
           {@render sidebar()}
         </aside>
       {:else if L.treeOpen}
-        <aside class="tree" style:width="{L.tree}px">
+        <aside class="tree" aria-label="Project sidebar" style:width="{L.tree}px">
           {@render sidebar()}
         </aside>
         <Splitter
@@ -277,7 +278,8 @@
         />
       {/if}
 
-      <section class="center">
+      <main class="center">
+        <h1 class="sr-only">{ws.project.name} — KernTeX</h1>
         <div class="editor-pdf">
           <div class="editor" style:flex-basis={L.pdfOpen ? `${(1 - L.pdf) * 100}%` : "100%"}>
             <EditorPane />
@@ -301,7 +303,7 @@
           <Splitter dir="y" onDrag={(dy) => (L.problems = Math.max(90, Math.min(600, L.problems - dy)))} label="Resize problems panel" />
         {/if}
         <ProblemsPanel />
-      </section>
+      </main>
     </div>
   {:else if platform.mobile}
     <MobileStart />
