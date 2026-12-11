@@ -263,11 +263,31 @@ function audit() {
     if (ratio < (large ? 3 : 4.5) - 0.05) problems.push(`contrast ${ratio.toFixed(2)}:1: ${describe(el)}`);
   }
 
+  // Nothing cut off or covered (WCAG 1.4.10 reflow): outside a scrolling container, the middle of
+  // every control must be on screen and the control must be what's there (not something on top of it).
+  const scrolls = (e) => /(auto|scroll)/.test(getComputedStyle(e).overflowX + getComputedStyle(e).overflowY);
+  for (const el of document.querySelectorAll("button, a[href], input, select, textarea, [role=tab], [role=radio], [role=menuitem]")) {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    if (!r.width || !r.height || s.visibility === "hidden" || content(el)) continue;
+    let a = el.parentElement;
+    while (a && a !== document.body && !scrolls(a)) a = a.parentElement;
+    if (a && a !== document.body) continue; // reachable by scrolling that container
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) {
+      problems.push(`off screen: ${describe(el)}`);
+      continue;
+    }
+    const top = document.elementFromPoint(x, y);
+    if (top && !el.contains(top) && !top.contains(el)) problems.push(`covered by ${describe(top)}: ${describe(el)}`);
+  }
+
   if (document.documentElement.scrollWidth > innerWidth || document.body.scrollWidth > innerWidth) problems.push("horizontal page scroll");
   return [...new Set(problems)];
 }
 
-test("Every screen: names, target sizes, contrast, truncation, no horizontal scroll, no script errors", async () => {
+test("Every screen: names, target sizes, contrast, truncation, nothing cut off, no horizontal scroll, no script errors", async () => {
   const failures = [];
   const modes = [
     { id: "start", query: "", noBuild: true },
@@ -278,8 +298,9 @@ test("Every screen: names, target sizes, contrast, truncation, no horizontal scr
   ];
   for (const mode of modes)
     for (const theme of ["light", "dark"])
-      for (const width of [700, 1280]) {
-        const context = await browser.newContext({ viewport: { width, height: 760 }, colorScheme: theme, locale: "en-US", reducedMotion: "reduce" });
+      // 640 × 380: a 1280 × 760 window at 200 % zoom (WCAG 1.4.4, 1.4.10).
+      for (const [width, height] of [[640, 380], [700, 760], [1280, 760]]) {
+        const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "en-US", reducedMotion: "reduce" });
         await context.addInitScript((s) => localStorage.setItem("kerntex.settings.v1", JSON.stringify(s)), { theme, welcomed: true, ...mode.settings });
         const page = await context.newPage();
         const errors = [];
