@@ -21,7 +21,7 @@
   import { mcp, agentName } from "../lib/mcp.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { settings, effectiveTheme } from "../lib/settings.svelte";
-  import { ui, fmt, modKey } from "../lib/commands.svelte";
+  import { ui, fmt, modKey, isMac } from "../lib/commands.svelte";
   import { downloadSummary } from "../lib/downloads";
 
   // Elapsed time ticks while compiling.
@@ -49,12 +49,28 @@
     return ms < 10000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms / 1000) + " s";
   }
 
+  /**
+   * What screen readers hear when a build ends (a polite live region that is
+   * always in the page, so the change is announced). Empty while compiling, so
+   * every result is a change, even the same one twice.
+   */
+  const announcement = $derived.by(() => {
+    if (ws.status.state !== "done") return "";
+    const r = ws.status.result;
+    if (r.canceled) return "Compiling stopped";
+    const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    if (counts.errors > 0) return `Compile failed: ${plural(counts.errors, "error")}${counts.warnings ? `, ${plural(counts.warnings, "warning")}` : ""}. ${fmt("Mod+J")} shows the problems.`;
+    if (counts.warnings > 0) return `Compiled with ${plural(counts.warnings, "warning")}. ${fmt("Mod+J")} shows the problems.`;
+    return "Compiled";
+  });
+
   function toggleTheme() {
     settings.theme = effectiveTheme() === "dark" ? "light" : "dark";
   }
 </script>
 
 <header class="toolbar" class:compact={isCompact()} class:mobile={platform.mobile}>
+  <div class="sr-only" role="status" aria-live="polite" data-testid="compile-announcement">{announcement}</div>
   <div class="left">
     <button
       class="brand"
@@ -111,7 +127,7 @@
         {@const stalled = ws.status.firstRun && now - ws.status.lastChangeAt > STALL_MS && !ws.status.stage.startsWith("Typesetting")}
         {@const stage = downloading ? (ws.status.firstRun ? "First run: downloading TeX packages" : "Downloading packages") : ws.status.stage}
         {@const detail = stalled ? "Still downloading — this only happens on the first compile" : ws.status.detail ?? (ws.status.firstRun && !ws.status.stage.startsWith("Typesetting") ? "this happens once" : null)}
-        <div class="status running" role="status" aria-live="polite" title={[stage, downloads ? downloadSummary(downloads) : null, detail].filter(Boolean).join(" · ")}>
+        <div class="status running" title={[stage, downloads ? downloadSummary(downloads) : null, detail].filter(Boolean).join(" · ")}>
           <span class="glyph"><span class="spinner"></span></span>
           <span class="stage">{stage}</span>
           {#if downloads}
@@ -159,7 +175,7 @@
       {#if isCompact()}
         <button class="icon-btn" title="All commands" aria-label="All commands" onclick={() => (ui.palette = true)}><EllipsisVertical size={20} /></button>
       {:else}
-        <button class="palette-btn" onclick={() => (ui.palette = true)} title="Command palette ({fmt('Mod+K')})" aria-label="Command palette">
+        <button class="palette-btn" onclick={() => (ui.palette = true)} title="Command palette ({fmt('Mod+K')})" aria-label="Commands {platform.mobile ? '' : fmt('Mod+K')}" aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
           <Search size={14} /> <span class="palette-lbl">Commands</span> {#if !platform.mobile}<kbd>{fmt("Mod+K")}</kbd>{/if}
         </button>
       {/if}

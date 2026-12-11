@@ -198,6 +198,106 @@ test("Settings: the theme switch keeps its segments in place", async () => {
   await page.context().close();
 });
 
+test("Screen readers hear how a build ended (a live region that is there before it starts)", async () => {
+  const page = await open({ query: "?demo=problems" });
+  // Mark the live regions that exist now: a region added together with its text is often not read out.
+  await page.evaluate(() => document.querySelectorAll("[aria-live], [role=status], [role=alert]").forEach((e) => e.setAttribute("data-was-there", "")));
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+Enter");
+  await page.waitForFunction(() => window.__kerntex?.status?.state === "running", null, { timeout: 10000 });
+  await idle(page);
+  const said = await page.evaluate(() =>
+    [...document.querySelectorAll("[data-was-there]")]
+      .filter((e) => e.isConnected && (e.getAttribute("aria-live") ?? (e.getAttribute("role") === "alert" ? "assertive" : "polite")) !== "off")
+      .map((e) => e.textContent.trim())
+      .filter(Boolean),
+  );
+  assert.ok(said.some((t) => /1 warning/i.test(t)), `No live region announced the result "1 warning"; live regions said: ${JSON.stringify(said)}`);
+  await page.context().close();
+});
+
+test("Escape closes menus and dialogs and puts focus back where it was", async () => {
+  const page = await open();
+  const focused = () => page.evaluate(() => {
+    const e = document.activeElement;
+    return e && e !== document.body ? `${e.tagName.toLowerCase()} "${(e.getAttribute("aria-label") || e.textContent).trim().replace(/\s+/g, " ").slice(0, 30)}"` : "body";
+  });
+  const cases = [
+    ["File menu", page.locator("header button.file"), (p) => p.keyboard.press("Enter"), "[role=menu]"],
+    ["file tree context menu", page.locator("[role=tree] button.row", { hasText: "main.tex" }), (p) => p.keyboard.press("Shift+F10"), "[role=menu]"],
+    ["command palette", page.locator(".cm-content"), (p) => p.keyboard.press("Control+k"), "[role=dialog]"],
+    ["settings", page.locator(".cm-content"), (p) => p.keyboard.press("Control+,"), "[role=dialog]"],
+  ];
+  for (const [what, from, openIt, overlay] of cases) {
+    await from.first().focus();
+    const before = await focused();
+    await openIt(page);
+    await page.locator(overlay).first().waitFor({ timeout: 3000 }).catch(() => assert.fail(`${what} didn't open from the keyboard`));
+    assert.ok(await page.evaluate((sel) => document.querySelector(sel)?.contains(document.activeElement), overlay), `${what}: focus didn't move into it`);
+    await page.keyboard.press("Escape");
+    await page.locator(overlay).waitFor({ state: "detached", timeout: 2000 });
+    assert.equal(await focused(), before, `${what}: after Escape focus should be back on ${before}`);
+  }
+  await page.context().close();
+});
+
+/**
+ * axe-core findings that are known and listed in docs/a11y-review-2026-12.md, as
+ * [rule, part of the selector]. Each one is to be fixed; remove it here when it is.
+ */
+const AXE_KNOWN = [
+  // Sidebar and editor tabs: waiting for the outline/search sidebar pull request (#112).
+  ["aria-required-children", ".list"], // file tree: role=tree holds buttons, not treeitems (A11Y-07)
+  ["nested-interactive", '[role="tab"]'], // editor tab with a close button inside (A11Y-08)
+  ["aria-input-field-name", ".cm-content"], // the editor has no accessible name (A11Y-06)
+  ["landmark-one-main", "html"], // no <main> landmark (A11Y-12)
+  ["page-has-heading-one", "html"], // (A11Y-12)
+  ["region", ""], // (A11Y-12)
+  // CodeMirror's scroller holds the contenteditable, which axe doesn't count as focusable.
+  ["scrollable-region-focusable", ".cm-scroller"],
+  // Pinch zoom on Android (A11Y-13).
+  ["meta-viewport", "meta"],
+  // Editor colours: line numbers and comments (A11Y-05).
+  ["color-contrast", ".cm-"],
+  ["color-contrast", ".ͼ"],
+];
+
+test("axe-core finds nothing new on any screen", async () => {
+  let source;
+  try {
+    source = require("fs").readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
+  } catch {
+    assert.fail("axe-core is missing: npm i --no-save axe-core@4.14.0 (see CONTRIBUTING.md, *Screenshots*)");
+  }
+  const failures = [];
+  const modes = [
+    { id: "start", query: "", noBuild: true },
+    { id: "demo", query: "?demo" },
+    { id: "problems", query: "?demo=problems", settings: { layout: { problemsOpen: true, problems: 220 } } },
+    { id: "typst", query: "?demo=typst" },
+    { id: "agent", query: "?demo=agent", settings: { mcpEnabled: true } },
+  ];
+  for (const mode of modes)
+    for (const theme of ["light", "dark"])
+      for (const width of [640, 1280]) {
+        const context = await browser.newContext({ viewport: { width, height: 760 }, colorScheme: theme, locale: "en-US", reducedMotion: "reduce" });
+        await context.addInitScript((s) => localStorage.setItem("kerntex.settings.v1", JSON.stringify(s)), { theme, welcomed: true, ...mode.settings });
+        const page = await context.newPage();
+        await page.goto(`${BASE}/${mode.query}`);
+        if (mode.noBuild) await page.waitForTimeout(800);
+        else await idle(page);
+        await page.addStyleTag({ content: ".toasts { display: none !important; }" });
+        await page.addScriptTag({ content: source });
+        const found = await page.evaluate(async () =>
+          (await window.axe.run(document, { resultTypes: ["violations"] })).violations.flatMap((v) => v.nodes.map((n) => [v.id, n.target.join(" "), v.help])),
+        );
+        for (const [rule, target, help] of found)
+          if (!AXE_KNOWN.some(([r, part]) => r === rule && target.includes(part))) failures.push(`${mode.id} ${theme} ${width}px — ${rule}: ${target} (${help})`);
+        await context.close();
+      }
+  assert.deepEqual([...new Set(failures)], [], `axe-core found ${failures.length} problem(s):\n  ${[...new Set(failures)].join("\n  ")}`);
+});
+
 /**
  * Static checks on every screen: names, target sizes, contrast, truncation,
  * horizontal scroll and script errors (docs/ui-quality-checklist.md §5, §8, §9, §12).

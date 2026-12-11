@@ -19,9 +19,18 @@
   let pos = $state({ left: 0, top: 0 });
 
   onMount(() => {
+    // Where focus was when the menu opened (the File button, a tree row, the editor):
+    // it goes back there when the menu closes, so keyboard users don't land on <body>.
+    const opener = document.activeElement as HTMLElement | null;
     const r = el!.getBoundingClientRect();
     pos = { left: Math.min(x, innerWidth - r.width - 8), top: Math.min(y, innerHeight - r.height - 8) };
     (el!.querySelector("button:not(:disabled)") as HTMLElement | null)?.focus();
+    return () => {
+      const now = document.activeElement;
+      // Only if focus is still in the menu (or lost with it): never steal it from
+      // a dialog the chosen item opened, or from where the user clicked.
+      if (opener?.isConnected && (!now || now === document.body || el?.contains(now))) opener.focus();
+    };
   });
 
   function key(e: KeyboardEvent) {
