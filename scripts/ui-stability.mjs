@@ -198,6 +198,34 @@ test("Settings: the theme switch keeps its segments in place", async () => {
   await page.context().close();
 });
 
+test("Tab in the editor: people are told how to leave it, and can make Tab move focus", async () => {
+  const page = await open();
+  const editor = page.locator(".cm-content");
+  assert.match((await editor.getAttribute("aria-description")) ?? "", /Escape, then Tab/, "the editor says how to leave it");
+  const inEditor = () => page.evaluate(() => !!document.activeElement?.closest(".cm-editor"));
+  const doc = () => page.evaluate(() => document.querySelector(".cm-content").textContent);
+  // Escape, then Tab leaves without typing anything.
+  await editor.click();
+  const before = await doc();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Tab");
+  assert.equal(await inEditor(), false, "Escape, then Tab moves focus out of the editor");
+  assert.equal(await doc(), before, "and doesn't indent");
+  // The command palette switches Tab to moving focus for good.
+  await page.keyboard.press("Control+k");
+  await page.getByRole("textbox", { name: "Search commands" }).fill("tab key moves focus");
+  await page.keyboard.press("Enter");
+  await page.locator("[role=dialog]").waitFor({ state: "detached" });
+  await editor.click();
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press("Tab");
+    assert.equal(await inEditor(), false, `with the mode on, Tab #${i + 1} leaves the editor`);
+    assert.equal(await doc(), before, "without indenting");
+    await editor.click();
+  }
+  await page.context().close();
+});
+
 test("Screen readers can find their way: landmarks, a heading, an editor named after its file", async () => {
   for (const query of ["", "?demo"]) {
     let page;

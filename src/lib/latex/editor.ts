@@ -427,7 +427,11 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
       ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab,
     ]),
     // A name for screen readers, following the open file (and renames, since it is read on every update).
-    EditorView.contentAttributes.of(() => ({ "aria-label": current ? `Editor: ${current}` : "Editor" })),
+    // Tab indents here, so say how to get out (CodeMirror: Escape, then Tab moves focus on).
+    EditorView.contentAttributes.of(() => ({
+      "aria-label": current ? `Editor: ${current}` : "Editor",
+      "aria-description": "Tab indents. To leave the editor, press Escape, then Tab.",
+    })),
     EditorView.updateListener.of((u) => {
       if (u.docChanged) host.onChange(current, u.state.doc.toString());
       if (u.docChanged || u.selectionSet) reportCursor(u.state);
