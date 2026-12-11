@@ -116,6 +116,9 @@
         spellCheck,
         spellMenu,
         showInPdf: (path, line) => ws.showInPdf(path, line),
+        onCursor: (path, line) => {
+          ws.cursor = { path, line };
+        },
       },
       { fontSize: settings.fontSize, wrap: settings.wrap, completionAccept: settings.completionAccept, onSave: () => ws.save() },
     );

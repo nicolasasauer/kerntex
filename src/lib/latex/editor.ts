@@ -35,6 +35,8 @@ export interface EditorHost extends SpellHost {
   addPackage(pkg: string, path: string): void;
   /** Ctrl+click (Cmd+click on macOS): show this line in the PDF (SyncTeX, or Typst's own positions). */
   showInPdf(path: string, line: number): void;
+  /** The cursor moved to another line (or another file was shown); 1-based. */
+  onCursor?(path: string, line: number): void;
 }
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -426,8 +428,18 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
     ]),
     EditorView.updateListener.of((u) => {
       if (u.docChanged) host.onChange(current, u.state.doc.toString());
+      if (u.docChanged || u.selectionSet) reportCursor(u.state);
     }),
   ];
+
+  let lastCursor = "";
+  function reportCursor(state: EditorState) {
+    const line = state.doc.lineAt(state.selection.main.head).number;
+    const key = `${current}\n${line}`;
+    if (key === lastCursor || !current) return;
+    lastCursor = key;
+    host.onCursor?.(current, line);
+  }
 
   const view = new EditorView({ parent, state: EditorState.create({ doc: "", extensions: extensions("") }) });
   let lastOptions: EditorOptions = { fontSize: opts.fontSize, wrap: opts.wrap, completionAccept: opts.completionAccept };
@@ -450,6 +462,7 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
       current = path;
       view.setState(syncOptions(st));
       forceLinting(view);
+      reportCursor(view.state);
     },
     has: (p) => states.has(p) || current === p,
     close(path) {

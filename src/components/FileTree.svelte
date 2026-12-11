@@ -12,6 +12,7 @@
   import Folder from "@lucide/svelte/icons/folder";
   import FileUp from "@lucide/svelte/icons/file-up";
   import Eye2 from "@lucide/svelte/icons/scan-eye";
+  import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import { SvelteSet } from "svelte/reactivity";
   import TreeNode from "./TreeNode.svelte";
   import SideTabs from "./SideTabs.svelte";
@@ -72,6 +73,20 @@
     menu = { x: e.clientX, y: e.clientY, items };
   }
 
+  /** Narrow sidebar: the tools that don't fit next to the tabs, as a menu under the "…" button. */
+  function moreMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = {
+      x: r.left,
+      y: r.bottom + 2,
+      items: [
+        { label: "New folder", icon: FolderPlus, run: () => (ui.treeCreate = { dir: "", kind: "folder" }) },
+        { label: "Add files…", icon: FileUp, run: () => ws.addFiles("") },
+        { label: "Refresh file tree", icon: RefreshCw, run: refresh },
+      ],
+    };
+  }
+
   async function refresh() {
     spinning = true;
     await ws.refreshTree();
@@ -92,8 +107,8 @@
     {#if isCompact()}<span class="ptitle">Files</span>{:else}<SideTabs />{/if}
     <div class="tools">
       <button class="icon-btn" title="New file" aria-label="New file" onclick={() => (ui.treeCreate = { dir: "", kind: "file" })}><FilePlus size={16} /></button>
-      <button class="icon-btn" title="New folder" aria-label="New folder" onclick={() => (ui.treeCreate = { dir: "", kind: "folder" })}><FolderPlus size={16} /></button>
-      <button class="icon-btn" title="Add files (images, .bib, …) — or drag them here" aria-label="Add files" onclick={() => ws.addFiles("")}><FileUp size={16} /></button>
+      <button class="icon-btn wide-only" title="New folder" aria-label="New folder" onclick={() => (ui.treeCreate = { dir: "", kind: "folder" })}><FolderPlus size={16} /></button>
+      <button class="icon-btn wide-only" title="Add files (images, .bib, …) — or drag them here" aria-label="Add files" onclick={() => ws.addFiles("")}><FileUp size={16} /></button>
       <button
         class="icon-btn"
         aria-pressed={settings.showGenerated}
@@ -103,7 +118,8 @@
       >
         {#if settings.showGenerated}<Eye size={16} />{:else}<EyeOff size={16} />{/if}
       </button>
-      <button class="icon-btn" class:spin={spinning} title="Refresh file tree" aria-label="Refresh file tree" onclick={refresh}><RefreshCw size={16} /></button>
+      <button class="icon-btn wide-only" class:spin={spinning} title="Refresh file tree" aria-label="Refresh file tree" onclick={refresh}><RefreshCw size={16} /></button>
+      <button class="icon-btn narrow-only" title="More: new folder, add files, refresh" aria-label="More file actions" aria-haspopup="menu" onclick={moreMenu}><Ellipsis size={16} /></button>
     </div>
   </div>
   <div class="list" role="tree" data-dir="">
@@ -176,6 +192,19 @@
   .tools .icon-btn {
     width: var(--row-h);
     height: var(--row-h);
+  }
+  /* Four sidebar tabs and five tools don't fit a narrow sidebar: the rarer
+     tools move into the "…" menu (they are in the tree's context menu too). */
+  .narrow-only {
+    display: none;
+  }
+  @container sidebar (max-width: 299px) {
+    .tools .wide-only {
+      display: none;
+    }
+    .tools .narrow-only {
+      display: inline-grid;
+    }
   }
   .filetree.drop-root .list {
     background: var(--accent-soft);

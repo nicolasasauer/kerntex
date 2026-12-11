@@ -20,6 +20,7 @@ pub mod project;
 pub mod refs;
 #[cfg(windows)]
 pub mod sandbox;
+pub mod search;
 pub mod settings;
 pub mod spell;
 pub mod synctex;
