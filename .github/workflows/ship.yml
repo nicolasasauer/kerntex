@@ -119,3 +119,11 @@ jobs:
       tag: ${{ needs.bump.outputs.tag }}
       commit: true
     secrets: inherit
+
+  # Same reason: the tag pushed above doesn't start screenshots.yml, so call it here.
+  screenshots:
+    needs: [bump, publish]
+    uses: ./.github/workflows/screenshots.yml
+    permissions:
+      contents: write
+      pull-requests: write
