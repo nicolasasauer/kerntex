@@ -81,6 +81,19 @@ function showFiles() {
   }
 }
 
+/**
+ * Tab in the editor indents; this switches it to moving focus instead, for people
+ * who move through the app with Tab alone. (Escape, then Tab does it once.)
+ */
+let tabMovesFocus = false;
+function toggleTabFocus() {
+  if (!ws.editor) return;
+  tabMovesFocus = !tabMovesFocus;
+  ws.editor.view.setTabFocusMode(tabMovesFocus);
+  toast({ kind: "info", source: "KernTeX", title: tabMovesFocus ? "Tab now moves focus out of the editor" : "Tab indents again in the editor" });
+  ws.editor.view.focus();
+}
+
 const desktop = () => !platform.mobile;
 const mobile = () => platform.mobile;
 
@@ -117,6 +130,7 @@ export const commands: Command[] = [
   { id: "buildDetails", title: "Show build details (engine, packages, versions)", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; settings.layout.problems = Math.max(settings.layout.problems, 320); ui.bottomTab = "details"; if (isCompact()) ui.mobileView = "problems"; } },
   { id: "addFiles", title: "Add files to project…", group: "File", when: hasProject, run: () => ws.addFiles("") },
   { id: "showInPdf", keywords: "synctex forward search sync jump pdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
+  { id: "tabFocus", keywords: "accessibility keyboard tab indent focus escape trap", title: "Tab key moves focus out of the editor (toggle; once: Esc, then Tab)", group: "Edit", when: () => ws.editor != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => toggleTabFocus() },
   { id: "find", keywords: "search replace", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
   { id: "projectSearch", keywords: "find grep all files everywhere", title: "Search in project", group: "Edit", shortcut: "Mod+Shift+F", when: () => hasProject() && !isCompact(), run: () => openProjectSearch() },
   { id: "projectReplace", keywords: "rename find all files everywhere", title: "Replace in project", group: "Edit", shortcut: "Mod+Shift+H", when: () => hasProject() && !isCompact(), run: () => openProjectSearch({ replace: true }) },
