@@ -70,7 +70,7 @@
   }
 </script>
 
-<section class="problems" class:open class:fill>
+<section class="problems" class:open class:fill aria-label="Build output">
   <!-- One row: collapse button, the panel's views as tabs (Problems carries the counts),
        and on the right the severity filter. The views never move: the filter only
        appears to their right, and selecting changes colour, not width. -->

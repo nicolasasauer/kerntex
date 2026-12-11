@@ -426,6 +426,8 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
       { key: "Mod-s", preventDefault: true, run: () => { opts.onSave(); return true; } },
       ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab,
     ]),
+    // A name for screen readers, following the open file (and renames, since it is read on every update).
+    EditorView.contentAttributes.of(() => ({ "aria-label": current ? `Editor: ${current}` : "Editor" })),
     EditorView.updateListener.of((u) => {
       if (u.docChanged) host.onChange(current, u.state.doc.toString());
       if (u.docChanged || u.selectionSet) reportCursor(u.state);

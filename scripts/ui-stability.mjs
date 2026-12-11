@@ -198,6 +198,31 @@ test("Settings: the theme switch keeps its segments in place", async () => {
   await page.context().close();
 });
 
+test("Screen readers can find their way: landmarks, a heading, an editor named after its file", async () => {
+  for (const query of ["", "?demo"]) {
+    let page;
+    if (query) page = await open({ query });
+    else {
+      // The start screen never builds, so don't wait for one.
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
+      await context.addInitScript(() => localStorage.setItem("kerntex.settings.v1", JSON.stringify({ welcomed: true })));
+      page = await context.newPage();
+      await page.goto(`${BASE}/`);
+      await page.getByRole("heading", { name: "KernTeX" }).waitFor();
+    }
+    assert.equal(await page.getByRole("main").count(), 1, `${query || "start"}: one <main>`);
+    assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1, `${query || "start"}: one level-one heading`);
+    assert.equal(await page.getByRole("banner").count(), 1, `${query || "start"}: the toolbar is the banner`);
+    if (query) {
+      assert.equal(await page.getByRole("complementary", { name: "Project sidebar" }).count(), 1, "the sidebar is a named landmark");
+      assert.equal(await page.getByRole("textbox", { name: "Editor: main.tex" }).count(), 1, "the editor is named after the open file");
+      await page.locator("[role=tree] button.row", { hasText: "references.bib" }).click();
+      await page.getByRole("textbox", { name: "Editor: references.bib" }).waitFor({ timeout: 3000 }).catch(() => assert.fail("the editor's name didn't follow the open file"));
+    }
+    await page.context().close();
+  }
+});
+
 test("Screen readers hear how a build ended (a live region that is there before it starts)", async () => {
   const page = await open({ query: "?demo=problems" });
   // Mark the live regions that exist now: a region added together with its text is often not read out.
@@ -249,10 +274,7 @@ const AXE_KNOWN = [
   // Sidebar and editor tabs: waiting for the outline/search sidebar pull request (#112).
   ["aria-required-children", ".list"], // file tree: role=tree holds buttons, not treeitems (A11Y-07)
   ["nested-interactive", ".tab."], // editor tab with a close button inside (A11Y-08)
-  ["aria-input-field-name", ".cm-content"], // the editor has no accessible name (A11Y-06)
-  ["landmark-one-main", "html"], // no <main> landmark (A11Y-12)
-  ["page-has-heading-one", "html"], // (A11Y-12)
-  ["region", ""], // (A11Y-12)
+  ["region", "Resize file tree"], // the sidebar splitter sits between <aside> and <main> (A11Y-12)
   // CodeMirror's scroller holds the contenteditable, which axe doesn't count as focusable.
   ["scrollable-region-focusable", ".cm-scroller"],
   // Pinch zoom on Android (A11Y-13).
