@@ -139,14 +139,43 @@
   function name(path: string) {
     return path.split("/").pop();
   }
+
+  /** Keys on the tab list: arrows / Home / End open the next file (and keep focus on its tab), Delete closes the focused one. */
+  function tabKeys(e: KeyboardEvent) {
+    const list = e.currentTarget as HTMLElement;
+    const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const i = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    if (e.key === "Delete") {
+      e.preventDefault();
+      const path = tabs[i].dataset.path!;
+      const to = tabs[i + 1] ?? tabs[i - 1];
+      ws.closeTab(path);
+      // Keep keyboard focus in the tab list (on the tab that takes its place).
+      if (to) requestAnimationFrame(() => list.querySelector<HTMLElement>(`[data-path="${CSS.escape(to.dataset.path!)}"]`)?.focus());
+      return;
+    }
+    const n = e.key === "ArrowRight" ? (i + 1) % tabs.length : e.key === "ArrowLeft" ? (i - 1 + tabs.length) % tabs.length : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : -1;
+    if (n < 0) return;
+    e.preventDefault();
+    ws.activate(tabs[n].dataset.path!);
+    tabs[n].focus();
+  }
 </script>
 
 <div class="pane">
-  <div class="tabs" role="tablist">
+  <!-- WAI-ARIA tabs: one Tab stop (the open file); ←/→/Home/End switch files, Delete closes one.
+       The close buttons are for the pointer, so the tab list holds only tabs. -->
+  <div class="tabs" role="tablist" aria-label="Open files" tabindex="-1" onkeydown={tabKeys}>
     {#each ws.tabs as tab (tab.path)}
-      <div class="tab" class:active={ws.active === tab.path} role="tab" aria-selected={ws.active === tab.path}>
+      <div class="tab" class:active={ws.active === tab.path} role="presentation">
         <button
           class="tab-label"
+          role="tab"
+          aria-selected={ws.active === tab.path}
+          tabindex={ws.active === tab.path ? 0 : -1}
+          aria-keyshortcuts="Delete"
+          data-path={tab.path}
           title={tab.path}
           onclick={() => ws.activate(tab.path)}
           onauxclick={(e) => e.button === 1 && ws.closeTab(tab.path)}
@@ -156,7 +185,7 @@
           {name(tab.path)}
           {#if ws.mainFile === tab.path}<span class="main-tag">main</span>{/if}
         </button>
-        <button class="close" class:dirty={tab.dirty} title={tab.dirty ? "Unsaved changes — click to save and close" : "Close"} aria-label="Close {name(tab.path)}" onclick={() => ws.closeTab(tab.path)}>
+        <button class="close" class:dirty={tab.dirty} title={tab.dirty ? "Unsaved changes — click to save and close" : "Close"} aria-label="Close {name(tab.path)}" tabindex="-1" aria-hidden="true" onclick={() => ws.closeTab(tab.path)}>
           <span class="dot"></span>
           <X size={13} />
         </button>

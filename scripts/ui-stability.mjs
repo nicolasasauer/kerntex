@@ -271,9 +271,6 @@ test("Escape closes menus and dialogs and puts focus back where it was", async (
  * [rule, part of the selector]. Each one is to be fixed; remove it here when it is.
  */
 const AXE_KNOWN = [
-  // Sidebar and editor tabs: waiting for the outline/search sidebar pull request (#112).
-  ["aria-required-children", ".list"], // file tree: role=tree holds buttons, not treeitems (A11Y-07)
-  ["nested-interactive", ".tab."], // editor tab with a close button inside (A11Y-08)
   ["region", "Resize file tree"], // the sidebar splitter sits between <aside> and <main> (A11Y-12)
   // CodeMirror's scroller holds the contenteditable, which axe doesn't count as focusable.
   ["scrollable-region-focusable", ".cm-scroller"],
@@ -463,5 +460,33 @@ test("The file tree is a tree: items with level and state, arrow keys to move an
   assert.equal(await chapters.getAttribute("aria-expanded"), "false", "← closes the folder");
   await page.keyboard.press("End");
   assert.match(await focused(), /^treeitem references\.bib 1$/, "End goes to the last item");
+  await page.context().close();
+});
+
+test("Editor tabs: one Tab stop, arrows switch files, Delete closes, nothing nested in a tab", async () => {
+  const page = await open();
+  await page.locator("[role=tree] button.row", { hasText: "references.bib" }).click();
+  const list = page.getByRole("tablist", { name: "Open files" });
+  const tab = (name) => list.getByRole("tab", { name: new RegExp(`^${name.replace(".", "\\.")}`) });
+  await tab("references.bib").waitFor();
+  assert.equal(await list.getByRole("tab").count(), 2, "two open files, two tabs");
+  // Only the tabs themselves are in the list's accessibility tree, and only the selected one is a Tab stop.
+  const stops = await page.evaluate(() =>
+    [...document.querySelectorAll('[role="tablist"][aria-label="Open files"] :is(button, [tabindex])')]
+      .filter((e) => e.tabIndex >= 0 && !e.closest("[aria-hidden=true]"))
+      .map((e) => `${e.getAttribute("role")} ${e.getAttribute("aria-selected")} ${e.textContent.trim()}`),
+  );
+  assert.deepEqual(stops, ["tab true references.bib"], "one Tab stop in the tab list: the open file");
+  assert.equal(await page.locator('[role="tab"] button, [role="tab"] [tabindex]').count(), 0, "no control nested in a tab");
+  const focused = () => page.evaluate(() => `${document.activeElement?.getAttribute("role")} ${document.activeElement?.getAttribute("aria-selected")} ${document.activeElement?.textContent.trim()}`);
+  await tab("references.bib").focus();
+  await page.keyboard.press("ArrowLeft");
+  assert.match(await focused(), /^tab true main\.tex/, "← opens the previous file and focuses its tab");
+  await page.keyboard.press("End");
+  assert.match(await focused(), /^tab true references\.bib/, "End goes to the last file");
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => document.querySelectorAll('[role="tablist"][aria-label="Open files"] [role="tab"]').length === 1);
+  await page.waitForTimeout(100);
+  assert.match(await focused(), /^tab true main\.tex/, "Delete closes the file; focus stays in the tab list");
   await page.context().close();
 });
