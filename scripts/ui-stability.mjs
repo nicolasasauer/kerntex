@@ -277,6 +277,31 @@ test("Narrow window (200 % zoom): the sidebar floats over the editor instead of 
   await wide.context().close();
 });
 
+test("Touch: two fingers zoom the PDF, not the app (A11Y-13)", async () => {
+  // The app itself doesn't pinch-zoom (meta viewport); the PDF does, around the fingers.
+  const context = await browser.newContext({ viewport: { width: 900, height: 1100 }, hasTouch: true, isMobile: true, locale: "en-US" });
+  await context.addInitScript(() => localStorage.setItem("kerntex.settings.v1", JSON.stringify({ welcomed: true })));
+  const page = await context.newPage();
+  await page.goto(`${BASE}/?mobile&demo`);
+  await page.locator(".pdfview .scroller canvas").first().waitFor({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  const zoom = () => page.locator(".pdfview select.zoom").inputValue();
+  assert.equal(await zoom(), "fit-width");
+  const box = await page.locator(".pdfview .scroller").boundingBox();
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const fingers = (d) => [{ x: cx - d, y: cy, id: 1 }, { x: cx + d, y: cy, id: 2 }];
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: fingers(50) });
+  for (let d = 60; d <= 150; d += 10) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: fingers(d) });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForFunction(() => document.querySelector(".pdfview select.zoom")?.value !== "fit-width", null, { timeout: 5000 }).catch(() => {});
+  const after = await zoom();
+  assert.ok(Number(after) > 1.2, `spreading two fingers zooms the PDF in (zoom is now ${after})`);
+  assert.equal(await page.evaluate(() => visualViewport.scale), 1, "the app itself doesn't zoom");
+  await context.close();
+});
+
 test("Screen readers hear how a build ended (a live region that is there before it starts)", async () => {
   const page = await open({ query: "?demo=problems" });
   // Mark the live regions that exist now: a region added together with its text is often not read out.
@@ -328,7 +353,7 @@ const AXE_KNOWN = [
   ["region", "Resize file tree"], // the sidebar splitter sits between <aside> and <main> (A11Y-12)
   // CodeMirror's scroller holds the contenteditable, which axe doesn't count as focusable.
   ["scrollable-region-focusable", ".cm-scroller"],
-  // Pinch zoom on Android (A11Y-13).
+  // No pinch zoom for the whole app on Android, on purpose: the PDF zooms with two fingers (A11Y-13, accepted).
   ["meta-viewport", "meta"],
 ];
 
