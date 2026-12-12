@@ -20,9 +20,11 @@ export type Category =
   | "Brackets"
   | "Matrices"
   | "Functions"
-  | "Templates";
+  | "Templates"
+  /** The document's own \newcommands (see macros.ts); not in CATEGORIES. */
+  | "Your commands";
 
-export const CATEGORIES: Category[] = [
+export const CATEGORIES: Exclude<Category, "Your commands">[] = [
   "Structures", "Calculus", "Operators", "Relations", "Arrows", "Greek", "Sets and logic",
   "Letters", "Accents", "Brackets", "Matrices", "Functions", "Templates",
 ];
@@ -41,7 +43,7 @@ type Row = [id: string, name: string, keywords: string, latex: string];
 
 const S = SLOT;
 
-const rows: Record<Category, Row[]> = {
+const rows: Record<Exclude<Category, "Your commands">, Row[]> = {
   Structures: [
     ["frac", "Fraction", "divided by over quotient ratio bruch geteilt durch quotient teilen", `\\frac{${S}}{${S}}`],
     ["dfrac", "Fraction, full size", "display fraction big bruch groß", `\\dfrac{${S}}{${S}}`],

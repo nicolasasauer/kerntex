@@ -53,7 +53,7 @@ this", dashes as en -- dash and em --- dash.
 
 = Mathematics <sec:math>
 Inline math goes between dollar signs: $a^2 + b^2 = c^2$. Put spaces inside the
-dollars for a displayed, numbered equation:
+dollars for a displayed, numbered equation (no need to know the commands: *Alt+=* or the *Formula* button above the editor builds formulas from blocks):
 $ integral_(-oo)^oo e^(-x^2) dif x = sqrt(pi) $ <eq:gauss>
 
 Several aligned lines use `&` and `\`:

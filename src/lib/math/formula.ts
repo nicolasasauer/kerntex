@@ -59,6 +59,33 @@ export function searchBlocks(query: string, blocks: Block[]): Block[] {
   return scored.sort((a, b) => b[1] - a[1]).map(([b]) => b);
 }
 
+/**
+ * A block's name split into pieces, the searched words marked. Only the name:
+ * the keywords may be another language (German searches work), the app shows English.
+ */
+export function matchHint(query: string, b: Block): { text: string; hit: boolean }[] {
+  const q = words(query).map((w) => w.replace(/^\\/, "")).filter(Boolean);
+  const lower = b.name.toLowerCase();
+  const marks: [number, number][] = [];
+  for (const w of q) {
+    // At the start of one of the name's words.
+    for (let i = lower.indexOf(w); i >= 0; i = lower.indexOf(w, i + 1)) {
+      if (i === 0 || !/[a-z0-9]/i.test(lower[i - 1])) { marks.push([i, i + w.length]); break; }
+    }
+  }
+  marks.sort((x, y) => x[0] - y[0]);
+  const name: { text: string; hit: boolean }[] = [];
+  let pos = 0;
+  for (const [a, z] of marks) {
+    if (a < pos) continue;
+    if (a > pos) name.push({ text: b.name.slice(pos, a), hit: false });
+    name.push({ text: b.name.slice(a, z), hit: true });
+    pos = z;
+  }
+  if (pos < b.name.length) name.push({ text: b.name.slice(pos), hit: false });
+  return name;
+}
+
 // ---------- Empty places ----------
 
 /** Offsets of every □ in the formula. */
@@ -97,6 +124,9 @@ export function insertBlock(code: string, from: number, to: number, template: st
   if (selected && selected !== SLOT && template.includes(SLOT)) insert = template.replace(SLOT, () => selected);
   const before = code.slice(0, from);
   const after = code.slice(to);
+  // An exponent or index without braces (`b^2`) takes one token: anything longer
+  // put in its place needs them (`b^{\sqrt{2}}`, not `b^\sqrt{2}`).
+  if (/[\^_]\s*$/.test(before) && !/^(\\[a-zA-Z]+|\\.|[^\\\s])$/.test(insert)) insert = `{${insert}}`;
   // `\pi` followed by `x` would become `\pix`: keep commands apart from letters.
   if (/\\[a-zA-Z]+$/.test(before) && /^[a-zA-Z]/.test(insert)) insert = " " + insert;
   if (/\\[a-zA-Z]+$/.test(insert) && /^[a-zA-Z]/.test(after)) insert = insert + " ";
@@ -107,6 +137,32 @@ export function insertBlock(code: string, from: number, to: number, template: st
   if (firstSlot >= 0 && firstSlot < start + insert.length) return { code: next, from: firstSlot, to: firstSlot + 1 };
   const end = start + insert.length;
   return { code: next, from: end, to: end };
+}
+
+/**
+ * What a block dropped on (from, to) does: the edit (on the formula with the braces
+ * `script` asks for), and the formula with the new block marked (`\htmlClass{kx-new}`) for the preview shown while dragging.
+ */
+export function dropResult(code: string, from: number, to: number, template: string, script?: [number, number]): { edit: Edit; marked: string } {
+  // Dropped into an exponent or index without braces (`b^2`, the 2 at [a, b)): it gets
+  // its braces first, so a block before or after the 2 stays in the exponent (`b^{√□2}`).
+  if (script) {
+    const [a, b] = script;
+    const shift = (p: number) => (p < a ? p : p <= b ? p + 1 : p + 2);
+    code = code.slice(0, a) + "{" + code.slice(a, b) + "}" + code.slice(b);
+    from = shift(from);
+    to = shift(to);
+  }
+  const edit = insertBlock(code, from, to, template);
+  const start = from;
+  const end = edit.code.length - (code.length - to);
+  const inner = edit.code.slice(start, end);
+  // A block with line breaks or columns can't go inside a group: then it isn't marked.
+  // Right after ^ or _ the mark needs braces of its own (KaTeX takes no command with arguments there).
+  const head = edit.code.slice(0, start);
+  const mark = /[\^_]\s*$/.test(head) ? `{\\htmlClass{kx-new}{${inner}}}` : `\\htmlClass{kx-new}{${inner}}`;
+  const marked = /\\\\|&/.test(inner) ? edit.code : head + mark + edit.code.slice(end);
+  return { edit, marked };
 }
 
 // ---------- Preview ----------
@@ -124,6 +180,212 @@ export function previewSource(code: string, active: number | null = null): strin
     return `\\htmlClass{${cls}}{\\phantom{X}}`;
   });
   return hasLines(code) ? `\\begin{aligned}${src}\\end{aligned}` : src;
+}
+
+/** Commands whose arguments are formulas (and so can be clicked in the preview), with how many. */
+const MATH_ARGS: Record<string, number> = {
+  frac: 2, dfrac: 2, tfrac: 2, cfrac: 2, binom: 2, dbinom: 2, tbinom: 2, overset: 2, underset: 2, stackrel: 2,
+  sqrt: 1, underbrace: 1, overbrace: 1, vec: 1, hat: 1, widehat: 1, bar: 1, overline: 1, underline: 1, tilde: 1,
+  widetilde: 1, dot: 1, ddot: 1, overrightarrow: 1, overleftarrow: 1, boxed: 1, cancel: 1, xrightarrow: 1, xleftarrow: 1,
+};
+
+/** A part of a formula that can be clicked, selected and removed as one. */
+export interface Piece {
+  from: number;
+  to: number;
+  /** "arg": what is inside the braces of an argument (removing it leaves an empty box);
+   *  "block": a command with its arguments, an environment, or an exponent/index with its ^/_
+   *  (removing it removes all of it). */
+  kind: "arg" | "block";
+}
+
+/**
+ * The preview's source, where a click can be traced back to the code: the
+ * empty places are boxes (as in previewSource), and every argument of a
+ * formula command (fraction parts, exponents, indices, roots …), every such
+ * command as a whole and every environment carries the place of its text in
+ * `code` (`data-kxf`/`data-kxt` in the HTML). The part selected right now
+ * (`picked`) is outlined. Labels and numbering commands are left out, they
+ * mean nothing in a preview. Also returns all those parts, plus exponents and
+ * indices with their ^ or _, for selecting a larger part and for removing one.
+ */
+export function mapFormula(code: string, active: number | null = null, picked: { from: number; to: number } | null = null): { src: string; pieces: Piece[] } {
+  let slot = 0;
+  const pieces: Piece[] = [];
+  const closing = (open: number): number => {
+    const close = code[open] === "[" ? "]" : "}";
+    let depth = 0;
+    for (let i = open; i < code.length; i++) {
+      const c = code[i];
+      if (c === "\\") { i++; continue; }
+      if (c === code[open]) depth++;
+      else if (c === close && --depth === 0) return i;
+    }
+    return -1;
+  };
+  const mark = (a: number, b: number, inner: string, kind: Piece["kind"]): string => {
+    pieces.push({ from: a, to: b, kind });
+    const data = `\\htmlData{kxf=${a}, kxt=${b}}{${inner}}`;
+    return picked && picked.from === a && picked.to === b ? `\\htmlClass{kx-picked}{${data}}` : data;
+  };
+  const wrap = (a: number, b: number): string => {
+    const inner = walk(a, b);
+    if (a === b || code.slice(a, b).trim() === SLOT) {
+      if (a < b) pieces.push({ from: a, to: b, kind: "arg" });
+      return inner;
+    }
+    return mark(a, b, inner, "arg");
+  };
+  /** An argument at `i` (after spaces): a group, written with its place; or null. */
+  const arg = (i: number, end: number, open = "{"): [string, number] | null => {
+    let j = i;
+    while (j < end && /\s/.test(code[j])) j++;
+    if (code[j] !== open) return null;
+    const k = closing(j);
+    if (k < 0 || k >= end) return null;
+    return [code.slice(i, j) + code[j] + wrap(j + 1, k) + code[k], k + 1];
+  };
+  /** The \end{name} that closes the \begin{name} whose body starts at `i`, or -1. */
+  const envEnd = (name: string, i: number, end: number): [number, number] => {
+    const re = new RegExp(`\\\\(begin|end)\\{${name.replace("*", "\\*")}\\}`, "g");
+    re.lastIndex = i;
+    let depth = 1;
+    for (let m; (m = re.exec(code)) && m.index < end; ) {
+      if (m[1] === "begin") depth++;
+      else if (--depth === 0) return [m.index, m.index + m[0].length];
+    }
+    return [-1, -1];
+  };
+  function walk(start: number, end: number): string {
+    let out = "";
+    let i = start;
+    while (i < end) {
+      const c = code[i];
+      if (c === SLOT) {
+        const cls = slot === active ? "kx-slot kx-slot-active" : "kx-slot";
+        slot++;
+        out += `\\htmlClass{${cls}}{\\phantom{X}}`;
+        i++;
+      } else if (c === "%") {
+        const nl = code.indexOf("\n", i);
+        i = nl < 0 || nl > end ? end : nl;
+      } else if (c === "\\") {
+        const m = /^\\([a-zA-Z]+\*?|.)/.exec(code.slice(i, end));
+        if (!m) { out += c; i++; continue; }
+        const name = m[1];
+        const at = i;
+        i += m[0].length;
+        if (name === "label" || name === "tag" || name === "tag*") {
+          const a = arg(i, end);
+          if (a) i = a[1];
+          continue;
+        }
+        if (name === "nonumber" || name === "notag") continue;
+        if (name === "begin") {
+          const env = /^\{([a-zA-Z*]+)\}/.exec(code.slice(i, end));
+          const [close, after] = env ? envEnd(env[1], i + env[0].length, end) : [-1, -1];
+          if (env && close >= 0) {
+            const body = `\\begin{${env[1]}}` + walk(i + env[0].length, close) + `\\end{${env[1]}}`;
+            out += mark(at, after, body, "block");
+            i = after;
+            continue;
+          }
+        }
+        let n = MATH_ARGS[name] ?? 0;
+        let text = m[0];
+        if (name === "sqrt" || name === "xrightarrow" || name === "xleftarrow") {
+          const opt = arg(i, end, "[");
+          if (opt) { text += opt[0]; i = opt[1]; }
+        }
+        for (; n > 0; n--) {
+          const a = arg(i, end);
+          if (!a) break;
+          text += a[0];
+          i = a[1];
+        }
+        out += MATH_ARGS[name] ? mark(at, i, text, "block") : text;
+      } else if (c === "^" || c === "_") {
+        const at = i;
+        out += c;
+        i++;
+        while (i < end && code[i] === " ") out += code[i++];
+        const a = arg(i, end);
+        if (a) {
+          out += a[0];
+          i = a[1];
+          pieces.push({ from: at, to: i, kind: "block" });
+          continue;
+        }
+        // One token as exponent or index: made a group so it can carry its place.
+        const m = /^(\\[a-zA-Z]+|[^\s{}\\□])/.exec(code.slice(i, end));
+        if (m && !(m[1].slice(1) in MATH_ARGS)) {
+          out += `{${wrap(i, i + m[0].length)}}`;
+          i += m[0].length;
+          pieces.push({ from: at, to: i, kind: "block" });
+        } else if (code[i] === SLOT) {
+          pieces.push({ from: at, to: i + 1, kind: "block" });
+        }
+      } else if (c === "{") {
+        const k = closing(i);
+        if (k < 0 || k >= end) { out += code.slice(i, end); i = end; continue; }
+        out += "{" + walk(i + 1, k) + "}";
+        i = k + 1;
+      } else {
+        out += c;
+        i++;
+      }
+    }
+    return out;
+  }
+  const src = walk(0, code.length);
+  return { src: hasLines(code) ? `\\begin{aligned}${src}\\end{aligned}` : src, pieces };
+}
+
+export function previewSourceMapped(code: string, active: number | null = null, picked: { from: number; to: number } | null = null): string {
+  return mapFormula(code, active, picked).src;
+}
+
+/** The smallest part that holds [from, to] and is larger than it; null when there is none. */
+export function enclosingPiece(code: string, from: number, to: number): Piece | null {
+  let best: Piece | null = null;
+  for (const p of mapFormula(code).pieces) {
+    if (p.from <= from && p.to >= to && p.to - p.from > to - from && (!best || p.to - p.from < best.to - best.from)) best = p;
+  }
+  return best;
+}
+
+/**
+ * Removes the selection [from, to]. An argument's text becomes an empty box
+ * (so a fraction stays a fraction, ready to be filled again); a whole block,
+ * or any other selection, goes, with the space it leaves tidied up. Returns
+ * the code and what to select afterwards.
+ */
+export function removePiece(code: string, from: number, to: number): { code: string; from: number; to: number } {
+  if (to <= from) return { code, from, to };
+  const { pieces } = mapFormula(code);
+  const piece = pieces.find((p) => p.from === from && p.to === to);
+  if (piece?.kind === "arg" && code.slice(from, to).trim() !== SLOT) {
+    return { code: code.slice(0, from) + SLOT + code.slice(to), from, to: from + 1 };
+  }
+  // An empty box on its own: the block around it goes if all its boxes are empty;
+  // otherwise the block is selected first, so a second removal shows what it takes.
+  if (code.slice(from, to) === SLOT) {
+    const block = pieces
+      .filter((p) => p.kind === "block" && p.from < from && p.to > to)
+      .sort((x, y) => x.to - x.from - (y.to - y.from))[0];
+    if (block) {
+      const args = pieces.filter((p) => p.kind === "arg" && p.from >= block.from && p.to <= block.to);
+      if (!args.every((p) => code.slice(p.from, p.to).trim() === SLOT)) return { code, from: block.from, to: block.to };
+      return removePiece(code, block.from, block.to);
+    }
+  }
+  let a = from;
+  let b = to;
+  // Don't leave two spaces where the part was.
+  if (/\s/.test(code[a - 1] ?? "") && /\s/.test(code[b] ?? "")) b++;
+  else if (a > 0 && /\s/.test(code[a - 1]) && (b === code.length || code[b] === "}")) a--;
+  const out = code.slice(0, a) + code.slice(b);
+  return { code: out, from: a, to: a };
 }
 
 /** Several lines (`\\`) or alignment points (`&`) outside any environment: shown as an aligned block. */
@@ -175,7 +437,7 @@ export function formulaText(code: string, mode: InsertMode, opts: { label?: stri
     case "numbered": text = `\\begin{equation}\n${indent(body)}${label}\n\\end{equation}`; break;
     case "lines": {
       // Without an & the lines are centred in align; line them up at the first =.
-      const aligned = lines.map((l) => (l.includes("&") ? l : l.replace(/(?<![<>!:])=/, "&=")));
+      const aligned = lines.map(alignAtEquals);
       text = `\\begin{align}\n${aligned.map((l) => "  " + l).join(" \\\\\n")}${label}\n\\end{align}`;
       break;
     }
@@ -190,7 +452,7 @@ export function formulaText(code: string, mode: InsertMode, opts: { label?: stri
 }
 
 /** The formula's lines (split at `\\` outside environments), trimmed. */
-function splitLines(code: string): string[] {
+export function splitLines(code: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let start = 0;
@@ -219,4 +481,23 @@ export function suggestLabel(name: string | null, existing: Iterable<string>): s
   const base = `eq:${slug || "formula"}`;
   if (!taken.has(base)) return base;
   for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+/** A line without an alignment point gets one at its first `=` (align would centre it otherwise). */
+export function alignAtEquals(line: string): string {
+  return line.includes("&") ? line : line.replace(/(?<![<>!:])=/, "&=");
+}
+
+/**
+ * An existing formula's inside, for editing: without the space and the
+ * indentation around it, and a way to put an edited version back the same way.
+ */
+export function editableInner(inner: string): { code: string; restore: (code: string) => string } {
+  const lead = /^\s*/.exec(inner)![0];
+  const trail = /\s*$/.exec(inner.slice(lead.length))![0];
+  const body = inner.slice(lead.length, inner.length - trail.length);
+  const indent = lead.includes("\n") ? lead.slice(lead.lastIndexOf("\n") + 1) : "";
+  const lines = body.split("\n");
+  const code = [lines[0], ...lines.slice(1).map((l) => (indent && l.startsWith(indent) ? l.slice(indent.length) : l))].join("\n");
+  return { code, restore: (c) => lead + c.trim().split("\n").join("\n" + indent) + trail };
 }

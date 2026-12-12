@@ -6,7 +6,8 @@
   import { searchZotero, citedFromCompletion } from "../lib/zotero.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { settings } from "../lib/settings.svelte";
-  import { fmt } from "../lib/commands.svelte";
+  import { fmt, ui } from "../lib/commands.svelte";
+  import Sigma from "@lucide/svelte/icons/sigma";
   import FilePreview from "./FilePreview.svelte";
   import Image from "@lucide/svelte/icons/image";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -113,6 +114,12 @@
         getDiagnostics: (path) => ws.diagnostics.filter((d) => d.file === path),
         getPreamble: (path) => ws.preambleFor(path),
         addPackage: (pkg) => ws.addPackage(pkg),
+        mathMacros: (path) => ws.mathMacros(path),
+        editFormula: (view, pos) => {
+          view.dispatch({ selection: { anchor: pos } });
+          ui.formula = true;
+        },
+        formulaShortcut: fmt("Alt+="),
         spellCheck,
         spellMenu,
         showInPdf: (path, line) => ws.showInPdf(path, line),
@@ -166,6 +173,7 @@
 <div class="pane">
   <!-- WAI-ARIA tabs: one Tab stop (the open file); ←/→/Home/End switch files, Delete closes one.
        The close buttons are for the pointer, so the tab list holds only tabs. -->
+  <div class="tabbar">
   <div class="tabs" role="tablist" aria-label="Open files" tabindex="-1" onkeydown={tabKeys}>
     {#each ws.tabs as tab (tab.path)}
       <div class="tab" class:active={ws.active === tab.path} role="presentation">
@@ -191,6 +199,12 @@
         </button>
       </div>
     {/each}
+  </div>
+  {#if /\.(tex|ltx|typ)$/i.test(ws.active ?? "") && activeTab?.kind === "text"}
+    <button type="button" class="formula-btn" title="Insert or edit a formula without knowing the commands ({fmt('Alt+=')})" onclick={() => (ui.formula = true)}>
+      <Sigma size={14} aria-hidden="true" /><span>Formula</span>
+    </button>
+  {/if}
   </div>
   {#if activeTab?.conflict}
     {@const deleted = activeTab.conflict.disk === null}
@@ -242,14 +256,39 @@
     min-height: 0;
     background: var(--editor-bg);
   }
-  .tabs {
+  .tabbar {
     flex: none;
     display: flex;
+    align-items: stretch;
     height: var(--panel-head-h);
-    overflow-x: auto;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
+  }
+  .tabs {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    overflow-x: auto;
     scrollbar-width: none;
+  }
+  .formula-btn {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 4px 6px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+  .formula-btn:hover {
+    background: var(--hover);
+    border-color: var(--accent);
   }
   .tab {
     display: flex;

@@ -8,6 +8,8 @@ import { api, joinPath, parentDir, pickFiles, pickFolder, pickSavePath, pickZip,
 import { settings, addRecent, removeRecent } from "./settings.svelte";
 import { toast, toastError } from "./toasts.svelte";
 import { usepackageInsertPos } from "./latex/packages";
+import { setRulePos } from "./math/typst";
+import { parseMacros, katexMacros, type Macro } from "./math/macros";
 import { mergeDownloads } from "./downloads";
 import { applyEdits } from "./textEdits";
 import type { EditorController } from "./latex/editor";
@@ -1001,6 +1003,45 @@ class Workspace {
     const tab = this.tabs.find((t) => t.path === main);
     if (tab) tab.dirty = true;
     toast({ kind: "success", source: "KernTeX", title: `Added \\usepackage{${pkg}} to ${main}`, action: { label: "Show", run: () => this.openFile(main, text.slice(0, pos).split("\n").length + 1) } });
+  }
+
+  /** Typst's counterpart of addPackage: a `#set` rule at the top of the main file. */
+  async addTypstRule(rule: string) {
+    const main = this.mainFile;
+    const p = this.project;
+    if (!main || !p) return;
+    await this.openInBackground(main);
+    const text = this.editor?.text(main) ?? "";
+    const pos = setRulePos(text);
+    this.editor?.insertAt(main, pos, `${rule}\n`);
+    const tab = this.tabs.find((t) => t.path === main);
+    if (tab) tab.dirty = true;
+    toast({ kind: "success", source: "KernTeX", title: `Added ${rule} to ${main}`, action: { label: "Show", run: () => this.openFile(main, text.slice(0, pos).split("\n").length) } });
+  }
+
+  #macroSource = "";
+  #macros: Macro[] = [];
+  /**
+   * The document's own math commands (`\newcommand` …) for the formula
+   * previews: from the main file's preamble (when it is open) and from `path`.
+   */
+  mathMacroList(path: string | null): Macro[] {
+    const own = path ? (this.editor?.text(path) ?? "") : "";
+    const main = path ? this.preambleFor(path) : null;
+    const preamble = (t: string) => {
+      const end = t.indexOf("\\begin{document}");
+      return end >= 0 ? t.slice(0, end) : t;
+    };
+    const src = (main != null ? preamble(main) + "\n" : "") + preamble(own);
+    if (src !== this.#macroSource) {
+      this.#macroSource = src;
+      this.#macros = parseMacros(src);
+    }
+    return this.#macros;
+  }
+
+  mathMacros(path: string | null): Record<string, string> {
+    return katexMacros(this.mathMacroList(path));
   }
 
   preambleFor(path: string): string | null {

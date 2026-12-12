@@ -10,6 +10,7 @@ const CHOICES: Record<string, readonly unknown[]> = {
   flavor: ["pdflatex", "xelatex", "lualatex"],
   autoCompile: ["always", "fast", "off"],
   completionAccept: ["tab", "enter", "both"],
+  formulaMode: ["inline", "display", "numbered", "lines"],
 };
 
 /** Numbers outside these bounds are brought back in. */

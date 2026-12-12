@@ -132,3 +132,36 @@ export function katexSource(doc: string, r: MathRange): string {
   else if (env === "gather" || env === "multline") s = `\\begin{gathered}${s}\\end{gathered}`;
   return s.trim();
 }
+
+/**
+ * The formulas of a Typst document: `$…$`, display when there is space just
+ * inside both dollars. Skips `\$`, comments, raw text and strings inside a formula.
+ */
+export function typstMathRanges(doc: string): MathRange[] {
+  const out: MathRange[] = [];
+  const n = doc.length;
+  for (let i = 0; i < n; i++) {
+    const c = doc[i];
+    if (c === "\\") { i++; continue; }
+    if (c === "/" && doc[i + 1] === "/") { const nl = doc.indexOf("\n", i); i = nl < 0 ? n : nl; continue; }
+    if (c === "/" && doc[i + 1] === "*") { const e = doc.indexOf("*/", i + 2); i = e < 0 ? n : e + 1; continue; }
+    if (c === "`") {
+      const ticks = /^`+/.exec(doc.slice(i))![0];
+      const e = doc.indexOf(ticks, i + ticks.length);
+      i = e < 0 ? n : e + ticks.length - 1;
+      continue;
+    }
+    if (c !== "$") continue;
+    let j = i + 1;
+    for (; j < n; j++) {
+      if (doc[j] === "\\") { j++; continue; }
+      if (doc[j] === '"') { const e = doc.indexOf('"', j + 1); j = e < 0 ? n : e; continue; }
+      if (doc[j] === "$") break;
+    }
+    if (j >= n) break;
+    const inner = doc.slice(i + 1, j);
+    out.push({ from: i, to: j + 1, innerFrom: i + 1, innerTo: j, display: /^\s/.test(inner) && /\s$/.test(inner), env: null });
+    i = j;
+  }
+  return out;
+}

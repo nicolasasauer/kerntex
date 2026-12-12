@@ -57,6 +57,10 @@ const defaults = {
   searchCase: false,
   searchWord: false,
   searchRegex: false,
+  /** Formula builder: blocks used last (ids, newest first), favourites, and the form chosen last. */
+  formulaRecent: [] as string[],
+  formulaFavorites: [] as string[],
+  formulaMode: "display" as "inline" | "display" | "numbered" | "lines",
   layout: { tree: 240, pdf: 0.45, problems: 200, treeOpen: true, pdfOpen: true, problemsOpen: false, side: "files" as SidePanel },
 };
 
