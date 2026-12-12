@@ -113,6 +113,8 @@
         getDiagnostics: (path) => ws.diagnostics.filter((d) => d.file === path),
         getPreamble: (path) => ws.preambleFor(path),
         addPackage: (pkg) => ws.addPackage(pkg),
+        mathMacros: (path) => ws.mathMacros(path),
+        mathHint: () => `${fmt("Alt+=")} edits this formula`,
         spellCheck,
         spellMenu,
         showInPdf: (path, line) => ws.showInPdf(path, line),
