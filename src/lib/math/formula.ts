@@ -60,25 +60,18 @@ export function searchBlocks(query: string, blocks: Block[]): Block[] {
 }
 
 /**
- * Why a block was found, for its tile: the name split into pieces with the
- * searched words marked, and the everyday words (keywords) that matched where
- * the name didn't (searching “Bruch” finds “Fraction” via “Bruch”).
+ * A block's name split into pieces, the searched words marked. Only the name:
+ * the keywords may be another language (German searches work), the app shows English.
  */
-export function matchHint(query: string, b: Block): { name: { text: string; hit: boolean }[]; via: string[] } {
+export function matchHint(query: string, b: Block): { text: string; hit: boolean }[] {
   const q = words(query).map((w) => w.replace(/^\\/, "")).filter(Boolean);
   const lower = b.name.toLowerCase();
   const marks: [number, number][] = [];
-  const via: string[] = [];
-  const keywords = b.keywords.split(/[\s,;/]+/).filter(Boolean);
   for (const w of q) {
-    // The name, at the start of one of its words (case and accents as typed don't matter).
-    let at = -1;
+    // At the start of one of the name's words.
     for (let i = lower.indexOf(w); i >= 0; i = lower.indexOf(w, i + 1)) {
-      if (i === 0 || !/[a-z0-9]/i.test(lower[i - 1])) { at = i; break; }
+      if (i === 0 || !/[a-z0-9]/i.test(lower[i - 1])) { marks.push([i, i + w.length]); break; }
     }
-    if (at >= 0) { marks.push([at, at + w.length]); continue; }
-    const k = keywords.find((k) => fold(k).startsWith(w)) ?? (w.length >= 3 ? keywords.find((k) => fold(k).includes(w)) : undefined);
-    if (k && !via.includes(k)) via.push(k);
   }
   marks.sort((x, y) => x[0] - y[0]);
   const name: { text: string; hit: boolean }[] = [];
@@ -90,7 +83,7 @@ export function matchHint(query: string, b: Block): { name: { text: string; hit:
     pos = z;
   }
   if (pos < b.name.length) name.push({ text: b.name.slice(pos), hit: false });
-  return { name, via };
+  return name;
 }
 
 // ---------- Empty places ----------

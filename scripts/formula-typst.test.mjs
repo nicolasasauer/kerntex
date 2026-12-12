@@ -193,11 +193,9 @@ test("pieces: removing an argument leaves a box, a block goes", () => {
   assert.equal(removePiece(m, 4, m.length).code, "A =");
 });
 
-test("search hints: marked name, and the everyday word that matched", () => {
+test("search hints: the searched word marked in the name, nothing from the keywords", () => {
   const frac = BLOCKS.find((b) => b.id === "frac");
-  assert.deepEqual(matchHint("frac", frac).name, [{ text: "Frac", hit: true }, { text: "tion", hit: false }]);
-  const viaDe = matchHint("Bruch", frac);
-  assert.deepEqual(viaDe.name, [{ text: "Fraction", hit: false }]);
-  assert.ok(viaDe.via.some((k) => /^bruch/i.test(k)), JSON.stringify(viaDe.via));
-  assert.deepEqual(matchHint("", frac), { name: [{ text: "Fraction", hit: false }], via: [] });
+  assert.deepEqual(matchHint("frac", frac), [{ text: "Frac", hit: true }, { text: "tion", hit: false }]);
+  assert.deepEqual(matchHint("Bruch", frac), [{ text: "Fraction", hit: false }]);
+  assert.deepEqual(matchHint("", frac), [{ text: "Fraction", hit: false }]);
 });

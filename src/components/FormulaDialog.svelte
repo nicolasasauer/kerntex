@@ -671,7 +671,7 @@
           bind:value={query}
           oninput={onQuery}
           onkeydown={searchKey}
-          placeholder="Search: fraction, root, sum, approx, arrow, Bruch, Wurzel …"
+          placeholder="Search: fraction, root, sum, approx, arrow …"
           aria-label="Search building blocks"
           aria-describedby="fx-search-hint"
           spellcheck="false"
@@ -698,8 +698,7 @@
               onpointerdown={(e) => dragStart(e, b)}
             >
               <span class="tile-math" aria-hidden="true">{@html tile(b)}</span>
-              <span class="tile-name">{#each hint.name as p, i (i)}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
-              {#if hint.via.length}<span class="tile-via">“{hint.via.join("”, “")}”</span>{/if}
+              <span class="tile-name">{#each hint as p, i (i)}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
               <code class="tile-cmd" aria-hidden="true">{codeOf(b)}</code>
             </button>
             <button type="button" class="star" class:on={fav} aria-pressed={fav} aria-label="{fav ? 'Remove from' : 'Add to'} favorites: {b.name}" title={fav ? "Remove from favorites" : "Add to favorites"} onclick={() => toggleFavorite(b.id)}>
@@ -999,14 +998,6 @@
     background: var(--accent-soft);
     color: inherit;
     font-weight: 600;
-  }
-  .tile-via {
-    max-width: 100%;
-    font-size: 10.5px;
-    color: var(--accent);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .tile-cmd {
     max-width: 100%;
