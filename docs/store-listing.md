@@ -65,6 +65,8 @@ Expected result: **3+ / Everyone**.
 >
 > **Made for writing.** Save and the PDF updates. Double-click in the PDF to jump to the matching line in your source, and back. Autocompletion knows your labels and citation keys; spell checking in English and German leaves commands and math alone. Drag images onto the file tree, preview them, insert a ready-made figure. Everything is one shortcut away in the command palette (Ctrl+K). Light and dark mode.
 >
+> **Citations from Zotero.** Type `\cite{` or `@` and find references in your Zotero library by author, title or year, or pick them in Zotero's own citation picker. KernTeX adds the entries to your .bib file for you, and one command adds every cited reference that's still missing. Works with Zotero on your PC (with Better BibTeX) or with your online library on zotero.org.
+>
 > **Git built in.** See what changed, get a suggested commit message, then commit and push in one click — with GitHub, GitLab or Overleaf.
 >
 > **Help from AI assistants, if you want it.** Let Claude, Cursor or VS Code read your project, edit and compile it — you see every change live and can undo it. Off by default.
@@ -87,16 +89,17 @@ Expected result: **3+ / Everyone**.
 6. Detects missing packages while you type and adds them with one click
 7. Autocompletion for commands, environments, labels and citations
 8. Spell checking in English and German that skips commands and math — works offline
-9. Git built in: see what changed, then commit and push in one click
-10. Works with AI assistants (Claude, Cursor, VS Code) — every edit visible and undoable, off by default
-11. Drag & drop images, preview them and insert a figure in one click
-12. Select and copy text in the PDF preview
-13. Import and export Overleaf projects as ZIP; clean ZIP for arXiv
-14. Use your own TeX Live or MiKTeX via latexmk (pdfLaTeX, XeLaTeX, LuaLaTeX)
-15. Command palette with every action and shortcut (Ctrl+K)
-16. Light and dark mode, follows your system setting
-17. Templates for articles, theses, presentations and letters — in LaTeX and Typst
-18. Free and open source, written in Rust — no account, no tracking
+9. Cite from Zotero: search your library while you type, entries are added to your .bib file
+10. Git built in: see what changed, then commit and push in one click
+11. Works with AI assistants (Claude, Cursor, VS Code) — every edit visible and undoable, off by default
+12. Drag & drop images, preview them and insert a figure in one click
+13. Select and copy text in the PDF preview
+14. Import and export Overleaf projects as ZIP; clean ZIP for arXiv
+15. Use your own TeX Live or MiKTeX via latexmk (pdfLaTeX, XeLaTeX, LuaLaTeX)
+16. Command palette with every action and shortcut (Ctrl+K)
+17. Light and dark mode, follows your system setting
+18. Templates for articles, theses, presentations and letters — in LaTeX and Typst
+19. Free and open source, written in Rust — no account, no tracking
 
 **Screenshots** (files in `docs/store/`, 1920×1080) with captions [200]:
 
@@ -148,6 +151,8 @@ Add the language under *Store listings → Manage additional languages → Germa
 >
 > **Zum Schreiben gemacht.** Speichern, und das PDF aktualisiert sich. Ein Doppelklick ins PDF springt zur passenden Zeile im Quelltext, und umgekehrt. Die Autovervollständigung kennt deine Labels und Literaturschlüssel, die Rechtschreibprüfung (Deutsch und Englisch) lässt Befehle und Formeln in Ruhe. Bilder in den Dateibaum ziehen, ansehen, fertige Abbildung einfügen. Jede Aktion ist per Befehlspalette (Strg+K) erreichbar. Heller und dunkler Modus.
 >
+> **Zitieren aus Zotero.** `\cite{` oder `@` tippen und Quellen aus deiner Zotero-Bibliothek nach Autor, Titel oder Jahr finden, oder sie in Zoteros eigenem Zitier-Dialog auswählen. KernTeX trägt die Einträge in deine .bib-Datei ein, und ein Befehl ergänzt alle zitierten Quellen, die dort noch fehlen. Funktioniert mit Zotero auf deinem PC (mit Better BibTeX) oder mit deiner Online-Bibliothek auf zotero.org.
+>
 > **Git eingebaut.** Sehen, was sich geändert hat, eine Commit-Nachricht vorgeschlagen bekommen, dann mit einem Klick committen und pushen – mit GitHub, GitLab oder Overleaf.
 >
 > **Hilfe von KI-Assistenten, wenn du willst.** Claude, Cursor oder VS Code können dein Projekt lesen, bearbeiten und kompilieren – jede Änderung siehst du live und kannst sie rückgängig machen. Standardmäßig aus.
@@ -170,16 +175,17 @@ Add the language under *Store listings → Manage additional languages → Germa
 6. Erkennt fehlende Pakete beim Tippen und fügt sie mit einem Klick hinzu
 7. Autovervollständigung für Befehle, Umgebungen, Labels und Zitate
 8. Rechtschreibprüfung auf Deutsch und Englisch, die Befehle und Formeln auslässt – offline
-9. Git eingebaut: Änderungen sehen, dann mit einem Klick committen und pushen
-10. Arbeitet mit KI-Assistenten (Claude, Cursor, VS Code) – jede Änderung sichtbar und rückgängig zu machen, standardmäßig aus
-11. Bilder per Drag & Drop hinzufügen, ansehen und als Abbildung einfügen
-12. Text in der PDF-Vorschau auswählen und kopieren
-13. Overleaf-Projekte als ZIP importieren und exportieren; bereinigtes ZIP für arXiv
-14. Eigene TeX-Distribution per latexmk nutzbar (pdfLaTeX, XeLaTeX, LuaLaTeX)
-15. Befehlspalette mit allen Aktionen und Tastenkürzeln (Strg+K)
-16. Heller und dunkler Modus, folgt der Systemeinstellung
-17. Vorlagen für Artikel, Abschlussarbeiten, Präsentationen und Briefe – in LaTeX und Typst
-18. Kostenlos und Open Source, geschrieben in Rust – kein Konto, kein Tracking
+9. Zitieren aus Zotero: Bibliothek beim Tippen durchsuchen, Einträge landen in der .bib-Datei
+10. Git eingebaut: Änderungen sehen, dann mit einem Klick committen und pushen
+11. Arbeitet mit KI-Assistenten (Claude, Cursor, VS Code) – jede Änderung sichtbar und rückgängig zu machen, standardmäßig aus
+12. Bilder per Drag & Drop hinzufügen, ansehen und als Abbildung einfügen
+13. Text in der PDF-Vorschau auswählen und kopieren
+14. Overleaf-Projekte als ZIP importieren und exportieren; bereinigtes ZIP für arXiv
+15. Eigene TeX-Distribution per latexmk nutzbar (pdfLaTeX, XeLaTeX, LuaLaTeX)
+16. Befehlspalette mit allen Aktionen und Tastenkürzeln (Strg+K)
+17. Heller und dunkler Modus, folgt der Systemeinstellung
+18. Vorlagen für Artikel, Abschlussarbeiten, Präsentationen und Briefe – in LaTeX und Typst
+19. Kostenlos und Open Source, geschrieben in Rust – kein Konto, kein Tracking
 
 **Screenshot-Beschriftungen:** 1 „Dateibaum, Editor und Live-PDF nebeneinander“ · 2 „Dunkler Modus, genauso sorgfältig gestaltet“ · 3 „Fehler mit Lösung – fehlende Pakete per Klick ergänzt“ · 4 „Bilder ansehen und mit einem Klick als Abbildung einfügen“ · 5 „Engine und alle verwendeten Pakete auf einen Blick“ · 6 „Jede Aktion nur ein Tastenkürzel entfernt“ · 7 „Änderungen sehen, dann mit einem Klick committen und pushen“ · 8 „Claude, Cursor oder VS Code helfen lassen – Änderungen sichtbar und rückgängig zu machen“ · 9 „Oder in Typst schreiben: einfacheres Markup, in Millisekunden kompiliert“
 
