@@ -34,6 +34,7 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.5.0",
+    "katex": "^0.16.47",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {

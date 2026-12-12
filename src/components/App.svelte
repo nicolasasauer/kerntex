@@ -21,6 +21,7 @@
   import SettingsDialog from "./SettingsDialog.svelte";
   import NewProjectDialog from "./NewProjectDialog.svelte";
   import AboutDialog from "./AboutDialog.svelte";
+  import FormulaDialog from "./FormulaDialog.svelte";
   import McpDialog from "./McpDialog.svelte";
   import GitSignInDialog from "./GitSignInDialog.svelte";
   import MergeDialog from "./MergeDialog.svelte";
@@ -108,6 +109,7 @@
     }
     if (ui.palette) return void (ui.palette = false);
     if (ui.settings) return void (ui.settings = false);
+    if (ui.formula) return void (ui.formula = false);
     if (ui.newProject) return void (ui.newProject = false);
     if (ui.about) return void (ui.about = false);
     if (ui.clone) return void (ui.clone = false);
@@ -338,6 +340,7 @@
   {#if ui.settings}<SettingsDialog />{/if}
   {#if ui.newProject}<NewProjectDialog />{/if}
   {#if ui.about}<AboutDialog />{/if}
+  {#if ui.formula}<FormulaDialog />{/if}
   {#if mcp.dialog && !platform.mobile}<McpDialog />{/if}
   {#if ui.clone}<CloneDialog />{/if}
   {#if ui.gitAccounts}<GitAccountsDialog />{/if}
