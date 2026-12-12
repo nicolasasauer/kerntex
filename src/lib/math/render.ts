@@ -16,7 +16,10 @@ export interface RenderOptions {
   display?: boolean;
   /** `\newcommand`s of the document, as KaTeX macros (`\R` → `\mathbb{R}`). */
   macros?: Record<string, string>;
-  /** Allow `\htmlClass` (the builder's clickable empty places); nothing else from KaTeX's trust list. */
+  /**
+   * Allow `\htmlClass` and `\htmlData` (the builder's clickable empty places and
+   * pieces); nothing else from KaTeX's trust list.
+   */
   slots?: boolean;
 }
 
@@ -28,7 +31,7 @@ export function renderFormula(src: string, opts: RenderOptions = {}): Rendered {
       strict: "ignore",
       // Copies: KaTeX adds \def'd macros to the object it is given.
       macros: { ...(opts.macros ?? {}) },
-      trust: opts.slots ? (ctx) => ctx.command === "\\htmlClass" : false,
+      trust: opts.slots ? (ctx) => ctx.command === "\\htmlClass" || ctx.command === "\\htmlData" : false,
       maxExpand: 500,
     });
     return { html, error: null };

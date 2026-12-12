@@ -32,6 +32,11 @@ export interface EditorHost extends SpellHost {
   getDiagnostics(path: string): Diagnostic[];
   /** Preamble source for package checks (the main file's text), or null. */
   getPreamble(path: string): string | null;
+  /** The document's own math commands, as KaTeX macros, for the formula preview on hover. */
+  mathMacros?(path: string): Record<string, string>;
+  /** Opens the formula builder on the formula at `pos` (the button under the preview on hover). */
+  editFormula?(view: EditorView, pos: number): void;
+  formulaShortcut?: string;
   /** Called when the quick fix wants to edit another file (the main file). */
   addPackage(pkg: string, path: string): void;
   /** Ctrl+click (Cmd+click on macOS): show this line in the PDF (SyncTeX, or Typst's own positions). */
@@ -420,7 +425,7 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
     }),
     acceptC.of(completionKeys(opts.completionAccept)),
     latexLinter(host, () => current), lintGutter(), packageHover,
-    /\.(tex|ltx)$/i.test(path) ? mathHover() : [], syncClick(host, () => current),
+    /\.(tex|ltx)$/i.test(path) ? mathHover({ macros: () => host.mathMacros?.(current) ?? {}, edit: host.editFormula ? { run: (v, pos) => host.editFormula!(v, pos), shortcut: host.formulaShortcut ?? "" } : undefined }) : [], syncClick(host, () => current),
     /\.(tex|ltx)$/i.test(path) ? spellChecking(host, () => current) : [],
     wrapC.of(opts.wrap ? EditorView.lineWrapping : []),
     fontC.of(fontTheme(opts.fontSize)),
