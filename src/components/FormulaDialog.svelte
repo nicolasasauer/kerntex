@@ -2,43 +2,84 @@
   // The formula builder: find building blocks by name (or by everyday words,
   // English or German), put them together with their empty places, and see
   // the formula and its LaTeX side by side, so nobody has to know the
-  // commands, but everybody can read them.
+  // commands, but everybody can read them. With the cursor in a formula of a
+  // LaTeX file it edits that formula; in a Typst file the result is written
+  // in Typst.
   import { onMount, tick } from "svelte";
   import Search from "@lucide/svelte/icons/search";
+  import Star from "@lucide/svelte/icons/star";
   import Modal from "./Modal.svelte";
   import { ui, fmt } from "../lib/commands.svelte";
   import { ws } from "../lib/workspace.svelte";
+  import { settings } from "../lib/settings.svelte";
   import { radioKeys } from "../lib/radioKeys";
   import { BLOCKS, CATEGORIES, type Block, type Category } from "../lib/math/catalog";
-  import { SLOT, searchBlocks, insertBlock, nextSlot, slots, previewSource, activeSlot, formulaText, suggestLabel, type InsertMode } from "../lib/math/formula";
-  import { mathAt } from "../lib/latex/mathRanges";
+  import {
+    SLOT, searchBlocks, insertBlock, nextSlot, slots, previewSource, activeSlot, formulaText, suggestLabel,
+    cleanForPreview, editableInner, splitLines, alignAtEquals,
+  } from "../lib/math/formula";
+  import { latexToTypst, typstFormulaText, numbersEquations } from "../lib/math/typst";
+  import { macroBlocks, katexMacros } from "../lib/math/macros";
+  import { mathRanges, typstMathRanges } from "../lib/latex/mathRanges";
   import { findMissingPackages } from "../lib/latex/packages";
   import { loadMath, mathNow } from "../lib/math/katex";
 
-  type Mode = Exclude<InsertMode, "raw">;
-  const MODES: { id: Mode; label: string; title: string }[] = [
-    { id: "inline", label: "In the text", title: "$…$ — inside a sentence" },
-    { id: "display", label: "On its own line", title: "\\[ … \\] — centred, without a number" },
-    { id: "numbered", label: "Numbered", title: "equation — centred, with a number you can refer to" },
-    { id: "lines", label: "Several lines", title: "align — lines aligned at =, each numbered" },
-  ];
+  type Mode = "inline" | "display" | "numbered" | "lines";
+  type Chip = Category | "All" | "Recent" | "Favorites";
 
   const view = ws.editor?.view ?? null;
   const path = ws.active ?? "";
+  const typst = /\.typ$/i.test(path);
   const docText = view?.state.doc.toString() ?? "";
   const sel = view?.state.selection.main ?? { from: 0, to: 0 };
-  /** Inside a formula already: the result goes in as it is, without $ or an environment. */
-  const range = mathAt(docText, sel.from);
-  const inMath = range != null && sel.from >= range.innerFrom && sel.to <= range.innerTo;
+
+  const MODES: { id: Mode; label: string; title: string }[] = typst
+    ? [
+        { id: "inline", label: "In the text", title: "$…$ — inside a sentence" },
+        { id: "display", label: "On its own line", title: "$ … $ — centred" },
+        { id: "numbered", label: "Numbered", title: "$ … $ <label> — centred, with a number you can refer to" },
+        { id: "lines", label: "Several lines", title: "lines aligned at =" },
+      ]
+    : [
+        { id: "inline", label: "In the text", title: "$…$ — inside a sentence" },
+        { id: "display", label: "On its own line", title: "\\[ … \\] — centred, without a number" },
+        { id: "numbered", label: "Numbered", title: "equation — centred, with a number you can refer to" },
+        { id: "lines", label: "Several lines", title: "align — lines aligned at =, each numbered" },
+      ];
+
+  /** The formula the cursor is in, if any. */
+  const range = (typst ? typstMathRanges(docText) : mathRanges(docText)).find((r) => sel.from >= r.innerFrom && sel.to <= r.innerTo) ?? null;
+  /** Inside a formula with nothing selected (LaTeX): edit that formula. */
+  const canEdit = !typst && range != null && sel.from === sel.to;
+  const edited = canEdit ? editableInner(docText.slice(range!.innerFrom, range!.innerTo)) : null;
+  const editLine = canEdit ? docText.slice(0, range!.from).split("\n").length : 0;
+  let editing = $state(canEdit);
+  /** Into a formula at the cursor, as it is (no $ or environment around it). */
+  const raw = $derived(range != null && !editing);
+
+  /** The document's own commands: blocks of their own, and known to the previews. */
+  const macroList = typst ? [] : ws.mathMacroList(path);
+  const macros = katexMacros(macroList);
+  const ownBlocks = macroBlocks(macroList);
+  const allBlocks = [...BLOCKS, ...ownBlocks];
+  const byId = new Map(allBlocks.map((b) => [b.id, b]));
+
+  const chips = $derived<Chip[]>([
+    ...(settings.formulaRecent.some((id) => byId.has(id)) ? (["Recent"] as Chip[]) : []),
+    ...(settings.formulaFavorites.some((id) => byId.has(id)) ? (["Favorites"] as Chip[]) : []),
+    "All",
+    ...CATEGORIES,
+    ...(ownBlocks.length ? (["Your commands"] as Chip[]) : []),
+  ]);
 
   let query = $state("");
-  let category: Category | "All" = $state("All");
+  let category: Chip = $state(settings.formulaRecent.some((id) => byId.has(id)) ? "Recent" : "All");
   /** A selection in the editor is the start of the formula (and is replaced by it). */
-  const initial = sel.to > sel.from ? docText.slice(sel.from, sel.to) : "";
+  const initial = edited ? edited.code : sel.to > sel.from ? docText.slice(sel.from, sel.to) : "";
   let code = $state(initial);
   let from = $state(initial.length);
   let to = $state(initial.length);
-  let mode: Mode = $state(lastMode);
+  let mode: Mode = $state(settings.formulaMode);
   let label = $state("");
   let labelEdited = false;
   /** Name of the first block, for the label suggestion. */
@@ -50,16 +91,38 @@
   let codeInput: HTMLTextAreaElement | undefined = $state();
   let grid: HTMLDivElement | undefined = $state();
 
-  const results = $derived(searchBlocks(query, category === "All" ? BLOCKS : BLOCKS.filter((b) => b.category === category)));
-  const shown = $derived(results.slice(0, 120));
+  const pool = $derived.by(() => {
+    if (category === "Recent") return settings.formulaRecent.map((id) => byId.get(id)).filter((b): b is Block => b != null);
+    if (category === "Favorites") return settings.formulaFavorites.map((id) => byId.get(id)).filter((b): b is Block => b != null);
+    if (category === "All") return allBlocks;
+    return allBlocks.filter((b) => b.category === category);
+  });
+  const shown = $derived(searchBlocks(query, pool).slice(0, 120));
   const active = $derived(activeSlot(code, from, to));
-  const preview = $derived(math && code.trim() ? math.renderFormula(previewSource(code, active), { display: true, slots: true }) : null);
+  const preview = $derived(math && code.trim() ? math.renderFormula(previewSource(cleanForPreview(code), active), { display: true, slots: true, macros }) : null);
   const empty = $derived(slots(code).length);
-  const finalText = $derived(formulaText(code, inMath ? "raw" : mode, { label }).text);
+
+  /** The formula in Typst, line by line, and the commands Typst has no name for. */
+  const inTypst = $derived.by(() => {
+    if (!typst) return null;
+    const lines = splitLines(code).map((l) => (mode === "lines" && !raw ? alignAtEquals(l) : l));
+    const parts = lines.map((l) => latexToTypst(l));
+    return { lines: parts.map((p) => p.text), unknown: [...new Set(parts.flatMap((p) => p.unknown))] };
+  });
+  const finalText = $derived(
+    editing && edited
+      ? edited.restore(code)
+      : inTypst
+        ? typstFormulaText(inTypst.lines, raw ? "raw" : mode, { label }).text
+        : formulaText(code, raw ? "raw" : mode, { label }).text,
+  );
+  /** The main file, for packages and Typst's equation numbering. */
+  const mainText = ws.preambleFor(path) ?? docText;
   const needs = $derived.by(() => {
-    if (!/\.(tex|ltx)$/i.test(path) || !code.trim()) return [];
-    const preamble = ws.preambleFor(path) ?? docText;
-    return [...new Set(findMissingPackages(finalText, preamble).map((m) => m.pkg))];
+    if (!code.trim()) return [];
+    if (typst) return !raw && (mode === "numbered" || mode === "lines") && !numbersEquations(mainText) ? ['#set math.equation(numbering: "(1)")'] : [];
+    if (!/\.(tex|ltx)$/i.test(path)) return [];
+    return [...new Set(findMissingPackages(finalText, mainText).map((m) => `\\usepackage{${m.pkg}}`))];
   });
 
   /** Rendered tiles, kept while the dialog is open. */
@@ -67,11 +130,13 @@
   function tile(b: Block): string {
     let html = tiles.get(b.id);
     if (html == null && math) {
-      html = math.renderFormula(previewSource(b.latex), { display: false, slots: true }).html ?? b.latex;
+      html = math.renderFormula(previewSource(b.latex), { display: false, slots: true, macros }).html ?? "";
       tiles.set(b.id, html);
     }
     return html ?? "";
   }
+  /** What a tile shows as code: the LaTeX, or in a Typst file the Typst. */
+  const codeOf = (b: Block) => (typst ? latexToTypst(b.latex).text : b.latex);
 
   onMount(() => {
     if (!math) loadMath().then((m) => (math = m));
@@ -92,6 +157,15 @@
     if (focus) codeInput?.focus();
   }
 
+  function remember(id: string) {
+    settings.formulaRecent = [id, ...settings.formulaRecent.filter((x) => x !== id)].slice(0, 24);
+  }
+
+  function toggleFavorite(id: string) {
+    const favs = settings.formulaFavorites;
+    settings.formulaFavorites = favs.includes(id) ? favs.filter((x) => x !== id) : [...favs, id];
+  }
+
   function add(b: Block) {
     error = "";
     const filling = activeSlot(code, from, to) != null;
@@ -100,10 +174,16 @@
     if (b.category === "Templates") firstName = b.name;
     if (!labelEdited) label = suggestLabel(firstName, ws.refs.labels.map((l) => l.name));
     code = e.code;
+    remember(b.id);
     // A block without empty places filled one: go on to the next empty place.
     const next = filling && e.from === e.to ? nextSlot(code, e.to) : null;
     if (next != null) select(next, next + 1);
     else select(e.from, e.to);
+  }
+
+  function onQuery() {
+    // A search looks through everything, not only the recently used.
+    if (query && (category === "Recent" || category === "Favorites")) category = "All";
   }
 
   function searchKey(e: KeyboardEvent) {
@@ -149,30 +229,63 @@
     if (at != null) select(at, at + 1, true);
   }
 
+  /** Leave the formula at the cursor as it is and build a new piece to go into it. */
+  function newPiece() {
+    editing = false;
+    code = "";
+    select(0, 0);
+    searchInput?.focus();
+  }
+
   function insert() {
-    if (!code.trim()) {
+    if (!code.trim() && !editing) {
       error = "Choose a block or type a formula first.";
       searchInput?.focus();
       return;
     }
     if (!view) return;
-    const line = view.state.doc.lineAt(sel.from);
-    const endLine = view.state.doc.lineAt(sel.to);
-    const { text, cursor } = formulaText(code, inMath ? "raw" : mode, {
-      label,
-      before: line.text.slice(0, sel.from - line.from),
-      after: endLine.text.slice(sel.to - endLine.from),
-    });
-    // The text may have changed under the dialog (an AI assistant, a reload): insert at the cursor then.
+    // The text may have changed under the dialog (an AI assistant, a reload).
     const unchanged = view.state.doc.toString() === docText;
+    if (editing && edited && range) {
+      if (!unchanged) {
+        error = "The document changed while the builder was open. Close it and open it again on the formula.";
+        return;
+      }
+      const text = edited.restore(code);
+      view.dispatch({ changes: { from: range.innerFrom, to: range.innerTo, insert: text }, selection: { anchor: range.innerFrom + text.length }, scrollIntoView: true, userEvent: "input.formula" });
+      finish();
+      return;
+    }
     const a = unchanged ? sel.from : view.state.selection.main.from;
     const b = unchanged ? sel.to : view.state.selection.main.to;
-    view.dispatch({ changes: { from: a, to: b, insert: text }, selection: { anchor: a + cursor }, scrollIntoView: true, userEvent: "input.formula" });
-    if (!inMath) lastMode = mode;
-    const pkgs = needs;
+    const line = view.state.doc.lineAt(a);
+    const endLine = view.state.doc.lineAt(b);
+    const around = { label, before: line.text.slice(0, a - line.from), after: endLine.text.slice(b - endLine.from) };
+    let text: string, selFrom: number, selTo: number;
+    if (inTypst) {
+      const t = typstFormulaText(inTypst.lines, raw ? "raw" : mode, around);
+      ({ text } = t);
+      selFrom = a + t.from;
+      selTo = a + t.to;
+    } else {
+      const t = formulaText(code, raw ? "raw" : mode, around);
+      text = t.text;
+      selFrom = selTo = a + t.cursor;
+    }
+    view.dispatch({ changes: { from: a, to: b, insert: text }, selection: { anchor: selFrom, head: selTo }, scrollIntoView: true, userEvent: "input.formula" });
+    if (!raw) settings.formulaMode = mode;
+    finish();
+  }
+
+  function finish() {
+    const add = needs;
     ui.formula = false;
-    view.focus();
-    for (const p of pkgs) ws.addPackage(p);
+    view?.focus();
+    for (const n of add) {
+      const pkg = /^\\usepackage\{(.+)\}$/.exec(n);
+      if (pkg) ws.addPackage(pkg[1]);
+      else ws.addTypstRule(n);
+    }
   }
 
   function keydown(e: KeyboardEvent) {
@@ -183,12 +296,7 @@
   }
 </script>
 
-<script module lang="ts">
-  /** The form chosen last time, for the next formula. */
-  let lastMode: "inline" | "display" | "numbered" | "lines" = "display";
-</script>
-
-<Modal title="Insert formula" width={940} onClose={() => (ui.formula = false)}>
+<Modal title={editing ? "Edit formula" : "Insert formula"} width={940} onClose={() => (ui.formula = false)}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="body" onkeydown={keydown}>
     <section class="find" aria-label="Building blocks">
@@ -198,6 +306,7 @@
           class="input"
           bind:this={searchInput}
           bind:value={query}
+          oninput={onQuery}
           onkeydown={searchKey}
           placeholder="Search: fraction, root, sum, approx, arrow, Bruch, Wurzel …"
           aria-label="Search building blocks"
@@ -206,27 +315,38 @@
           autocomplete="off"
         />
       </label>
-      <p id="fx-search-hint" class="hint">Enter adds the first block · ↓ moves into the list</p>
+      <p id="fx-search-hint" class="hint">Enter adds the first block · ↓ moves into the list · ☆ keeps a block under Favorites</p>
       <div class="cats" role="radiogroup" aria-label="Category" tabindex="-1" onkeydown={radioKeys}>
-        {#each ["All", ...CATEGORIES] as c (c)}
-          <button type="button" role="radio" class="chip" aria-checked={category === c} tabindex={category === c ? 0 : -1} onclick={() => (category = c as Category | "All")}>{c}</button>
+        {#each chips as c (c)}
+          <button type="button" role="radio" class="chip" aria-checked={category === c} tabindex={category === c ? 0 : -1} onclick={() => (category = c)}>{c}</button>
         {/each}
       </div>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="grid" bind:this={grid} onkeydown={gridKey}>
         {#each shown as b (b.id)}
-          <button type="button" class="tile" title="{b.name} — {b.latex.replaceAll(SLOT, '□')}" onclick={() => add(b)}>
-            <span class="tile-math" aria-hidden="true">{@html tile(b)}</span>
-            <span class="tile-name">{b.name}</span>
-            <code class="tile-cmd" aria-hidden="true">{b.latex.replaceAll(SLOT, "□")}</code>
-          </button>
+          {@const fav = settings.formulaFavorites.includes(b.id)}
+          <div class="tile-wrap">
+            <button type="button" class="tile" title="{b.name} — {codeOf(b)}" onclick={() => add(b)}>
+              <span class="tile-math" aria-hidden="true">{@html tile(b)}</span>
+              <span class="tile-name">{b.name}</span>
+              <code class="tile-cmd" aria-hidden="true">{codeOf(b)}</code>
+            </button>
+            <button type="button" class="star" class:on={fav} aria-pressed={fav} aria-label="{fav ? 'Remove from' : 'Add to'} favorites: {b.name}" title={fav ? "Remove from favorites" : "Add to favorites"} onclick={() => toggleFavorite(b.id)}>
+              <Star size={13} fill={fav ? "currentColor" : "none"} />
+            </button>
+          </div>
         {:else}
-          <p class="none">Nothing found for “{query}”. Try another word, or type the formula on the right.</p>
+          <p class="none">
+            {#if category === "Recent" || category === "Favorites"}Nothing here yet.{:else}Nothing found for “{query}”. Try another word, or type the formula on the right.{/if}
+          </p>
         {/each}
       </div>
     </section>
 
     <section class="build" aria-label="Your formula">
+      {#if editing}
+        <p class="note">Editing the formula on line {editLine}. <button type="button" class="link" onclick={newPiece}>Insert a new piece at the cursor instead</button></p>
+      {/if}
       <div class="label-row"><span class="section-label">Your formula</span>{#if empty}<span class="muted small">{empty} empty {empty === 1 ? "box" : "boxes"} · Tab goes to the next</span>{/if}</div>
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -242,7 +362,7 @@
         {/if}
       </div>
       <label class="code">
-        <span class="section-label">LaTeX</span>
+        <span class="section-label">LaTeX{#if typst}<span class="muted small">&nbsp;· written as Typst when inserted</span>{/if}</span>
         <textarea
           class="input"
           bind:this={codeInput}
@@ -257,9 +377,9 @@
       </label>
       <p id="fx-code-hint" class="hint">Click a box in the preview to fill it. You can also type here.</p>
 
-      {#if inMath}
+      {#if raw}
         <p class="note">The cursor is inside a formula, so this goes in there as it is.</p>
-      {:else}
+      {:else if !editing}
         <div class="seg modes" role="radiogroup" aria-label="Insert as" tabindex="-1" onkeydown={radioKeys}>
           {#each MODES as m (m.id)}
             <button type="button" role="radio" aria-checked={mode === m.id} tabindex={mode === m.id ? 0 : -1} title={m.title} onclick={() => (mode = m.id)}>{m.label}</button>
@@ -269,21 +389,24 @@
           <label class="lbl">
             <span>Label</span>
             <input class="input" bind:value={label} oninput={() => (labelEdited = true)} placeholder="eq:energy" spellcheck="false" />
-            <span class="muted small">Refer to it with <code>\eqref{"{"}{label || "…"}{"}"}</code></span>
+            <span class="muted small">Refer to it with <code>{typst ? `@${label || "…"}` : `\\eqref{${label || "…"}}`}</code></span>
           </label>
         {/if}
       {/if}
       {#if needs.length}
-        <p class="note">Needs {#each needs as p, i}{i ? ", " : ""}<code>\usepackage{"{"}{p}{"}"}</code>{/each}{ws.mainFile ? " — added to the preamble when you insert." : ". Add it to your preamble."}</p>
+        <p class="note">Needs {#each needs as n, i}{i ? ", " : ""}<code>{n}</code>{/each}{ws.mainFile ? ` — added to ${typst ? "the top of" : "the preamble of"} the main file when you insert.` : ". Add it to the main file."}</p>
       {/if}
-      <details class="result">
+      {#if inTypst?.unknown.length}
+        <p class="note warn">Typst has no {inTypst.unknown.join(", ")}: written by name, so check it after inserting.</p>
+      {/if}
+      <details class="result" open={typst}>
         <summary>What goes into the document</summary>
         <pre>{finalText}</pre>
       </details>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="foot">
         <button type="button" class="btn ghost" onclick={() => (ui.formula = false)}>Cancel</button>
-        <button type="button" class="btn primary" onclick={insert} title="Insert ({fmt('Mod+Enter')})">Insert</button>
+        <button type="button" class="btn primary" onclick={insert} title="{editing ? 'Update' : 'Insert'} ({fmt('Mod+Enter')})">{editing ? "Update formula" : "Insert"}</button>
       </div>
     </section>
   </div>
@@ -368,7 +491,13 @@
     overflow-y: auto;
     padding: 2px;
   }
+  .tile-wrap {
+    position: relative;
+    min-width: 0;
+  }
   .tile {
+    width: 100%;
+    height: 100%;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -388,6 +517,49 @@
   }
   .tile:active {
     background: var(--pressed);
+  }
+  .star {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease);
+  }
+  .tile-wrap:hover .star,
+  .star:focus-visible,
+  .star.on {
+    opacity: 1;
+  }
+  .star:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .star.on {
+    color: var(--accent);
+  }
+  @media (hover: none) {
+    .star {
+      opacity: 1;
+    }
+  }
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
   .tile-math {
     min-height: 30px;

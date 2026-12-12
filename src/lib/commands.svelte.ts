@@ -97,8 +97,8 @@ function toggleTabFocus() {
 }
 
 const desktop = () => !platform.mobile;
-/** A LaTeX file is open in the editor (the formula builder writes LaTeX). */
-const latexEditorOpen = () => ws.editor != null && /\.(tex|ltx)$/i.test(ws.active ?? "") && ws.tabs.some((t) => t.path === ws.active && t.kind === "text");
+/** A LaTeX or Typst file is open in the editor (what the formula builder writes). */
+const formulaEditorOpen = () => ws.editor != null && /\.(tex|ltx|typ)$/i.test(ws.active ?? "") && ws.tabs.some((t) => t.path === ws.active && t.kind === "text");
 const mobile = () => platform.mobile;
 
 export const commands: Command[] = [
@@ -136,7 +136,7 @@ export const commands: Command[] = [
   { id: "showInPdf", keywords: "synctex forward search sync jump pdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
   { id: "tabFocus", keywords: "accessibility keyboard tab indent focus escape trap", title: "Tab key moves focus out of the editor (toggle; once: Esc, then Tab)", group: "Edit", when: () => ws.editor != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => toggleTabFocus() },
   { id: "find", keywords: "search replace", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
-  { id: "formula", keywords: "equation math formula symbol greek fraction root integral sum matrix gleichung formel bruch wurzel", title: "Insert formula…", group: "Edit", shortcut: "Alt+=", when: latexEditorOpen, run: () => (ui.formula = true) },
+  { id: "formula", keywords: "equation math formula symbol greek fraction root integral sum matrix gleichung formel bruch wurzel", title: "Insert or edit formula…", group: "Edit", shortcut: "Alt+=", when: formulaEditorOpen, run: () => (ui.formula = true) },
   { id: "projectSearch", keywords: "find grep all files everywhere", title: "Search in project", group: "Edit", shortcut: "Mod+Shift+F", when: () => hasProject() && !isCompact(), run: () => openProjectSearch() },
   { id: "projectReplace", keywords: "rename find all files everywhere", title: "Replace in project", group: "Edit", shortcut: "Mod+Shift+H", when: () => hasProject() && !isCompact(), run: () => openProjectSearch({ replace: true }) },
   { id: "outline", keywords: "structure sections chapters toc table of contents navigate", title: "Show document outline", group: "View", shortcut: "Mod+Shift+O", when: () => hasProject() && !isCompact(), run: () => { settings.layout.treeOpen = true; settings.layout.side = "outline"; } },

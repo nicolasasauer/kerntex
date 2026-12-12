@@ -59,7 +59,7 @@
   <button class="k" onpointerdown={keep} onclick={() => run(tab)} aria-label="Accept suggestion or indent">⇥</button>
   <button class="k icon" onpointerdown={keep} onclick={() => move(-1)} aria-label="Cursor left"><ArrowLeft size={16} /></button>
   <button class="k icon" onpointerdown={keep} onclick={() => move(1)} aria-label="Cursor right"><ArrowRight size={16} /></button>
-  {#if /\.(tex|ltx)$/i.test(ws.active ?? "")}
+  {#if /\.(tex|ltx|typ)$/i.test(ws.active ?? "")}
     <button class="k" onclick={() => (ui.formula = true)} aria-label="Insert formula (formula builder)">∑</button>
   {/if}
   <span class="sep" aria-hidden="true"></span>

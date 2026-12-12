@@ -175,7 +175,7 @@ export function formulaText(code: string, mode: InsertMode, opts: { label?: stri
     case "numbered": text = `\\begin{equation}\n${indent(body)}${label}\n\\end{equation}`; break;
     case "lines": {
       // Without an & the lines are centred in align; line them up at the first =.
-      const aligned = lines.map((l) => (l.includes("&") ? l : l.replace(/(?<![<>!:])=/, "&=")));
+      const aligned = lines.map(alignAtEquals);
       text = `\\begin{align}\n${aligned.map((l) => "  " + l).join(" \\\\\n")}${label}\n\\end{align}`;
       break;
     }
@@ -190,7 +190,7 @@ export function formulaText(code: string, mode: InsertMode, opts: { label?: stri
 }
 
 /** The formula's lines (split at `\\` outside environments), trimmed. */
-function splitLines(code: string): string[] {
+export function splitLines(code: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let start = 0;
@@ -219,4 +219,28 @@ export function suggestLabel(name: string | null, existing: Iterable<string>): s
   const base = `eq:${slug || "formula"}`;
   if (!taken.has(base)) return base;
   for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+/** A line without an alignment point gets one at its first `=` (align would centre it otherwise). */
+export function alignAtEquals(line: string): string {
+  return line.includes("&") ? line : line.replace(/(?<![<>!:])=/, "&=");
+}
+
+/** What KaTeX can't show and doesn't need for the picture: labels and numbering commands. */
+export function cleanForPreview(code: string): string {
+  return code.replace(/\\(label|tag\*?)\{[^}]*\}|\\(nonumber|notag)\b/g, "");
+}
+
+/**
+ * An existing formula's inside, for editing: without the space and the
+ * indentation around it, and a way to put an edited version back the same way.
+ */
+export function editableInner(inner: string): { code: string; restore: (code: string) => string } {
+  const lead = /^\s*/.exec(inner)![0];
+  const trail = /\s*$/.exec(inner.slice(lead.length))![0];
+  const body = inner.slice(lead.length, inner.length - trail.length);
+  const indent = lead.includes("\n") ? lead.slice(lead.lastIndexOf("\n") + 1) : "";
+  const lines = body.split("\n");
+  const code = [lines[0], ...lines.slice(1).map((l) => (indent && l.startsWith(indent) ? l.slice(indent.length) : l))].join("\n");
+  return { code, restore: (c) => lead + c.trim().split("\n").join("\n" + indent) + trail };
 }
