@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { BLOCKS } from "../src/lib/math/catalog.ts";
 import { latexToTypst, typstFormulaText, fillSlots, numbersEquations, setRulePos } from "../src/lib/math/typst.ts";
 import { parseMacros, katexMacros, macroBlocks } from "../src/lib/math/macros.ts";
-import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint } from "../src/lib/math/formula.ts";
+import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint, dropResult } from "../src/lib/math/formula.ts";
 import { typstMathRanges } from "../src/lib/latex/mathRanges.ts";
 
 const ty = (s) => latexToTypst(s).text;
@@ -198,4 +198,19 @@ test("search hints: the searched word marked in the name, nothing from the keywo
   assert.deepEqual(matchHint("frac", frac), [{ text: "Frac", hit: true }, { text: "tion", hit: false }]);
   assert.deepEqual(matchHint("Bruch", frac), [{ text: "Fraction", hit: false }]);
   assert.deepEqual(matchHint("", frac), [{ text: "Fraction", hit: false }]);
+});
+
+test("dropping a block: fill, wrap, before and after, with the new block marked", () => {
+  const code = "x = \\frac{a}{□}";
+  const box = code.indexOf("□");
+  const fill = dropResult(code, box, box + 1, "\\sqrt{□}");
+  assert.equal(fill.edit.code, "x = \\frac{a}{\\sqrt{□}}");
+  assert.equal(fill.marked, "x = \\frac{a}{\\htmlClass{kx-new}{\\sqrt{□}}}");
+  const a = code.indexOf("{a}") + 1;
+  assert.equal(dropResult(code, a, a + 1, "\\sqrt{□}").edit.code, "x = \\frac{\\sqrt{a}}{□}");
+  assert.equal(dropResult(code, a, a, "\\sqrt{□}").edit.code, "x = \\frac{\\sqrt{□}a}{□}");
+  assert.equal(dropResult(code, a + 1, a + 1, "+").edit.code, "x = \\frac{a+}{□}");
+  // A block with several lines goes in unmarked.
+  const lines = dropResult("", 0, 0, "□ \\\\ □");
+  assert.equal(lines.marked, lines.edit.code);
 });

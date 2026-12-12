@@ -20,7 +20,7 @@
   import { BLOCKS, CATEGORIES, type Block, type Category } from "../lib/math/catalog";
   import {
     SLOT, searchBlocks, insertBlock, nextSlot, slots, previewSource, activeSlot, formulaText, suggestLabel,
-    previewSourceMapped, editableInner, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint,
+    previewSourceMapped, editableInner, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint, dropResult,
   } from "../lib/math/formula";
   import { latexToTypst, typstFormulaText, numbersEquations } from "../lib/math/typst";
   import { macroBlocks, katexMacros } from "../lib/math/macros";
@@ -228,12 +228,99 @@
     lastTyped = Date.now();
   }
 
-  // ---- Drag a block from the list onto the formula: onto an empty box (fills it), onto a
-  // part (the block goes around it, e.g. a root around b^2-4ac), or anywhere else (at the end).
+  // ---- Drag a block from the list onto the formula. It goes where the pointer points:
+  //  - an empty box: fills it;
+  //  - the middle of a part: goes around it (a root around b^2-4ac). Over a root's content
+  //    that is inside the root, over the root sign around the whole root;
+  //  - the left or right edge of a part: before or after it (again inside or outside);
+  //  - beside the formula: the nearest place between its outermost parts, or start or end.
+  // While dragging, a marker shows the place and the preview's foot shows the formula as it
+  // will be, so no rule has to be known.
   // Pointer events, not HTML drag and drop: on Windows the app window takes the drops (files).
   /** Mouse and pen; on touch a drag would fight with scrolling the list, so blocks are tapped. */
   const canDrag = typeof matchMedia !== "undefined" && matchMedia("(pointer: fine)").matches;
   let drag: { b: Block; x: number; y: number; ghost: HTMLElement | null } | null = null;
+  type Drop = { from: number; to: number; kind: "fill" | "wrap" | "before" | "after"; rect: DOMRect };
+  /** Where the dragged block would land, drawn over the preview. */
+  let dropMark: { left: number; top: number; width: number; height: number; kind: Drop["kind"] } | null = $state(null);
+  /** The formula as it would be after the drop. */
+  let dropHtml = $state("");
+  let dropKey = "";
+  let dropBox: HTMLDivElement | undefined = $state();
+
+  function dropAt(x: number, y: number): Drop | null {
+    const root = previewBox;
+    if (!root || !code.trim() || !stage) return null;
+    const t = target(root, x, y);
+    if (t?.classList.contains("kx-slot")) {
+      const at = slots(code)[[...root.querySelectorAll(".kx-slot")].indexOf(t)];
+      if (at != null) return { from: at, to: at + 1, kind: "fill", rect: t.getBoundingClientRect() };
+    }
+    if (t?.dataset.kxf) {
+      const r = t.getBoundingClientRect();
+      const f = Number(t.dataset.kxf);
+      const e = Number(t.dataset.kxt);
+      const edge = Math.min(Math.max(r.width * 0.25, 5), 12);
+      // An exponent or index (with its ^ or _) has nothing to go around: before or after it.
+      const script = code[f] === "^" || code[f] === "_";
+      if (x < r.left + edge || (script && x < r.left + r.width / 2)) return { from: f, to: f, kind: "before", rect: r };
+      if (x > r.right - edge || script) return { from: e, to: e, kind: "after", rect: r };
+      return { from: f, to: e, kind: "wrap", rect: r };
+    }
+    // Beside the parts: the nearest gap between the outermost ones, or the start or the end.
+    const whole = (stage.querySelector(".katex-html") ?? stage).getBoundingClientRect();
+    let best: Drop = { from: 0, to: 0, kind: "before", rect: whole };
+    let dist = Math.abs(x - whole.left);
+    const consider = (pos: number, at: number, kind: Drop["kind"], rect: DOMRect) => {
+      const d = Math.abs(x - at);
+      if (d < dist) { dist = d; best = { from: pos, to: pos, kind, rect }; }
+    };
+    consider(code.length, whole.right, "after", whole);
+    for (const el of stage.querySelectorAll<HTMLElement>("[data-kxf]")) {
+      if (el.parentElement?.closest("[data-kxf]")) continue;
+      const r = el.getBoundingClientRect();
+      consider(Number(el.dataset.kxf), r.left, "before", r);
+      consider(Number(el.dataset.kxt), r.right, "after", r);
+    }
+    return best;
+  }
+
+  // A result wider than the bar is scaled down to fit.
+  $effect(() => {
+    void dropHtml;
+    const box = dropBox?.querySelector<HTMLElement>(".drop-formula");
+    const k = box?.firstElementChild as HTMLElement | null;
+    if (!box || !k) return;
+    k.style.transformOrigin = "left center";
+    k.style.transform = "";
+    const f = box.clientWidth / k.scrollWidth;
+    if (f < 1) k.style.transform = `scale(${f})`;
+  });
+
+  /** Shows where the block would land and what the formula would become. */
+  function showDrop(b: Block, d: Drop | null, over: boolean) {
+    if (!over) {
+      dropMark = null;
+      dropHtml = "";
+      dropKey = "";
+      return;
+    }
+    const key = d ? `${d.from}-${d.to}-${d.kind}` : "end";
+    if (d && previewBox) {
+      const p = previewBox.getBoundingClientRect();
+      const left = d.rect.left - p.left - previewBox.clientLeft;
+      const top = d.rect.top - p.top - previewBox.clientTop;
+      dropMark =
+        d.kind === "before" || d.kind === "after"
+          ? { left: (d.kind === "before" ? left : left + d.rect.width) - 1, top: top - 2, width: 2, height: d.rect.height + 4, kind: d.kind }
+          : { left: left - 2, top: top - 2, width: d.rect.width + 4, height: d.rect.height + 4, kind: d.kind };
+    } else dropMark = null;
+    if (key === dropKey || !math) return;
+    dropKey = key;
+    const at = d ?? { from: code.length, to: code.length };
+    const out = math.renderFormula(previewSource(dropResult(code, at.from, at.to, b.latex).marked), { display: true, slots: true, macros });
+    dropHtml = out.html ?? "";
+  }
   /** A drag just ended on the tile it started from: its click adds nothing. */
   let dropped = false;
 
@@ -263,12 +350,9 @@
     drag.ghost.style.top = `${e.clientY + 12}px`;
     const over = overPreview(e.clientX, e.clientY);
     previewBox?.classList.toggle("drop", over);
-    const t = over && previewBox ? target(previewBox, e.clientX, e.clientY) : null;
-    if (t !== hot) {
-      hot?.classList.remove("kx-hot");
-      t?.classList.add("kx-hot");
-      hot = t;
-    }
+    // Over the formula the block would cover it; the marker and the result show it instead.
+    drag.ghost.style.display = over ? "none" : "";
+    showDrop(drag.b, over ? dropAt(e.clientX, e.clientY) : null, over);
   }
 
   function dragEnd(e: PointerEvent) {
@@ -278,19 +362,12 @@
     d.ghost.remove();
     document.body.style.cursor = "";
     previewBox?.classList.remove("drop");
-    previewLeave();
+    showDrop(d.b, null, false);
     dropped = (e.target as HTMLElement).closest?.(".tile") != null;
     if (!overPreview(e.clientX, e.clientY) || !previewBox) return;
-    const t = code.trim() ? target(previewBox, e.clientX, e.clientY) : null;
-    if (t?.classList.contains("kx-slot")) {
-      const at = slots(code)[[...previewBox.querySelectorAll(".kx-slot")].indexOf(t)];
-      if (at != null) { from = at; to = at + 1; }
-    } else if (t) {
-      from = Number(t.dataset.kxf);
-      to = Number(t.dataset.kxt);
-    } else {
-      from = to = code.length;
-    }
+    const at = dropAt(e.clientX, e.clientY);
+    from = at ? at.from : code.length;
+    to = at ? at.to : code.length;
     add(d.b);
   }
 
@@ -766,8 +843,24 @@
             <button type="button" class="icon-btn" aria-label="Fit the formula into view" title="Fit into view" onclick={fit}><Shrink size={14} /></button>
           </div>
         {/if}
+        {#if dropMark}
+          <div
+            class="drop-mark {dropMark.kind}"
+            style:left="{dropMark.left}px"
+            style:top="{dropMark.top}px"
+            style:width="{dropMark.width}px"
+            style:height="{dropMark.height}px"
+          ></div>
+        {/if}
       </div>
       <label class="code">
+        {#if dropHtml}
+          <!-- While a block is dragged: the formula as it will be, over the code (not needed then). -->
+          <div class="drop-result" bind:this={dropBox}>
+            <span class="section-label">When you let go</span>
+            <div class="drop-formula">{@html dropHtml}</div>
+          </div>
+        {/if}
         <span class="section-label">LaTeX{#if typst}<span class="muted small">&nbsp;· written as Typst when inserted</span>{/if}</span>
         <textarea
           class="input"
@@ -1072,6 +1165,67 @@
   .stage {
     flex: none;
     transform-origin: center;
+  }
+  .drop-mark {
+    position: absolute;
+    z-index: 2;
+    pointer-events: none;
+    border-radius: 3px;
+  }
+  .drop-mark.fill,
+  .drop-mark.wrap {
+    outline: 2px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .drop-mark.before,
+  .drop-mark.after {
+    background: var(--accent);
+  }
+  .code {
+    position: relative;
+  }
+  .drop-result {
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 0 2px;
+    background: var(--surface);
+    pointer-events: none;
+  }
+  .drop-formula {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    padding: 2px var(--space-2);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--editor-bg, var(--surface));
+    overflow: hidden;
+    font-size: 17px;
+  }
+  .drop-formula > :global(*) {
+    flex: none;
+  }
+  .drop-formula :global(.katex-display) {
+    margin: 0;
+    text-align: left;
+  }
+  .drop-formula :global(.katex-display > .katex) {
+    text-align: left;
+  }
+  .drop-formula :global(.kx-new) {
+    border-radius: 2px;
+    background: var(--accent-soft);
+    outline: 1.5px solid var(--accent);
+  }
+  .drop-formula :global(.kx-slot) {
+    display: inline-block;
+    outline: 1px dashed var(--text-muted);
+    outline-offset: -1px;
   }
   .zoom {
     position: absolute;
