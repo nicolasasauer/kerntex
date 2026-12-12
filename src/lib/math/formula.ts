@@ -140,16 +140,28 @@ export function insertBlock(code: string, from: number, to: number, template: st
 }
 
 /**
- * What a block dropped on (from, to) does: the edit, and the formula with the
- * new block marked (`\htmlClass{kx-new}`) for the preview shown while dragging.
+ * What a block dropped on (from, to) does: the edit (on the formula with the braces
+ * `script` asks for), and the formula with the new block marked (`\htmlClass{kx-new}`) for the preview shown while dragging.
  */
-export function dropResult(code: string, from: number, to: number, template: string): { edit: Edit; marked: string } {
+export function dropResult(code: string, from: number, to: number, template: string, script?: [number, number]): { edit: Edit; marked: string } {
+  // Dropped into an exponent or index without braces (`b^2`, the 2 at [a, b)): it gets
+  // its braces first, so a block before or after the 2 stays in the exponent (`b^{√□2}`).
+  if (script) {
+    const [a, b] = script;
+    const shift = (p: number) => (p < a ? p : p <= b ? p + 1 : p + 2);
+    code = code.slice(0, a) + "{" + code.slice(a, b) + "}" + code.slice(b);
+    from = shift(from);
+    to = shift(to);
+  }
   const edit = insertBlock(code, from, to, template);
   const start = from;
   const end = edit.code.length - (code.length - to);
   const inner = edit.code.slice(start, end);
   // A block with line breaks or columns can't go inside a group: then it isn't marked.
-  const marked = /\\\\|&/.test(inner) ? edit.code : edit.code.slice(0, start) + `\\htmlClass{kx-new}{${inner}}` + edit.code.slice(end);
+  // Right after ^ or _ the mark needs braces of its own (KaTeX takes no command with arguments there).
+  const head = edit.code.slice(0, start);
+  const mark = /[\^_]\s*$/.test(head) ? `{\\htmlClass{kx-new}{${inner}}}` : `\\htmlClass{kx-new}{${inner}}`;
+  const marked = /\\\\|&/.test(inner) ? edit.code : head + mark + edit.code.slice(end);
   return { edit, marked };
 }
 

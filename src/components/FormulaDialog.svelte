@@ -179,9 +179,9 @@
     settings.formulaFavorites = favs.includes(id) ? favs.filter((x) => x !== id) : [...favs, id];
   }
 
-  function add(b: Block) {
+  function add(b: Block, undoStep = true) {
     error = "";
-    snapshot();
+    if (undoStep) snapshot();
     const filling = activeSlot(code, from, to) != null;
     const e = insertBlock(code, from, to, b.latex);
     firstName ??= b.name;
@@ -240,7 +240,7 @@
   /** Mouse and pen; on touch a drag would fight with scrolling the list, so blocks are tapped. */
   const canDrag = typeof matchMedia !== "undefined" && matchMedia("(pointer: fine)").matches;
   let drag: { b: Block; x: number; y: number; ghost: HTMLElement | null } | null = null;
-  type Drop = { from: number; to: number; kind: "fill" | "wrap" | "before" | "after"; rect: DOMRect };
+  type Drop = { from: number; to: number; kind: "fill" | "wrap" | "before" | "after"; rect: DOMRect; script?: [number, number] };
   /** Where the dragged block would land, drawn over the preview. */
   let dropMark: { left: number; top: number; width: number; height: number; kind: Drop["kind"] } | null = $state(null);
   /** The formula as it would be after the drop. */
@@ -260,12 +260,15 @@
       const r = t.getBoundingClientRect();
       const f = Number(t.dataset.kxf);
       const e = Number(t.dataset.kxt);
-      const edge = Math.min(Math.max(r.width * 0.25, 5), 12);
+      // The edges take a quarter each, at most 12 px; a small part keeps a middle of its own.
+      const edge = Math.min(r.width * 0.25, 12);
       // An exponent or index (with its ^ or _) has nothing to go around: before or after it.
-      const script = code[f] === "^" || code[f] === "_";
-      if (x < r.left + edge || (script && x < r.left + r.width / 2)) return { from: f, to: f, kind: "before", rect: r };
-      if (x > r.right - edge || script) return { from: e, to: e, kind: "after", rect: r };
-      return { from: f, to: e, kind: "wrap", rect: r };
+      const sign = code[f] === "^" || code[f] === "_";
+      // The 2 of b^2 (no braces): whatever goes there stays in the exponent.
+      const script: [number, number] | undefined = /[\^_]\s*$/.test(code.slice(0, f)) && code[f] !== "{" ? [f, e] : undefined;
+      if (x < r.left + edge || (sign && x < r.left + r.width / 2)) return { from: f, to: f, kind: "before", rect: r, script };
+      if (x > r.right - edge || sign) return { from: e, to: e, kind: "after", rect: r, script };
+      return { from: f, to: e, kind: "wrap", rect: r, script };
     }
     // Beside the parts: the nearest gap between the outermost ones, or the start or the end.
     const whole = (stage.querySelector(".katex-html") ?? stage).getBoundingClientRect();
@@ -305,7 +308,7 @@
       dropKey = "";
       return;
     }
-    const key = d ? `${d.from}-${d.to}-${d.kind}` : "end";
+    const key = d ? `${d.from}-${d.to}-${d.kind}-${d.script ?? ""}` : "end";
     if (d && previewBox) {
       const p = previewBox.getBoundingClientRect();
       const left = d.rect.left - p.left - previewBox.clientLeft;
@@ -317,9 +320,14 @@
     } else dropMark = null;
     if (key === dropKey || !math) return;
     dropKey = key;
-    const at = d ?? { from: code.length, to: code.length };
-    const out = math.renderFormula(previewSource(dropResult(code, at.from, at.to, b.latex).marked), { display: true, slots: true, macros });
-    dropHtml = out.html ?? "";
+    const at = d ?? { from: code.length, to: code.length, script: undefined };
+    const r = dropResult(code, at.from, at.to, b.latex, at.script);
+    const opts = { display: true, slots: true, macros };
+    // Without the highlight if that can't be drawn; a note rather than nothing if neither can.
+    dropHtml =
+      math.renderFormula(previewSource(r.marked), opts).html ??
+      math.renderFormula(previewSource(r.edit.code), opts).html ??
+      `<span class="warn">The result can't be shown here. Let go to see it in the code.</span>`;
   }
   /** A drag just ended on the tile it started from: its click adds nothing. */
   let dropped = false;
@@ -366,6 +374,17 @@
     dropped = (e.target as HTMLElement).closest?.(".tile") != null;
     if (!overPreview(e.clientX, e.clientY) || !previewBox) return;
     const at = dropAt(e.clientX, e.clientY);
+    if (at?.script) {
+      // Into an exponent without braces: the braces first (one undo step with the drop).
+      snapshot();
+      const [a, b] = at.script;
+      const shift = (p: number) => (p < a ? p : p <= b ? p + 1 : p + 2);
+      code = code.slice(0, a) + "{" + code.slice(a, b) + "}" + code.slice(b);
+      from = shift(at.from);
+      to = shift(at.to);
+      add(d.b, false);
+      return;
+    }
     from = at ? at.from : code.length;
     to = at ? at.to : code.length;
     add(d.b);

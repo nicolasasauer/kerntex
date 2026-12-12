@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { BLOCKS } from "../src/lib/math/catalog.ts";
 import { latexToTypst, typstFormulaText, fillSlots, numbersEquations, setRulePos } from "../src/lib/math/typst.ts";
 import { parseMacros, katexMacros, macroBlocks } from "../src/lib/math/macros.ts";
-import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint, dropResult, insertBlock } from "../src/lib/math/formula.ts";
+import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint, dropResult, insertBlock, mapFormula, previewSource } from "../src/lib/math/formula.ts";
+import katex from "katex";
 import { typstMathRanges } from "../src/lib/latex/mathRanges.ts";
 
 const ty = (s) => latexToTypst(s).text;
@@ -224,4 +225,29 @@ test("a block put in place of a braceless exponent or index gets braces", () => 
   assert.equal(insertBlock(code, i, i + 1, "□+1").code, "b^2 - x_{i+1}");
   // With braces already there nothing changes.
   assert.equal(insertBlock("b^{2}", 3, 4, "\\sqrt{□}").code, "b^{\\sqrt{2}}");
+});
+
+test("the result shown while dragging renders wherever the block is dropped", () => {
+  const formulas = ["x_{1,2} = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}", "e^{i\\pi} + 1 = 0", "\\sum_{k=1}^n k^2", "x_i^2 + \\hat{y}_j"];
+  for (const code of formulas) {
+    for (const p of mapFormula(code).pieces) {
+      for (const [from, to] of [[p.from, p.from], [p.to, p.to], [p.from, p.to]]) {
+        for (const tpl of ["\\sqrt{□}", "\\alpha", "\\frac{□}{□}"]) {
+          const script = /[\^_]\s*$/.test(code.slice(0, p.from)) && code[p.from] !== "{" ? [p.from, p.to] : undefined;
+          const { marked } = dropResult(code, from, to, tpl, script);
+          assert.doesNotThrow(() => katex.renderToString(previewSource(marked), { trust: true, strict: false }), `${code} [${from},${to}] ${tpl}: ${marked}`);
+        }
+      }
+    }
+  }
+});
+
+test("a block dropped before, after or on the 2 of b^2 stays in the exponent", () => {
+  const code = "b^2 - 4ac";
+  const t = "\\sqrt{□}";
+  assert.equal(dropResult(code, 2, 2, t, [2, 3]).edit.code, "b^{\\sqrt{□}2} - 4ac");
+  assert.equal(dropResult(code, 3, 3, t, [2, 3]).edit.code, "b^{2\\sqrt{□}} - 4ac");
+  assert.equal(dropResult(code, 2, 3, t, [2, 3]).edit.code, "b^{\\sqrt{2}} - 4ac");
+  // Without `script` (after the whole b^2, beside it) it goes outside.
+  assert.equal(dropResult(code, 3, 3, "+", undefined).edit.code, "b^2+ - 4ac");
 });
