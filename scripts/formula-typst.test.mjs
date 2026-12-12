@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { BLOCKS } from "../src/lib/math/catalog.ts";
 import { latexToTypst, typstFormulaText, fillSlots, numbersEquations, setRulePos } from "../src/lib/math/typst.ts";
 import { parseMacros, katexMacros, macroBlocks } from "../src/lib/math/macros.ts";
-import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint, dropResult } from "../src/lib/math/formula.ts";
+import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint, dropResult, insertBlock } from "../src/lib/math/formula.ts";
 import { typstMathRanges } from "../src/lib/latex/mathRanges.ts";
 
 const ty = (s) => latexToTypst(s).text;
@@ -213,4 +213,15 @@ test("dropping a block: fill, wrap, before and after, with the new block marked"
   // A block with several lines goes in unmarked.
   const lines = dropResult("", 0, 0, "□ \\\\ □");
   assert.equal(lines.marked, lines.edit.code);
+});
+
+test("a block put in place of a braceless exponent or index gets braces", () => {
+  const code = "b^2 - x_i";
+  const two = code.indexOf("2");
+  assert.equal(dropResult(code, two, two + 1, "\\sqrt{□}").edit.code, "b^{\\sqrt{2}} - x_i");
+  const i = code.indexOf("i");
+  assert.equal(insertBlock(code, i, i + 1, "\\alpha").code, "b^2 - x_\\alpha");
+  assert.equal(insertBlock(code, i, i + 1, "□+1").code, "b^2 - x_{i+1}");
+  // With braces already there nothing changes.
+  assert.equal(insertBlock("b^{2}", 3, 4, "\\sqrt{□}").code, "b^{\\sqrt{2}}");
 });

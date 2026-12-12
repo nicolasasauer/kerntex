@@ -124,6 +124,9 @@ export function insertBlock(code: string, from: number, to: number, template: st
   if (selected && selected !== SLOT && template.includes(SLOT)) insert = template.replace(SLOT, () => selected);
   const before = code.slice(0, from);
   const after = code.slice(to);
+  // An exponent or index without braces (`b^2`) takes one token: anything longer
+  // put in its place needs them (`b^{\sqrt{2}}`, not `b^\sqrt{2}`).
+  if (/[\^_]\s*$/.test(before) && !/^(\\[a-zA-Z]+|\\.|[^\\\s])$/.test(insert)) insert = `{${insert}}`;
   // `\pi` followed by `x` would become `\pix`: keep commands apart from letters.
   if (/\\[a-zA-Z]+$/.test(before) && /^[a-zA-Z]/.test(insert)) insert = " " + insert;
   if (/\\[a-zA-Z]+$/.test(insert) && /^[a-zA-Z]/.test(after)) insert = insert + " ";
