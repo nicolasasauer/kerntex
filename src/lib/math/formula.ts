@@ -126,6 +126,113 @@ export function previewSource(code: string, active: number | null = null): strin
   return hasLines(code) ? `\\begin{aligned}${src}\\end{aligned}` : src;
 }
 
+/** Commands whose arguments are formulas (and so can be clicked in the preview), with how many. */
+const MATH_ARGS: Record<string, number> = {
+  frac: 2, dfrac: 2, tfrac: 2, cfrac: 2, binom: 2, dbinom: 2, tbinom: 2, overset: 2, underset: 2, stackrel: 2,
+  sqrt: 1, underbrace: 1, overbrace: 1, vec: 1, hat: 1, widehat: 1, bar: 1, overline: 1, underline: 1, tilde: 1,
+  widetilde: 1, dot: 1, ddot: 1, overrightarrow: 1, overleftarrow: 1, boxed: 1, cancel: 1, xrightarrow: 1, xleftarrow: 1,
+};
+
+/**
+ * The preview's source, where a click can be traced back to the code: the
+ * empty places are boxes (as in previewSource), and every argument of a
+ * formula command (fraction parts, exponents, indices, roots …) carries the
+ * place of its text in `code` (`data-kxf`/`data-kxt` in the HTML). The
+ * argument that is selected right now (`picked`) is outlined. Labels and
+ * numbering commands are left out, they mean nothing in a preview.
+ */
+export function previewSourceMapped(code: string, active: number | null = null, picked: { from: number; to: number } | null = null): string {
+  let slot = 0;
+  const closing = (open: number): number => {
+    const close = code[open] === "[" ? "]" : "}";
+    let depth = 0;
+    for (let i = open; i < code.length; i++) {
+      const c = code[i];
+      if (c === "\\") { i++; continue; }
+      if (c === code[open]) depth++;
+      else if (c === close && --depth === 0) return i;
+    }
+    return -1;
+  };
+  const wrap = (a: number, b: number): string => {
+    const inner = walk(a, b);
+    if (a === b || code.slice(a, b).trim() === SLOT) return inner;
+    const data = `\\htmlData{kxf=${a}, kxt=${b}}{${inner}}`;
+    return picked && picked.from === a && picked.to === b ? `\\htmlClass{kx-picked}{${data}}` : data;
+  };
+  /** An argument at `i` (after spaces): a group, written with its place; or null. */
+  const arg = (i: number, end: number, open = "{"): [string, number] | null => {
+    let j = i;
+    while (j < end && /\s/.test(code[j])) j++;
+    if (code[j] !== open) return null;
+    const k = closing(j);
+    if (k < 0 || k >= end) return null;
+    return [code.slice(i, j) + code[j] + wrap(j + 1, k) + code[k], k + 1];
+  };
+  function walk(start: number, end: number): string {
+    let out = "";
+    let i = start;
+    while (i < end) {
+      const c = code[i];
+      if (c === SLOT) {
+        const cls = slot === active ? "kx-slot kx-slot-active" : "kx-slot";
+        slot++;
+        out += `\\htmlClass{${cls}}{\\phantom{X}}`;
+        i++;
+      } else if (c === "%") {
+        const nl = code.indexOf("\n", i);
+        i = nl < 0 || nl > end ? end : nl;
+      } else if (c === "\\") {
+        const m = /^\\([a-zA-Z]+\*?|.)/.exec(code.slice(i, end));
+        if (!m) { out += c; i++; continue; }
+        const name = m[1];
+        i += m[0].length;
+        if (name === "label" || name === "tag" || name === "tag*") {
+          const a = arg(i, end);
+          if (a) i = a[1];
+          continue;
+        }
+        if (name === "nonumber" || name === "notag") continue;
+        out += m[0];
+        let n = MATH_ARGS[name] ?? 0;
+        if (name === "sqrt" || name === "xrightarrow" || name === "xleftarrow") {
+          const opt = arg(i, end, "[");
+          if (opt) { out += opt[0]; i = opt[1]; }
+        }
+        for (; n > 0; n--) {
+          const a = arg(i, end);
+          if (!a) break;
+          out += a[0];
+          i = a[1];
+        }
+      } else if (c === "^" || c === "_") {
+        out += c;
+        i++;
+        while (i < end && code[i] === " ") out += code[i++];
+        const a = arg(i, end);
+        if (a) { out += a[0]; i = a[1]; continue; }
+        // One token as exponent or index: made a group so it can carry its place.
+        const m = /^(\\[a-zA-Z]+|[^\s{}\\□])/.exec(code.slice(i, end));
+        if (m && !(m[1].slice(1) in MATH_ARGS)) {
+          out += `{${wrap(i, i + m[0].length)}}`;
+          i += m[0].length;
+        }
+      } else if (c === "{") {
+        const k = closing(i);
+        if (k < 0 || k >= end) { out += code.slice(i, end); i = end; continue; }
+        out += "{" + walk(i + 1, k) + "}";
+        i = k + 1;
+      } else {
+        out += c;
+        i++;
+      }
+    }
+    return out;
+  }
+  const src = walk(0, code.length);
+  return hasLines(code) ? `\\begin{aligned}${src}\\end{aligned}` : src;
+}
+
 /** Several lines (`\\`) or alignment points (`&`) outside any environment: shown as an aligned block. */
 export function hasLines(code: string): boolean {
   let s = code.replace(/\\[&%$#{}]/g, "");
@@ -224,11 +331,6 @@ export function suggestLabel(name: string | null, existing: Iterable<string>): s
 /** A line without an alignment point gets one at its first `=` (align would centre it otherwise). */
 export function alignAtEquals(line: string): string {
   return line.includes("&") ? line : line.replace(/(?<![<>!:])=/, "&=");
-}
-
-/** What KaTeX can't show and doesn't need for the picture: labels and numbering commands. */
-export function cleanForPreview(code: string): string {
-  return code.replace(/\\(label|tag\*?)\{[^}]*\}|\\(nonumber|notag)\b/g, "");
 }
 
 /**

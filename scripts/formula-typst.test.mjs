@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { BLOCKS } from "../src/lib/math/catalog.ts";
 import { latexToTypst, typstFormulaText, fillSlots, numbersEquations, setRulePos } from "../src/lib/math/typst.ts";
 import { parseMacros, katexMacros, macroBlocks } from "../src/lib/math/macros.ts";
-import { editableInner, cleanForPreview, splitLines, alignAtEquals, previewSource } from "../src/lib/math/formula.ts";
+import { editableInner, previewSourceMapped, splitLines, alignAtEquals } from "../src/lib/math/formula.ts";
 import { typstMathRanges } from "../src/lib/latex/mathRanges.ts";
 
 const ty = (s) => latexToTypst(s).text;
@@ -140,9 +140,29 @@ test("editing: the inside of a formula without its indentation, and back", () =>
 });
 
 test("editing: labels don't reach the preview, aligned lines do", () => {
-  assert.equal(cleanForPreview("E = mc^2 \\label{eq:e} \\nonumber"), "E = mc^2  ");
-  assert.equal(previewSource(cleanForPreview("a &= b \\\\ &= c \\label{x}")), "\\begin{aligned}a &= b \\\\ &= c \\end{aligned}");
+  assert.equal(previewSourceMapped("E = mc^2 \\label{eq:e} \\nonumber"), "E = mc^{\\htmlData{kxf=7, kxt=8}{2}}  ");
+  assert.equal(previewSourceMapped("a &= b \\\\ &= c \\label{x}"), "\\begin{aligned}a &= b \\\\ &= c \\end{aligned}");
   assert.deepEqual(splitLines("a = b \\\\ \\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix} = c"), ["a = b", "\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix} = c"]);
   assert.equal(alignAtEquals("a = b"), "a &= b");
   assert.equal(alignAtEquals("a \\leq b = c"), "a \\leq b &= c");
+});
+
+test("preview: a click on a piece finds its text in the code", () => {
+  const code = "\\frac{a+b}{□} = x^2_{i} \\sqrt[3]{y}";
+  const src = previewSourceMapped(code, 0, { from: 6, to: 9 });
+  const pieces = [...src.matchAll(/kxf=(\d+), kxt=(\d+)/g)].map((m) => code.slice(+m[1], +m[2]));
+  assert.deepEqual(pieces, ["a+b", "2", "i", "3", "y"]);
+  assert.match(src, /\\htmlClass\{kx-picked\}\{\\htmlData\{kxf=6, kxt=9\}/);
+  assert.match(src, /\\htmlClass\{kx-slot kx-slot-active\}/);
+  // Environments and text keep their braces as they are.
+  assert.equal(previewSourceMapped("\\begin{pmatrix} a \\end{pmatrix} \\text{if }"), "\\begin{pmatrix} a \\end{pmatrix} \\text{if }");
+});
+
+test("preview: every block renders with its pieces marked", async () => {
+  const katex = (await import("katex")).default;
+  const trust = (c) => c.command === "\\htmlClass" || c.command === "\\htmlData";
+  for (const b of BLOCKS) {
+    const filled = b.latex.replaceAll("□", "x");
+    for (const c of [b.latex, filled]) assert.doesNotThrow(() => katex.renderToString(previewSourceMapped(c, 0), { throwOnError: true, strict: "ignore", trust }), `${b.id}: ${c}`);
+  }
 });

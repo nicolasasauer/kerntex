@@ -8,6 +8,9 @@
   import { onMount, tick } from "svelte";
   import Search from "@lucide/svelte/icons/search";
   import Star from "@lucide/svelte/icons/star";
+  import ZoomIn from "@lucide/svelte/icons/zoom-in";
+  import ZoomOut from "@lucide/svelte/icons/zoom-out";
+  import Shrink from "@lucide/svelte/icons/shrink";
   import Modal from "./Modal.svelte";
   import { ui, fmt } from "../lib/commands.svelte";
   import { ws } from "../lib/workspace.svelte";
@@ -16,7 +19,7 @@
   import { BLOCKS, CATEGORIES, type Block, type Category } from "../lib/math/catalog";
   import {
     SLOT, searchBlocks, insertBlock, nextSlot, slots, previewSource, activeSlot, formulaText, suggestLabel,
-    cleanForPreview, editableInner, splitLines, alignAtEquals,
+    previewSourceMapped, editableInner, splitLines, alignAtEquals,
   } from "../lib/math/formula";
   import { latexToTypst, typstFormulaText, numbersEquations } from "../lib/math/typst";
   import { macroBlocks, katexMacros } from "../lib/math/macros";
@@ -99,7 +102,14 @@
   });
   const shown = $derived(searchBlocks(query, pool).slice(0, 120));
   const active = $derived(activeSlot(code, from, to));
-  const preview = $derived(math && code.trim() ? math.renderFormula(previewSource(cleanForPreview(code), active), { display: true, slots: true, macros }) : null);
+  /** A piece of the formula selected in the code: outlined in the preview. */
+  const picked = $derived(to > from ? { from, to } : null);
+  const preview = $derived.by(() => {
+    if (!math || !code.trim()) return null;
+    const out = math.renderFormula(previewSourceMapped(code, active, picked), { display: true, slots: true, macros });
+    // A command of the document's own may not take a marked argument: then show it without the marks.
+    return out.html ? out : math.renderFormula(previewSourceMapped(code, active).replace(/\\htmlData\{kxf=\d+, kxt=\d+\}/g, ""), { display: true, slots: true, macros });
+  });
   const empty = $derived(slots(code).length);
 
   /** The formula in Typst, line by line, and the commands Typst has no name for. */
@@ -221,12 +231,167 @@
     select(at, at + 1);
   }
 
+  /** Within this many pixels of an empty box, a click counts as one on the box. */
+  const NEAR = 24;
+
+  /** What a click at (x, y) in the preview means: an empty box, or a filled piece. */
+  function target(root: HTMLElement, x: number, y: number): HTMLElement | null {
+    // By geometry, not by the element under the pointer: KaTeX lays empty
+    // spans over exponents and indices, which would hide them from a click.
+    const inside = (r: DOMRect) => x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1;
+    for (const box of root.querySelectorAll<HTMLElement>(".kx-slot")) if (inside(box.getBoundingClientRect())) return box;
+    let piece: HTMLElement | null = null;
+    let area = Infinity;
+    for (const el of root.querySelectorAll<HTMLElement>("[data-kxf]")) {
+      const r = el.getBoundingClientRect();
+      if (inside(r) && r.width * r.height < area) {
+        area = r.width * r.height;
+        piece = el;
+      }
+    }
+    if (piece) return piece;
+    let best: HTMLElement | null = null;
+    let dist = NEAR;
+    for (const box of root.querySelectorAll<HTMLElement>(".kx-slot")) {
+      const r = box.getBoundingClientRect();
+      const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+      if (d <= dist) { dist = d; best = box; }
+    }
+    return best;
+  }
+
+  // ---- Zoom and pan: wheel or pinch zooms around the pointer, dragging moves the formula.
+  const ZOOM_MIN = 0.25;
+  const ZOOM_MAX = 6;
+  let zoom = $state(1);
+  let panX = $state(0);
+  let panY = $state(0);
+  let previewBox: HTMLDivElement | undefined = $state();
+  let stage: HTMLDivElement | undefined = $state();
+  /** Pointers down on the preview, and where the gesture started. */
+  const pointers = new Map<number, { x: number; y: number }>();
+  let gesture: { x: number; y: number; panX: number; panY: number; dist: number; zoom: number } | null = null;
+  let dragging = $state(false);
+  /** A drag ended on this pointer-up: the click that follows selects nothing. */
+  let dragged = false;
+  /** Zoomed or moved by hand: the view stays as it is while the formula changes. */
+  let byHand = false;
+
+  /** Zoom to `z`, keeping the point (x, y) of the window where it is. */
+  function zoomAt(z: number, x?: number, y?: number) {
+    byHand = true;
+    z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+    const r = previewBox?.getBoundingClientRect();
+    const px = r && x != null ? x - (r.left + r.width / 2) : 0;
+    const py = r && y != null ? y - (r.top + r.height / 2) : 0;
+    panX = px - ((px - panX) * z) / zoom;
+    panY = py - ((py - panY) * z) / zoom;
+    zoom = z;
+  }
+
+  /** The whole formula in view: smaller when it is wider than the preview, never larger than normal. */
+  function fit() {
+    byHand = false;
+    panX = panY = 0;
+    zoom = 1;
+    if (!previewBox || !stage) return;
+    const w = stage.offsetWidth;
+    const h = stage.offsetHeight;
+    const room = previewBox.clientWidth - 24;
+    const roomY = previewBox.clientHeight - 24;
+    zoom = Math.max(ZOOM_MIN, Math.min(1, room / Math.max(w, 1), roomY / Math.max(h, 1)));
+  }
+
+  // A formula that grows wider than the preview is shrunk to fit, unless the view was set by hand.
+  $effect(() => {
+    void preview?.html;
+    if (!byHand) tick().then(fit);
+  });
+
+  function previewWheel(e: WheelEvent) {
+    if (!code.trim()) return;
+    e.preventDefault();
+    zoomAt(zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX, e.clientY);
+  }
+
+  function previewDown(e: PointerEvent) {
+    if (!code.trim() || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if ((e.target as HTMLElement).closest(".zoom")) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pts = [...pointers.values()];
+    const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+    const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+    const dist = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+    gesture = { x: cx, y: cy, panX, panY, dist, zoom };
+    dragged = false;
+  }
+
+  function previewPointerMove(e: PointerEvent) {
+    if (!pointers.has(e.pointerId) || !gesture) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pts = [...pointers.values()];
+    const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+    const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+    if (!dragging && Math.hypot(cx - gesture.x, cy - gesture.y) < 4 && pts.length < 2) return;
+    if (!dragging) {
+      dragging = true;
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    }
+    if (pts.length > 1 && gesture.dist > 0) {
+      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      zoomAt(gesture.zoom * (d / gesture.dist), cx, cy);
+      gesture = { ...gesture, zoom, dist: d, panX, panY, x: cx, y: cy };
+    } else {
+      byHand = true;
+      panX = gesture.panX + cx - gesture.x;
+      panY = gesture.panY + cy - gesture.y;
+    }
+  }
+
+  function previewUp(e: PointerEvent) {
+    if (!pointers.delete(e.pointerId)) return;
+    if (dragging) dragged = true;
+    if (pointers.size === 0) {
+      dragging = false;
+      gesture = null;
+    } else {
+      // One finger left after a pinch: go on moving from here.
+      const [p] = pointers.values();
+      gesture = { x: p.x, y: p.y, panX, panY, dist: 0, zoom };
+    }
+  }
+
   function previewClick(e: MouseEvent) {
-    const box = (e.target as HTMLElement).closest(".kx-slot");
-    if (!box) return codeInput?.focus();
-    const i = [...(e.currentTarget as HTMLElement).querySelectorAll(".kx-slot")].indexOf(box);
-    const at = slots(code)[i];
-    if (at != null) select(at, at + 1, true);
+    if (dragged) {
+      dragged = false;
+      return;
+    }
+    if ((e.target as HTMLElement).closest(".zoom")) return;
+    const root = e.currentTarget as HTMLElement;
+    const t = target(root, e.clientX, e.clientY);
+    if (t?.classList.contains("kx-slot")) {
+      const at = slots(code)[[...root.querySelectorAll(".kx-slot")].indexOf(t)];
+      if (at != null) return select(at, at + 1, true);
+    } else if (t) {
+      // A filled piece: select its text in the code, so typing replaces it.
+      return select(Number(t.dataset.kxf), Number(t.dataset.kxt), true);
+    }
+    codeInput?.focus();
+  }
+
+  /** Shows what a click would take. */
+  let hot: HTMLElement | null = null;
+  function previewMove(e: MouseEvent) {
+    if (dragging) return;
+    const t = target(e.currentTarget as HTMLElement, e.clientX, e.clientY);
+    if (t === hot) return;
+    hot?.classList.remove("kx-hot");
+    t?.classList.add("kx-hot");
+    hot = t;
+  }
+  function previewLeave() {
+    hot?.classList.remove("kx-hot");
+    hot = null;
   }
 
   /** Leave the formula at the cursor as it is and build a new piece to go into it. */
@@ -350,15 +515,38 @@
       <div class="label-row"><span class="section-label">Your formula</span>{#if empty}<span class="muted small">{empty} empty {empty === 1 ? "box" : "boxes"} · Tab goes to the next</span>{/if}</div>
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="preview" class:placeholder={!code.trim()} onclick={previewClick}>
+      <div
+        class="preview"
+        class:placeholder={!code.trim()}
+        class:dragging
+        bind:this={previewBox}
+        onclick={previewClick}
+        onmousemove={previewMove}
+        onmouseleave={previewLeave}
+        onwheel={previewWheel}
+        onpointerdown={previewDown}
+        onpointermove={previewPointerMove}
+        onpointerup={previewUp}
+        onpointercancel={previewUp}
+      >
         {#if !code.trim()}
           Pick a block, or type LaTeX below.
-        {:else if preview?.html}
-          {@html preview.html}
-        {:else if preview?.error}
-          <span class="warn">The preview can't show this: {preview.error}</span>
         {:else}
-          <span class="spinner"></span>
+          <div class="stage" bind:this={stage} style:transform="translate({panX}px, {panY}px) scale({zoom})">
+            {#if preview?.html}
+              {@html preview.html}
+            {:else if preview?.error}
+              <span class="warn">The preview can't show this: {preview.error}</span>
+            {:else}
+              <span class="spinner"></span>
+            {/if}
+          </div>
+          <div class="zoom" role="group" aria-label="Zoom">
+            <button type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out (or turn the mouse wheel)" onclick={() => zoomAt(zoom / 1.25)}><ZoomOut size={14} /></button>
+            <span class="zoom-level" aria-live="polite">{Math.round(zoom * 100)}%</span>
+            <button type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in (or turn the mouse wheel)" onclick={() => zoomAt(zoom * 1.25)}><ZoomIn size={14} /></button>
+            <button type="button" class="icon-btn" aria-label="Fit the formula into view" title="Fit into view" onclick={fit}><Shrink size={14} /></button>
+          </div>
         {/if}
       </div>
       <label class="code">
@@ -598,6 +786,9 @@
     font-size: var(--text-xs);
   }
   .preview {
+    position: relative;
+    touch-action: none;
+    user-select: none;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -607,8 +798,41 @@
     border-radius: var(--radius);
     background: var(--editor-bg, var(--surface));
     font-size: 21px;
-    overflow-x: auto;
-    cursor: text;
+    overflow: hidden;
+    cursor: grab;
+  }
+  .preview.dragging {
+    cursor: grabbing;
+  }
+  .preview.placeholder {
+    cursor: default;
+  }
+  .stage {
+    flex: none;
+    transform-origin: center;
+  }
+  .zoom {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    padding: 1px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--surface) 85%, transparent);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    cursor: default;
+  }
+  .zoom .icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+  .zoom-level {
+    min-width: 3.2em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
   .preview.placeholder {
     font-size: var(--text-sm);
@@ -627,8 +851,21 @@
   .preview :global(.kx-slot) {
     cursor: pointer;
   }
-  .preview :global(.kx-slot:hover) {
+  .preview :global(.kx-slot.kx-hot) {
     outline-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .preview :global([data-kxf]) {
+    border-radius: 3px;
+  }
+  .preview :global([data-kxf].kx-hot) {
+    background: var(--accent-soft);
+    cursor: pointer;
+  }
+  .preview :global(.kx-picked) {
+    outline: 1.5px solid var(--accent);
+    outline-offset: 1px;
+    border-radius: 3px;
   }
   .preview :global(.kx-slot-active) {
     outline: 2px solid var(--accent);
