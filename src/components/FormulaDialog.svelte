@@ -187,8 +187,16 @@
     remember(b.id);
     // A block without empty places filled one: go on to the next empty place.
     const next = filling && e.from === e.to ? nextSlot(code, e.to) : null;
-    if (next != null) select(next, next + 1);
-    else select(e.from, e.to);
+    // With an empty box to fill, the keys go there, so typing fills the box that is
+    // highlighted. Without one, the focus stays put, e.g. in the search for the next block.
+    if (next != null) select(next, next + 1, true);
+    else select(e.from, e.to, e.to > e.from);
+  }
+
+  /** Back to the search for the next block, from anywhere in the builder. */
+  function toSearch() {
+    searchInput?.focus();
+    searchInput?.select();
   }
 
   function onQuery() {
@@ -457,6 +465,11 @@
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       insert();
+    } else if (e.key.toLowerCase() === "f" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      // Not the editor's find: the builder is in front.
+      e.preventDefault();
+      e.stopPropagation();
+      toSearch();
     }
   }
 </script>
@@ -480,7 +493,7 @@
           autocomplete="off"
         />
       </label>
-      <p id="fx-search-hint" class="hint">Enter adds the first block · ↓ moves into the list · ☆ keeps a block under Favorites</p>
+      <p id="fx-search-hint" class="hint">Enter adds the first block, then type to fill its box · ↓ moves into the list · ☆ keeps a block under Favorites</p>
       <div class="cats" role="radiogroup" aria-label="Category" tabindex="-1" onkeydown={radioKeys}>
         {#each chips as c (c)}
           <button type="button" role="radio" class="chip" aria-checked={category === c} tabindex={category === c ? 0 : -1} onclick={() => (category = c)}>{c}</button>
@@ -563,7 +576,7 @@
           placeholder={"\\frac{a}{b}"}
         ></textarea>
       </label>
-      <p id="fx-code-hint" class="hint">Click a box in the preview to fill it. You can also type here.</p>
+      <p id="fx-code-hint" class="hint">Click a box or a part in the preview to change it · Tab goes to the next box · {fmt("Mod+F")} searches for the next block</p>
 
       {#if raw}
         <p class="note">The cursor is inside a formula, so this goes in there as it is.</p>
