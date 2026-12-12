@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { BLOCKS } from "../src/lib/math/catalog.ts";
 import { latexToTypst, typstFormulaText, fillSlots, numbersEquations, setRulePos } from "../src/lib/math/typst.ts";
 import { parseMacros, katexMacros, macroBlocks } from "../src/lib/math/macros.ts";
-import { editableInner, previewSourceMapped, splitLines, alignAtEquals } from "../src/lib/math/formula.ts";
+import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece } from "../src/lib/math/formula.ts";
 import { typstMathRanges } from "../src/lib/latex/mathRanges.ts";
 
 const ty = (s) => latexToTypst(s).text;
@@ -151,11 +151,11 @@ test("preview: a click on a piece finds its text in the code", () => {
   const code = "\\frac{a+b}{□} = x^2_{i} \\sqrt[3]{y}";
   const src = previewSourceMapped(code, 0, { from: 6, to: 9 });
   const pieces = [...src.matchAll(/kxf=(\d+), kxt=(\d+)/g)].map((m) => code.slice(+m[1], +m[2]));
-  assert.deepEqual(pieces, ["a+b", "2", "i", "3", "y"]);
+  assert.deepEqual(pieces, ["\\frac{a+b}{□}", "a+b", "2", "i", "\\sqrt[3]{y}", "3", "y"]);
   assert.match(src, /\\htmlClass\{kx-picked\}\{\\htmlData\{kxf=6, kxt=9\}/);
   assert.match(src, /\\htmlClass\{kx-slot kx-slot-active\}/);
-  // Environments and text keep their braces as they are.
-  assert.equal(previewSourceMapped("\\begin{pmatrix} a \\end{pmatrix} \\text{if }"), "\\begin{pmatrix} a \\end{pmatrix} \\text{if }");
+  // An environment is one piece; text keeps its braces as they are.
+  assert.equal(previewSourceMapped("\\begin{pmatrix} a \\end{pmatrix} \\text{if }"), "\\htmlData{kxf=0, kxt=31}{\\begin{pmatrix} a \\end{pmatrix}} \\text{if }");
 });
 
 test("preview: every block renders with its pieces marked", async () => {
@@ -165,4 +165,30 @@ test("preview: every block renders with its pieces marked", async () => {
     const filled = b.latex.replaceAll("□", "x");
     for (const c of [b.latex, filled]) assert.doesNotThrow(() => katex.renderToString(previewSourceMapped(c, 0), { throwOnError: true, strict: "ignore", trust }), `${b.id}: ${c}`);
   }
+});
+
+test("pieces: a larger part, step by step", () => {
+  const code = "a = \\frac{x^{2}}{2} + b";
+  const steps = [];
+  let r = { from: code.indexOf("2}"), to: code.indexOf("2}") + 1 };
+  for (let p; (p = enclosingPiece(code, r.from, r.to)); r = p) steps.push(code.slice(p.from, p.to));
+  assert.deepEqual(steps, ["^{2}", "x^{2}", "\\frac{x^{2}}{2}"]);
+});
+
+test("pieces: removing an argument leaves a box, a block goes", () => {
+  const code = "a = \\frac{1}{2} + b";
+  const num = code.indexOf("1");
+  assert.deepEqual(removePiece(code, num, num + 1), { code: "a = \\frac{□}{2} + b", from: num, to: num + 1 });
+  const f = code.indexOf("\\frac");
+  assert.equal(removePiece(code, f, f + "\\frac{1}{2}".length).code, "a = + b");
+  // An exponent with its ^.
+  const x = "x^{2} + 1";
+  assert.equal(removePiece(x, 1, 5).code, "x + 1");
+  // An empty box: its block goes when all of its boxes are empty …
+  assert.equal(removePiece("x + \\frac{□}{□}", 10, 11).code, "x +");
+  // … otherwise the block is selected first, and nothing is lost.
+  assert.deepEqual(removePiece("\\frac{□}{2}", 6, 7), { code: "\\frac{□}{2}", from: 0, to: 11 });
+  // A matrix as a whole.
+  const m = "A = \\begin{pmatrix} 1 \\end{pmatrix}";
+  assert.equal(removePiece(m, 4, m.length).code, "A =");
 });

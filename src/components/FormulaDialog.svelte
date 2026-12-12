@@ -6,6 +6,7 @@
   // LaTeX file it edits that formula; in a Typst file the result is written
   // in Typst.
   import { onMount, tick } from "svelte";
+  import { closeHoverTooltips } from "@codemirror/view";
   import Search from "@lucide/svelte/icons/search";
   import Star from "@lucide/svelte/icons/star";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
@@ -19,7 +20,7 @@
   import { BLOCKS, CATEGORIES, type Block, type Category } from "../lib/math/catalog";
   import {
     SLOT, searchBlocks, insertBlock, nextSlot, slots, previewSource, activeSlot, formulaText, suggestLabel,
-    previewSourceMapped, editableInner, splitLines, alignAtEquals,
+    previewSourceMapped, editableInner, splitLines, alignAtEquals, enclosingPiece, removePiece,
   } from "../lib/math/formula";
   import { latexToTypst, typstFormulaText, numbersEquations } from "../lib/math/typst";
   import { macroBlocks, katexMacros } from "../lib/math/macros";
@@ -149,6 +150,8 @@
   const codeOf = (b: Block) => (typst ? latexToTypst(b.latex).text : b.latex);
 
   onMount(() => {
+    // The formula preview of the editor (hover) would stay on top of the builder.
+    view?.dispatch({ effects: closeHoverTooltips });
     if (!math) loadMath().then((m) => (math = m));
     const onSel = () => {
       if (document.activeElement !== codeInput || !codeInput) return;
@@ -178,6 +181,7 @@
 
   function add(b: Block) {
     error = "";
+    snapshot();
     const filling = activeSlot(code, from, to) != null;
     const e = insertBlock(code, from, to, b.latex);
     firstName ??= b.name;
@@ -191,6 +195,37 @@
     // highlighted. Without one, the focus stays put, e.g. in the search for the next block.
     if (next != null) select(next, next + 1, true);
     else select(e.from, e.to, e.to > e.from);
+  }
+
+  // ---- Undo: the field's own undo doesn't know about blocks added or parts removed.
+  type Snap = { code: string; from: number; to: number };
+  let history: Snap[] = [];
+  let future: Snap[] = [];
+  let lastTyped = 0;
+  /** Remembers the formula as it is now, before it changes. */
+  function snapshot() {
+    if (history.at(-1)?.code !== code) history.push({ code, from, to });
+    if (history.length > 200) history.shift();
+    future = [];
+  }
+  function undo() {
+    const s = history.pop();
+    if (!s) return;
+    future.push({ code, from, to });
+    code = s.code;
+    select(s.from, s.to, true);
+  }
+  function redo() {
+    const s = future.pop();
+    if (!s) return;
+    history.push({ code, from, to });
+    code = s.code;
+    select(s.from, s.to, true);
+  }
+  /** Typing: one undo step per burst of typing. */
+  function beforeTyping() {
+    if (Date.now() - lastTyped > 800) snapshot();
+    lastTyped = Date.now();
   }
 
   /** Back to the search for the next block, from anywhere in the builder. */
@@ -229,7 +264,56 @@
     else items[Math.min(n, items.length - 1)].focus();
   }
 
+  /** What is selected in the code, shortened for the bar above the preview. */
+  const selection = $derived.by(() => {
+    if (to <= from) return null;
+    const t = code.slice(from, to).replace(/\s+/g, " ").trim();
+    return t.length > 40 ? t.slice(0, 38) + "…" : t;
+  });
+
+  /** Selects the part around the selection: a fraction's numerator → the fraction → … */
+  function larger() {
+    const p = enclosingPiece(code, from, to);
+    if (p) select(p.from, p.to, true);
+    else select(0, code.length, true);
+  }
+
+  /** Removes the selected part: an argument becomes an empty box, a block goes. */
+  function remove() {
+    snapshot();
+    const r = removePiece(code, from, to);
+    code = r.code;
+    select(r.from, r.to, true);
+  }
+
   function codeKey(e: KeyboardEvent) {
+    // Delete on a selected part: the same as the Remove button (a fraction's part
+    // becomes an empty box instead of leaving \frac{}{2}).
+    const del = (e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.altKey && !e.metaKey;
+    if (del && to > from) {
+      const r = removePiece(code, from, to);
+      snapshot();
+      lastTyped = Date.now();
+      if (r.code !== code.slice(0, from) + code.slice(to)) {
+        e.preventDefault();
+        code = r.code;
+        select(r.from, r.to);
+      }
+      return;
+    }
+    // A brace would go and break the formula: select the part it belongs to
+    // instead, so the next press removes all of it and nothing is left half.
+    if (del) {
+      const at = e.key === "Backspace" ? from - 1 : from;
+      if (code[at] === "{" || code[at] === "}") {
+        const p = enclosingPiece(code, at, at + 1);
+        if (p) {
+          e.preventDefault();
+          select(p.from, p.to);
+        }
+      }
+      return;
+    }
     if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey) return;
     const at = e.shiftKey ? nextSlot(code, from, true) : nextSlot(code, from === to ? to : from + 1);
     // No empty place left that way: Tab leaves the field as usual.
@@ -241,6 +325,8 @@
 
   /** Within this many pixels of an empty box, a click counts as one on the box. */
   const NEAR = 24;
+  /** … and within this many of a filled part, on one. */
+  const NEAR_PIECE = 12;
 
   /** What a click at (x, y) in the preview means: an empty box, or a filled piece. */
   function target(root: HTMLElement, x: number, y: number): HTMLElement | null {
@@ -258,6 +344,17 @@
       }
     }
     if (piece) return piece;
+    // Beside a part (small ones are easy to miss): the nearest part, the smallest of equals.
+    let near: HTMLElement | null = null;
+    let nearDist = NEAR_PIECE;
+    for (const el of root.querySelectorAll<HTMLElement>("[data-kxf]")) {
+      const r = el.getBoundingClientRect();
+      const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+      if (d < nearDist || (d === nearDist && near && r.width * r.height < near.getBoundingClientRect().width * near.getBoundingClientRect().height)) {
+        nearDist = d;
+        near = el;
+      }
+    }
     let best: HTMLElement | null = null;
     let dist = NEAR;
     for (const box of root.querySelectorAll<HTMLElement>(".kx-slot")) {
@@ -265,7 +362,7 @@
       const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
       if (d <= dist) { dist = d; best = box; }
     }
-    return best;
+    return best ?? near;
   }
 
   // ---- Zoom and pan: wheel or pinch zooms around the pointer, dragging moves the formula.
@@ -404,6 +501,7 @@
 
   /** Leave the formula at the cursor as it is and build a new piece to go into it. */
   function newPiece() {
+    snapshot();
     editing = false;
     code = "";
     select(0, 0);
@@ -465,6 +563,12 @@
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       insert();
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.target !== searchInput && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
+      // The builder's own undo (the search field keeps its usual one).
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key.toLowerCase() === "y" || e.shiftKey) redo();
+      else undo();
     } else if (e.key.toLowerCase() === "f" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
       // Not the editor's find: the builder is in front.
       e.preventDefault();
@@ -525,7 +629,20 @@
       {#if editing}
         <p class="note">Editing the formula on line {editLine}. <button type="button" class="link" onclick={newPiece}>Insert a new piece at the cursor instead</button></p>
       {/if}
-      <div class="label-row"><span class="section-label">Your formula</span>{#if empty}<span class="muted small">{empty} empty {empty === 1 ? "box" : "boxes"} · Tab goes to the next</span>{/if}</div>
+      <div class="label-row">
+        <span class="section-label">Your formula</span>
+        {#if selection}
+          <!-- Buttons that keep the code's selection: mousedown doesn't take the focus. -->
+          <span class="pick">
+            <span class="muted small">Selected</span>
+            <code class="pick-code" title={code.slice(from, to)}>{selection}</code>
+            <button type="button" class="btn small ghost" onmousedown={(e) => e.preventDefault()} onclick={larger} title="Select the part around it">Larger</button>
+            <button type="button" class="btn small ghost" onmousedown={(e) => e.preventDefault()} onclick={remove} title="Remove it (Delete). A part of a block becomes an empty box.">Remove</button>
+          </span>
+        {:else if empty}
+          <span class="muted small">{empty} empty {empty === 1 ? "box" : "boxes"} · Tab goes to the next</span>
+        {/if}
+      </div>
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -569,6 +686,7 @@
           bind:this={codeInput}
           bind:value={code}
           onkeydown={codeKey}
+          onbeforeinput={beforeTyping}
           rows="3"
           spellcheck="false"
           autocomplete="off"
@@ -789,11 +907,34 @@
     color: var(--text-muted);
     font-size: var(--text-sm);
   }
+  .label-row .section-label {
+    white-space: nowrap;
+  }
   .label-row {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-2);
+    min-height: 26px;
+  }
+  .pick {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .pick .btn {
+    height: 24px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-xs);
+  }
+  .pick-code {
+    min-width: 0;
+    max-width: 16em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
   }
   .small {
     font-size: var(--text-xs);
@@ -805,7 +946,9 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 110px;
+    /* Takes the room the column has left, so the formula is shown large. */
+    flex: 1 1 180px;
+    min-height: 170px;
     padding: var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius);
