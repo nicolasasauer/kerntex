@@ -20,7 +20,7 @@
   import { BLOCKS, CATEGORIES, type Block, type Category } from "../lib/math/catalog";
   import {
     SLOT, searchBlocks, insertBlock, nextSlot, slots, previewSource, activeSlot, formulaText, suggestLabel,
-    previewSourceMapped, editableInner, splitLines, alignAtEquals, enclosingPiece, removePiece,
+    previewSourceMapped, editableInner, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint,
   } from "../lib/math/formula";
   import { latexToTypst, typstFormulaText, numbersEquations } from "../lib/math/typst";
   import { macroBlocks, katexMacros } from "../lib/math/macros";
@@ -226,6 +226,85 @@
   function beforeTyping() {
     if (Date.now() - lastTyped > 800) snapshot();
     lastTyped = Date.now();
+  }
+
+  // ---- Drag a block from the list onto the formula: onto an empty box (fills it), onto a
+  // part (the block goes around it, e.g. a root around b^2-4ac), or anywhere else (at the end).
+  // Pointer events, not HTML drag and drop: on Windows the app window takes the drops (files).
+  /** Mouse and pen; on touch a drag would fight with scrolling the list, so blocks are tapped. */
+  const canDrag = typeof matchMedia !== "undefined" && matchMedia("(pointer: fine)").matches;
+  let drag: { b: Block; x: number; y: number; ghost: HTMLElement | null } | null = null;
+  /** A drag just ended on the tile it started from: its click adds nothing. */
+  let dropped = false;
+
+  function dragStart(e: PointerEvent, b: Block) {
+    if (e.pointerType === "touch" || e.button !== 0) return;
+    drag = { b, x: e.clientX, y: e.clientY, ghost: null };
+  }
+
+  function dragMove(e: PointerEvent) {
+    if (!drag) return;
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+      // The block under the pointer while it is dragged (on <body>: the dialog may be transformed).
+      const g = document.createElement("div");
+      g.className = "kx-drag-ghost";
+      g.innerHTML = tile(drag.b);
+      Object.assign(g.style, {
+        position: "fixed", zIndex: "10000", pointerEvents: "none", padding: "6px 10px", fontSize: "18px",
+        background: "var(--surface)", color: "var(--text)", border: "1px solid var(--accent)", borderRadius: "6px",
+        boxShadow: "0 6px 20px rgba(0,0,0,.25)", opacity: "0.95",
+      });
+      document.body.append(g);
+      document.body.style.cursor = "grabbing";
+      drag.ghost = g;
+    }
+    drag.ghost.style.left = `${e.clientX + 12}px`;
+    drag.ghost.style.top = `${e.clientY + 12}px`;
+    const over = overPreview(e.clientX, e.clientY);
+    previewBox?.classList.toggle("drop", over);
+    const t = over && previewBox ? target(previewBox, e.clientX, e.clientY) : null;
+    if (t !== hot) {
+      hot?.classList.remove("kx-hot");
+      t?.classList.add("kx-hot");
+      hot = t;
+    }
+  }
+
+  function dragEnd(e: PointerEvent) {
+    const d = drag;
+    drag = null;
+    if (!d?.ghost) return;
+    d.ghost.remove();
+    document.body.style.cursor = "";
+    previewBox?.classList.remove("drop");
+    previewLeave();
+    dropped = (e.target as HTMLElement).closest?.(".tile") != null;
+    if (!overPreview(e.clientX, e.clientY) || !previewBox) return;
+    const t = code.trim() ? target(previewBox, e.clientX, e.clientY) : null;
+    if (t?.classList.contains("kx-slot")) {
+      const at = slots(code)[[...previewBox.querySelectorAll(".kx-slot")].indexOf(t)];
+      if (at != null) { from = at; to = at + 1; }
+    } else if (t) {
+      from = Number(t.dataset.kxf);
+      to = Number(t.dataset.kxt);
+    } else {
+      from = to = code.length;
+    }
+    add(d.b);
+  }
+
+  function overPreview(x: number, y: number): boolean {
+    const r = previewBox?.getBoundingClientRect();
+    return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+
+  function tileClick(b: Block) {
+    if (dropped) {
+      dropped = false;
+      return;
+    }
+    add(b);
   }
 
   /** Back to the search for the next block, from anywhere in the builder. */
@@ -578,6 +657,8 @@
   }
 </script>
 
+<svelte:window onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} />
+
 <Modal title={editing ? "Edit formula" : "Insert formula"} width={940} onClose={() => (ui.formula = false)}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="body" onkeydown={keydown}>
@@ -607,10 +688,18 @@
       <div class="grid" bind:this={grid} onkeydown={gridKey}>
         {#each shown as b (b.id)}
           {@const fav = settings.formulaFavorites.includes(b.id)}
+          {@const hint = matchHint(query, b)}
           <div class="tile-wrap">
-            <button type="button" class="tile" title="{b.name} — {codeOf(b)}" onclick={() => add(b)}>
+            <button
+              type="button"
+              class="tile"
+              title="{b.name} — {codeOf(b)}{canDrag ? ' · drag it onto a box or a part of your formula' : ''}"
+              onclick={() => tileClick(b)}
+              onpointerdown={(e) => dragStart(e, b)}
+            >
               <span class="tile-math" aria-hidden="true">{@html tile(b)}</span>
-              <span class="tile-name">{b.name}</span>
+              <span class="tile-name">{#each hint.name as p, i (i)}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
+              {#if hint.via.length}<span class="tile-via">“{hint.via.join("”, “")}”</span>{/if}
               <code class="tile-cmd" aria-hidden="true">{codeOf(b)}</code>
             </button>
             <button type="button" class="star" class:on={fav} aria-pressed={fav} aria-label="{fav ? 'Remove from' : 'Add to'} favorites: {b.name}" title={fav ? "Remove from favorites" : "Add to favorites"} onclick={() => toggleFavorite(b.id)}>
@@ -819,15 +908,17 @@
     height: 100%;
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 2px;
     min-width: 0;
-    padding: var(--space-1_5) var(--space-2);
+    padding: var(--space-2) var(--space-2) var(--space-1_5);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--surface);
     color: var(--text);
-    text-align: left;
+    text-align: center;
     cursor: pointer;
+    user-select: none;
     transition: border-color var(--dur-fast) var(--ease);
   }
   .tile:hover,
@@ -881,20 +972,44 @@
     cursor: pointer;
   }
   .tile-math {
-    min-height: 30px;
+    /* The formula is what one looks for: large, in the middle. */
+    width: 100%;
+    min-height: 48px;
     display: flex;
     align-items: center;
-    font-size: 15px;
+    justify-content: center;
+    margin-bottom: 2px;
+    border-radius: var(--radius-sm);
+    background: var(--editor-bg, var(--surface-2));
+    font-size: 19px;
     overflow: hidden;
     white-space: nowrap;
   }
   .tile-name {
+    max-width: 100%;
     font-size: var(--text-xs);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tile-name mark {
+    padding: 0 1px;
+    border-radius: 2px;
+    background: var(--accent-soft);
+    color: inherit;
+    font-weight: 600;
+  }
+  .tile-via {
+    max-width: 100%;
+    font-size: 10.5px;
+    color: var(--accent);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .tile-cmd {
+    max-width: 100%;
     font-family: var(--font-mono);
     font-size: 10.5px;
     color: var(--text-muted);
@@ -997,12 +1112,23 @@
   .preview :global(.katex-display) {
     margin: 0;
   }
-  .grid :global(.kx-slot),
+  .grid :global(.kx-slot) {
+    /* Quiet places to fill: in a tile they only show the shape. */
+    display: inline-block;
+    border-radius: 2px;
+    outline: 1px solid color-mix(in srgb, var(--text) 40%, transparent);
+    outline-offset: -1.5px;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
   .preview :global(.kx-slot) {
     display: inline-block;
     outline: 1.5px dashed var(--text-faint, var(--text-muted));
     outline-offset: -1px;
     border-radius: 2px;
+  }
+  .preview:global(.drop) {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   .preview :global(.kx-slot) {
     cursor: pointer;

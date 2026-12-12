@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { BLOCKS } from "../src/lib/math/catalog.ts";
 import { latexToTypst, typstFormulaText, fillSlots, numbersEquations, setRulePos } from "../src/lib/math/typst.ts";
 import { parseMacros, katexMacros, macroBlocks } from "../src/lib/math/macros.ts";
-import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece } from "../src/lib/math/formula.ts";
+import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint } from "../src/lib/math/formula.ts";
 import { typstMathRanges } from "../src/lib/latex/mathRanges.ts";
 
 const ty = (s) => latexToTypst(s).text;
@@ -191,4 +191,13 @@ test("pieces: removing an argument leaves a box, a block goes", () => {
   // A matrix as a whole.
   const m = "A = \\begin{pmatrix} 1 \\end{pmatrix}";
   assert.equal(removePiece(m, 4, m.length).code, "A =");
+});
+
+test("search hints: marked name, and the everyday word that matched", () => {
+  const frac = BLOCKS.find((b) => b.id === "frac");
+  assert.deepEqual(matchHint("frac", frac).name, [{ text: "Frac", hit: true }, { text: "tion", hit: false }]);
+  const viaDe = matchHint("Bruch", frac);
+  assert.deepEqual(viaDe.name, [{ text: "Fraction", hit: false }]);
+  assert.ok(viaDe.via.some((k) => /^bruch/i.test(k)), JSON.stringify(viaDe.via));
+  assert.deepEqual(matchHint("", frac), { name: [{ text: "Fraction", hit: false }], via: [] });
 });

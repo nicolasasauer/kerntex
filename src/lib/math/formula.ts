@@ -59,6 +59,40 @@ export function searchBlocks(query: string, blocks: Block[]): Block[] {
   return scored.sort((a, b) => b[1] - a[1]).map(([b]) => b);
 }
 
+/**
+ * Why a block was found, for its tile: the name split into pieces with the
+ * searched words marked, and the everyday words (keywords) that matched where
+ * the name didn't (searching “Bruch” finds “Fraction” via “Bruch”).
+ */
+export function matchHint(query: string, b: Block): { name: { text: string; hit: boolean }[]; via: string[] } {
+  const q = words(query).map((w) => w.replace(/^\\/, "")).filter(Boolean);
+  const lower = b.name.toLowerCase();
+  const marks: [number, number][] = [];
+  const via: string[] = [];
+  const keywords = b.keywords.split(/[\s,;/]+/).filter(Boolean);
+  for (const w of q) {
+    // The name, at the start of one of its words (case and accents as typed don't matter).
+    let at = -1;
+    for (let i = lower.indexOf(w); i >= 0; i = lower.indexOf(w, i + 1)) {
+      if (i === 0 || !/[a-z0-9]/i.test(lower[i - 1])) { at = i; break; }
+    }
+    if (at >= 0) { marks.push([at, at + w.length]); continue; }
+    const k = keywords.find((k) => fold(k).startsWith(w)) ?? (w.length >= 3 ? keywords.find((k) => fold(k).includes(w)) : undefined);
+    if (k && !via.includes(k)) via.push(k);
+  }
+  marks.sort((x, y) => x[0] - y[0]);
+  const name: { text: string; hit: boolean }[] = [];
+  let pos = 0;
+  for (const [a, z] of marks) {
+    if (a < pos) continue;
+    if (a > pos) name.push({ text: b.name.slice(pos, a), hit: false });
+    name.push({ text: b.name.slice(a, z), hit: true });
+    pos = z;
+  }
+  if (pos < b.name.length) name.push({ text: b.name.slice(pos), hit: false });
+  return { name, via };
+}
+
 // ---------- Empty places ----------
 
 /** Offsets of every □ in the formula. */
