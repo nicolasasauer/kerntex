@@ -18,6 +18,7 @@ import { typst } from "./typst-mode";
 import { searchCitations } from "./citeSearch";
 import { findMissingPackages, usepackageInsertPos, PACKAGE_INFO } from "./packages";
 import type { Diagnostic, ProjectRefs, ZoteroFound } from "../types";
+import { mathHover } from "./mathHover";
 import { spellChecking, recheckSpelling, spellMenuAtCursor, type SpellHost } from "./spell";
 
 export interface EditorHost extends SpellHost {
@@ -418,7 +419,8 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
       icons: false, activateOnTyping: true, defaultKeymap: false,
     }),
     acceptC.of(completionKeys(opts.completionAccept)),
-    latexLinter(host, () => current), lintGutter(), packageHover, syncClick(host, () => current),
+    latexLinter(host, () => current), lintGutter(), packageHover,
+    /\.(tex|ltx)$/i.test(path) ? mathHover() : [], syncClick(host, () => current),
     /\.(tex|ltx)$/i.test(path) ? spellChecking(host, () => current) : [],
     wrapC.of(opts.wrap ? EditorView.lineWrapping : []),
     fontC.of(fontTheme(opts.fontSize)),
