@@ -102,7 +102,8 @@ pub fn magic_comment(text: &str, key: &str) -> Option<String> {
             break; // magic comments must come before any code
         };
         let rest = rest.trim_start();
-        if rest.len() < 4 || !rest[..4].eq_ignore_ascii_case("!tex") {
+        // `get`: byte 4 may lie inside a character (“% Anhänge”).
+        if !rest.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("!tex")) {
             continue;
         }
         let rest = rest[4..].trim_start();
@@ -215,5 +216,14 @@ mod tests {
     #[test]
     fn magic_comment_after_a_bom() {
         assert_eq!(magic_comment("\u{feff}% !TEX root = main.tex\n", "root").as_deref(), Some("main.tex"));
+    }
+
+    #[test]
+    fn comments_with_umlauts_are_just_comments() {
+        // Byte 4 of each comment lies inside a character.
+        for first in ["% Anhänge", "% Zusätzliche Pakete", "%  ─── Präambel ───", "% 中文注释", "%äöü"] {
+            let text = format!("{first}\n% !TEX program = xelatex\n\\documentclass{{article}}\n");
+            assert_eq!(magic_comment(&text, "program").as_deref(), Some("xelatex"), "{first}");
+        }
     }
 }

@@ -37,6 +37,12 @@ pub fn import_zip(zip_path: &Path, dest_parent: &Path) -> Result<PathBuf> {
     Ok(dest)
 }
 
+/// A `.git` folder in a ZIP isn't the user's own repository: its `config` and
+/// hooks can name programs that Git would run as soon as the Git panel opens.
+fn is_git_folder(name: &Path) -> bool {
+    name.components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git"))
+}
+
 fn is_mac_metadata(name: &Path) -> bool {
     name.components().any(|c| c.as_os_str() == "__MACOSX") || name.file_name().is_some_and(|n| n == ".DS_Store")
 }
@@ -46,7 +52,7 @@ fn extract(archive: &mut zip::ZipArchive<File>, zip_path: &Path, dest: &Path, st
         let mut entry = archive.by_index(i).map_err(|e| zip_err("read", zip_path, e))?;
         // `enclosed_name` rejects absolute paths and `..` (zip-slip protection).
         let Some(name) = entry.enclosed_name() else { continue };
-        if is_mac_metadata(&name) {
+        if is_mac_metadata(&name) || is_git_folder(&name) {
             continue;
         }
         let rel = match strip {
@@ -192,6 +198,26 @@ mod tests {
         fs::write(&bad, broken).unwrap();
         assert!(import_zip(&bad, &base).is_err());
         assert!(!base.join("bad").exists());
+        fs::remove_dir_all(base).ok();
+    }
+
+    /// A repository inside a ZIP could run programs through its config and hooks.
+    #[test]
+    fn git_folders_in_a_zip_are_not_imported() {
+        let base = std::env::temp_dir().join(format!("kerntex-zip-git-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let z = base.join("paper.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&z).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        for name in ["proj/main.tex", "proj/.git/config", "proj/.git/hooks/post-checkout", "proj/sub/.GIT/config", "proj/.gitignore"] {
+            zip.start_file(name, opts).unwrap();
+            io::Write::write_all(&mut zip, b"x").unwrap();
+        }
+        zip.finish().unwrap();
+        let dest = import_zip(&z, &base).unwrap();
+        assert!(dest.join("main.tex").is_file() && dest.join(".gitignore").is_file());
+        assert!(!dest.join(".git").exists() && !dest.join("sub/.GIT").exists());
         fs::remove_dir_all(base).ok();
     }
 

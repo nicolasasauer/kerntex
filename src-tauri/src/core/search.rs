@@ -331,6 +331,34 @@ pub struct MatchAt {
     pub column: usize,
 }
 
+/// A regex replacement as the regex crate wants it. As typed, `$1mm` would
+/// mean a group named “1mm” and `$n$` one named “n”, both empty: text would
+/// vanish from every file. Here `$1` is always group 1, `${name}` a named
+/// group and `$$` a dollar sign; any other `$` (LaTeX math) stays as it is.
+fn group_template(replacement: &str) -> String {
+    let mut out = String::with_capacity(replacement.len() + 8);
+    let mut rest = replacement;
+    while let Some(i) = rest.find('$') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 {
+            out.push_str("${");
+            out.push_str(&after[..digits]);
+            out.push('}');
+            rest = &after[digits..];
+        } else if let Some(end) = after.strip_prefix('{').and_then(|a| a.find('}')) {
+            out.push_str(&rest[i..i + end + 3]);
+            rest = &after[end + 2..];
+        } else {
+            out.push_str("$$");
+            rest = after.strip_prefix('$').unwrap_or(after);
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `text` with the matches replaced (all, or only those starting at `only`).
 /// In regex mode `$1` / `${name}` in `replacement` insert groups.
 /// Fails if one of `only` isn't a match any more (the text changed since the search).
@@ -342,6 +370,7 @@ pub fn replace_text(m: &Matcher, text: &str, replacement: &str, only: Option<&[M
     let mut count = 0;
     let mut found: HashSet<MatchAt> = HashSet::new();
     let replacement = to_lf(replacement);
+    let template = if m.literal { String::new() } else { group_template(&replacement) };
     for caps in m.re.captures_iter(text) {
         let whole = caps.get(0).expect("group 0 always matches");
         if whole.is_empty() {
@@ -359,7 +388,7 @@ pub fn replace_text(m: &Matcher, text: &str, replacement: &str, only: Option<&[M
         if m.literal {
             out.push_str(NoExpand(&replacement).0);
         } else {
-            caps.expand(&replacement, &mut out);
+            caps.expand(&template, &mut out);
         }
         last = whole.end();
         count += 1;
@@ -560,6 +589,17 @@ mod tests {
         assert!(replace_text(&m, "fig Fig fig", "img", Some(&stale)).is_err());
         let m = Matcher::new(&SearchQuery { regex: true, case_sensitive: true, ..q(r"\\ref\{(\w+)\}") }).unwrap();
         assert_eq!(replace_text(&m, "see \\ref{intro}.", r"\cref{$1}", None).unwrap().0, "see \\cref{intro}.");
+    }
+
+    #[test]
+    fn regex_replacements_keep_text_after_a_dollar_sign() {
+        let m = Matcher::new(&SearchQuery { regex: true, ..q(r"(\d+)cm") }).unwrap();
+        // A group followed by letters is still that group ...
+        assert_eq!(replace_text(&m, "5cm und 12cm", "$1mm", None).unwrap().0, "5mm und 12mm");
+        // ... and LaTeX's dollar signs stay.
+        assert_eq!(replace_text(&m, "5cm", "$n$ = ${1} mm, $$5", None).unwrap().0, "$n$ = 5 mm, $5");
+        assert_eq!(replace_text(&m, "5cm", "a$", None).unwrap().0, "a$");
+        assert_eq!(replace_text(&m, "5cm", "${unclosed", None).unwrap().0, "${unclosed");
     }
 
     #[test]

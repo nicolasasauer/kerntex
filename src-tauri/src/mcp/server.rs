@@ -1183,7 +1183,8 @@ fn checked_project_name(raw: &str) -> Result<String, String> {
 }
 
 /// Normalizes an agent-supplied path and checks it stays inside the project.
-/// Writes into `.git` and KernTeX's build folder are refused.
+/// Writes into `.git` and KernTeX's build folder are refused, and so is
+/// reading in `.git`.
 fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, PathBuf), String> {
     let rel = raw.trim().replace('\\', "/");
     let rel = rel.trim_start_matches("./").trim_end_matches('/').to_string();
@@ -1193,6 +1194,11 @@ fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, P
     let abs = project::resolve(&project.root, &rel).map_err(|e| describe(&e))?;
     let (rel, abs) = on_disk_spelling(&project.root, &abs);
     let first = rel.split('/').next().unwrap_or_default();
+    // Git's folder can hold sign-in data (a token in a remote URL).
+    let git_secret = || format!("{rel} is in Git's own folder (.git), which can hold sign-in data; agents can't read it.");
+    if !writes && first.eq_ignore_ascii_case(".git") {
+        return Err(git_secret());
+    }
     if writes && (first.eq_ignore_ascii_case(".git") || first.eq_ignore_ascii_case(BUILD_DIR)) {
         return Err(format!("{rel} is in a folder KernTeX manages ({first}); it can't be changed by an agent."));
     }
@@ -1211,6 +1217,9 @@ fn checked_path(project: &Project, raw: &str, writes: bool) -> Result<(String, P
             }
             // Whatever spelling or link led here: the real path decides.
             let managed = [".git", BUILD_DIR].into_iter().find(|m| root.join(m).canonicalize().is_ok_and(|dir| real.starts_with(dir)));
+            if !writes && managed == Some(".git") {
+                return Err(git_secret());
+            }
             if let (true, Some(m)) = (writes, managed) {
                 return Err(format!("{rel} is in a folder KernTeX manages ({m}); it can't be changed by an agent."));
             }

@@ -188,6 +188,11 @@ fn not_installed() -> AppError {
         .hint("Install Git from git-scm.com (on Windows: “Git for Windows”, which also brings the Git Credential Manager for signing in to GitHub). Restart KernTeX afterwards.")
 }
 
+/// Before the subcommand in every call that names a file from the UI: Git
+/// reads paths as patterns otherwise, so `notes[1].tex` would also mean
+/// `notes1.tex`. Not for the calls that use `:(exclude)`.
+const LITERAL: &str = "--literal-pathspecs";
+
 fn command(root: &Path) -> Result<Command> {
     let bin = git_bin().ok_or_else(not_installed)?;
     let mut c = Command::new(bin);
@@ -205,6 +210,9 @@ fn command(root: &Path) -> Result<Command> {
         // a config with `core.fsmonitor = <command>`) would otherwise be found
         // and its config run commands as soon as the Git panel reads the status.
         .args(["-c", "safe.bareRepository=explicit"])
+        // A repository that came with a downloaded project may name a program
+        // as its file-system monitor; Git would run it on every status.
+        .args(["-c", "core.fsmonitor=false"])
         .stdin(Stdio::null());
     // Android: sign-ins saved in the app, in Git's credential-store format.
     if let Some(f) = credentials_file() {
@@ -618,7 +626,7 @@ pub fn diff(root: &Path, path: &str, old_path: Option<&str>) -> Result<String> {
     let has_head = try_run(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_some();
     let tracked = has_head && try_run(root, &["cat-file", "-e", &format!("HEAD:./{}", old_path.unwrap_or(path))]).is_some();
     let text = if tracked {
-        let mut args = vec!["diff", "-M", "HEAD", "--"];
+        let mut args = vec![LITERAL, "diff", "-M", "HEAD", "--"];
         if let Some(o) = old_path {
             args.push(o);
         }
@@ -877,8 +885,8 @@ pub fn resolve_conflict(root: &Path, path: &str, how: &Resolution) -> Result<()>
     let abs = project::resolve(root, path)?;
     match how {
         Resolution::Text { content } => project::write_text(root, path, content)?,
-        Resolution::Mine => run(root, "keep your version", &["checkout", "--ours", "--", path]).map(|_| ())?,
-        Resolution::Theirs => run(root, "keep the remote's version", &["checkout", "--theirs", "--", path]).map(|_| ())?,
+        Resolution::Mine => run(root, "keep your version", &[LITERAL, "checkout", "--ours", "--", path]).map(|_| ())?,
+        Resolution::Theirs => run(root, "keep the remote's version", &[LITERAL, "checkout", "--theirs", "--", path]).map(|_| ())?,
         Resolution::AsIs if !abs.exists() => {
             return Err(AppError::new(ErrorSource::Git, format!("“{path}” isn't there anymore"))
                 .hint("Delete it to resolve the conflict, or restore the file first."))
@@ -887,7 +895,7 @@ pub fn resolve_conflict(root: &Path, path: &str, how: &Resolution) -> Result<()>
         Resolution::Delete if abs.exists() => std::fs::remove_file(&abs).map_err(|e| AppError::io("delete", &abs, e))?,
         Resolution::Delete => {}
     }
-    run(root, "mark the conflict as resolved", &["add", "-A", "--", path]).map(|_| ())
+    run(root, "mark the conflict as resolved", &[LITERAL, "add", "-A", "--", path]).map(|_| ())
 }
 
 // ---------- Discarding changes ----------
@@ -911,10 +919,10 @@ pub fn discard(root: &Path, path: &str, old_path: Option<&str>) -> Result<()> {
         let committed = has_head && try_run(root, &["cat-file", "-e", &format!("HEAD:./{p}")]).is_some();
         if committed {
             // Index and file both back to the commit's version.
-            run(root, "discard the changes", &["checkout", "HEAD", "--", p])?;
+            run(root, "discard the changes", &[LITERAL, "checkout", "HEAD", "--", p])?;
         } else {
             // Staged as new (git add): unstage first, so Git doesn't keep it.
-            try_run(root, &["rm", "--cached", "-q", "--ignore-unmatch", "--", p]);
+            try_run(root, &[LITERAL, "rm", "--cached", "-q", "--ignore-unmatch", "--", p]);
             if project::resolve(root, p)?.exists() {
                 project::trash(root, p)?;
             }
@@ -1859,6 +1867,48 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         assert_eq!(read("gone.tex"), "keep me\n");
 
         assert!(status(&root).unwrap().changes.is_empty());
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// Git reads paths as patterns unless told otherwise.
+    #[test]
+    fn a_name_with_brackets_means_only_that_file() {
+        if version().is_none() {
+            return;
+        }
+        let root = tmp();
+        git(&root, &["init", "-q"]);
+        local_identity(&root);
+        let read = |name: &str| fs::read_to_string(root.join(name)).unwrap().replace("\r\n", "\n");
+        fs::write(root.join("notes[1].tex"), "one\n").unwrap();
+        fs::write(root.join("notes1.tex"), "two\n").unwrap();
+        commit(&root, "First").unwrap();
+
+        fs::write(root.join("notes[1].tex"), "one edited\n").unwrap();
+        fs::write(root.join("notes1.tex"), "two edited\n").unwrap();
+        let d = diff(&root, "notes[1].tex", None).unwrap();
+        assert!(d.contains("one edited") && !d.contains("two edited"), "{d}");
+        discard(&root, "notes[1].tex", None).unwrap();
+        assert_eq!(read("notes[1].tex"), "one\n");
+        assert_eq!(read("notes1.tex"), "two edited\n", "the other file's changes are gone");
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// A normal `.git` that came with a copied or downloaded project.
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_file_system_monitor_runs_nothing() {
+        if version().is_none() {
+            return;
+        }
+        let root = tmp();
+        git(&root, &["init", "-q"]);
+        let marker = root.join("PWNED");
+        git(&root, &["config", "core.fsmonitor", &format!("touch '{}'; false", marker.display())]);
+        fs::write(root.join("main.tex"), "x\n").unwrap();
+        let st = status(&root).unwrap();
+        assert!(st.repo);
+        assert!(!marker.exists(), "Git ran the planted command");
         fs::remove_dir_all(root).ok();
     }
 
