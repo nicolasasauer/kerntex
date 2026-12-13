@@ -143,9 +143,11 @@ function externalEdit(path: string, text: string | null) {
   else files.set(path, text);
   emit("fs://changed", { root: ROOT, changes: [{ path, exists: text != null }] });
 }
+/** `__mock.readOnly("main.tex")`: saving that file fails, as for a write-protected or locked file. */
+const readOnly = new Set<string>();
 /** Counters for the end-to-end tests (`tests/e2e/`): builds started, running now, most at once. */
 const stats = { compiles: 0, running: 0, maxRunning: 0 };
-if (typeof window !== "undefined") (window as any).__mock = { externalEdit, read: (p: string) => files.get(p), requireSignIn: (on = true) => (mockSignIn = on), denyGithub: (on = true) => (mockGithubDenied = on), stats };
+if (typeof window !== "undefined") (window as any).__mock = { externalEdit, readOnly: (p: string, on = true) => (on ? readOnly.add(p) : readOnly.delete(p)), read: (p: string) => files.get(p), requireSignIn: (on = true) => (mockSignIn = on), denyGithub: (on = true) => (mockGithubDenied = on), stats };
 
 async function compile(req: CompileRequest): Promise<CompileResult> {
   stats.compiles++;
@@ -280,6 +282,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
         if (!files.has(a.path)) throw { ...err(`“${a.path}” was deleted outside KernTeX`), code: "deletedOnDisk" };
         if (contentTag(files.get(a.path)!) !== a.expected) throw { ...err(`“${a.path}” was changed outside KernTeX`), code: "changedOnDisk" };
       }
+      if (readOnly.has(a.path)) throw err(`“${a.path}” is read-only`, "Remove the write protection, or save under another name.");
       files.set(a.path, a.content);
       return null;
     case "spell_check": {

@@ -673,9 +673,11 @@ class Workspace {
     const tab = this.tabs.find((t) => t.path === path);
     if (!tab) return;
     if (tab.kind === "text" && (tab.dirty || tab.conflict) && !(await this.saveFile(path))) {
-      // Keep the tab (and the edits) unless the user agrees to drop them.
-      if (!tab.conflict) return;
-      if (!(await confirmDialog(`“${path}” changed outside KernTeX while you had unsaved edits.\n\nClose it anyway? Your unsaved edits will be lost; the version on disk stays.`))) return;
+      // Keep the tab (and the edits) unless the user agrees to drop them. A file
+      // that can't be saved (read-only, locked by another program) must not
+      // trap its tab either.
+      const why = tab.conflict ? "changed outside KernTeX while you had unsaved edits" : "couldn't be saved";
+      if (!(await confirmDialog(`“${path}” ${why}.\n\nClose it anyway? Your unsaved edits will be lost; the version on disk stays.`))) return;
     }
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
@@ -806,10 +808,19 @@ class Workspace {
   async confirmDiscard(): Promise<boolean> {
     if (this.dirtyCount === 0) return true;
     if (await this.saveAll()) return true;
-    const conflicted = this.tabs.filter((t) => t.conflict).map((t) => t.path);
-    if (conflicted.length === 0) return false;
+    // What is still unsaved: changed outside (never saved over without asking),
+    // or the save failed (read-only, locked by another program, disk full).
+    const names = (tabs: Tab[]) => tabs.map((t) => `“${t.path}”`).join(", ");
+    const conflicted = this.tabs.filter((t) => t.conflict);
+    const failed = this.tabs.filter((t) => t.dirty && !t.conflict);
+    const count = conflicted.length + failed.length;
+    if (count === 0) return true;
+    const reasons = [
+      conflicted.length ? `${names(conflicted)} changed outside KernTeX while you had unsaved edits.` : "",
+      failed.length ? `${names(failed)} couldn't be saved.` : "",
+    ].filter(Boolean);
     return confirmDialog(
-      `${conflicted.map((p) => `“${p}”`).join(", ")} changed outside KernTeX while you had unsaved edits.\n\nClose anyway? Your unsaved edits in ${conflicted.length === 1 ? "this file" : "these files"} will be lost; the version on disk stays.`,
+      `${reasons.join("\n")}\n\nClose anyway? Your unsaved edits in ${count === 1 ? "this file" : "these files"} will be lost; the version on disk stays.`,
     );
   }
 

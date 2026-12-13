@@ -165,6 +165,30 @@ describe("workspace (browser mock)", { skip: chromium ? false : "Playwright isn'
     assert.equal(main, "chapters/doc.tex");
   });
 
+  test("a file that can't be saved doesn't trap its tab or the project", async () => {
+    const answer = (yes) => page.once("dialog", (d) => (yes ? d.accept() : d.dismiss()));
+    await page.evaluate(() => {
+      window.__mock.readOnly("main.tex");
+      window.__kerntex.editor.insertAt("main.tex", 0, "% mine\n");
+    });
+    const open = () => page.evaluate(() => window.__kerntex.tabs.some((t) => t.path === "main.tex"));
+    // Asked first; "Cancel" keeps the tab and the edits.
+    answer(false);
+    await page.evaluate(() => window.__kerntex.closeTab("main.tex"));
+    assert.equal(await open(), true);
+    assert.equal(await page.evaluate(() => window.__kerntex.editor.text("main.tex").startsWith("% mine\n")), true);
+    // The same question when leaving the project.
+    answer(false);
+    assert.equal(await page.evaluate(() => window.__kerntex.confirmDiscard()), false);
+    answer(true);
+    assert.equal(await page.evaluate(() => window.__kerntex.confirmDiscard()), true);
+    // "OK" closes the tab; the file on disk is untouched.
+    answer(true);
+    await page.evaluate(() => window.__kerntex.closeTab("main.tex"));
+    assert.equal(await open(), false);
+    assert.equal(await page.evaluate(() => window.__mock.read("main.tex").startsWith("% mine")), false);
+  });
+
   test("a project's latexmkrc runs only after the user allowed it", async () => {
     const run = async (answer) => {
       page.once("dialog", (d) => (answer ? d.accept() : d.dismiss()));

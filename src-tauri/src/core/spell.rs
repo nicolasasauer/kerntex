@@ -648,6 +648,7 @@ fn dictionary_path() -> String {
 /// The words in `.kerntex/dictionary.txt` (empty if there is none).
 pub fn project_words(root: &Path) -> HashSet<String> {
     let Ok(text) = project::read_text(root, &dictionary_path()) else { return HashSet::new() };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()
 }
 
@@ -658,18 +659,39 @@ pub fn add_project_word(root: &Path, word: &str) -> Result<()> {
         return Err(AppError::new(ErrorSource::App, format!("“{word}” can't be added to the dictionary"))
             .hint("Only single words can be added, without spaces."));
     }
-    let mut words: Vec<String> = project_words(root).into_iter().collect();
-    if words.contains(&word) {
+    // Two words added at once (two files checked) must not lose one.
+    static ADDING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = ADDING.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Only a missing file is an empty dictionary. One that can't be read
+    // (saved as Latin-1 by another editor, locked) is left as it is rather
+    // than replaced by the one new word.
+    let abs = project::resolve(root, &dictionary_path())?;
+    let existing = match std::fs::read(&abs) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| {
+            AppError::new(ErrorSource::FileSystem, "The project dictionary isn't saved as UTF-8").hint(format!(
+                "Open {} in the editor it was changed with and save it as UTF-8, then add the word again.",
+                dictionary_path()
+            ))
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => DICTIONARY_HEADER.to_string(),
+        Err(e) => return Err(AppError::io("read", &abs, e)),
+    };
+    let existing = existing.strip_prefix('\u{feff}').unwrap_or(&existing);
+    // The user's own comments stay, above the sorted words.
+    let (comments, mut words): (Vec<&str>, Vec<&str>) =
+        existing.lines().map(str::trim).filter(|l| !l.is_empty()).partition(|l| l.starts_with('#'));
+    if words.contains(&word.as_str()) {
         return Ok(());
     }
-    words.push(word);
+    words.push(&word);
     words.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b)));
-    let text = format!(
-        "# Words the spell checker accepts in this project, one per line.\n# Written by KernTeX (\"Add to project dictionary\"); you can edit it.\n{}\n",
-        words.join("\n")
-    );
+    words.dedup();
+    let text: String = comments.iter().chain(&words).flat_map(|l| [l, "\n"]).collect();
     project::write_text(root, &dictionary_path(), &text)
 }
+
+const DICTIONARY_HEADER: &str = "# Words the spell checker accepts in this project, one per line.\n# Written by KernTeX (\"Add to project dictionary\"); you can edit it.\n";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -786,6 +808,27 @@ Siehe \ref{fig:plot} und \cite[S.~3]{knuth84}, \label{sec:intro}
         assert_eq!(checked(t), ["don't", "Peter’s"]);
         let t = "Fran\\c{c}ois Gr\"o\"se \\\"{u}ber Ende\\\\ Zeile Text\\footnote{Notiz} \"zitiert\" \\textbf{fett}";
         assert_eq!(checked(t), ["Ende", "Zeile", "Text", "Notiz", "zitiert", "fett"]);
+    }
+
+    #[test]
+    fn adding_a_word_keeps_what_is_in_the_dictionary() {
+        let root = std::env::temp_dir().join(format!("kerntex-spell-dict-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join(".kerntex")).unwrap();
+        let file = root.join(".kerntex/dictionary.txt");
+
+        // Edited by hand: a BOM, Windows line endings, the user's own comment.
+        fs::write(&file, "\u{feff}# Fachbegriffe der Arbeit\r\nZeta\r\n\r\nalpha\r\n").unwrap();
+        assert!(project_words(&root).contains("Zeta") && !project_words(&root).iter().any(|w| w.starts_with('\u{feff}')));
+        add_project_word(&root, "Kernteks").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap().replace("\r\n", "\n"), "# Fachbegriffe der Arbeit\nalpha\nKernteks\nZeta\n");
+
+        // Saved as Latin-1 by another editor: refused, and the file stays as it is.
+        let latin1 = b"Gr\xf6\xdfe\nalpha\n";
+        fs::write(&file, latin1).unwrap();
+        assert!(add_project_word(&root, "neu").is_err());
+        assert_eq!(fs::read(&file).unwrap(), latin1);
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

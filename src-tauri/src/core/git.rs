@@ -916,14 +916,24 @@ pub fn discard(root: &Path, path: &str, old_path: Option<&str>) -> Result<()> {
     }
     paths.push(path);
     for p in paths {
-        let committed = has_head && try_run(root, &["cat-file", "-e", &format!("HEAD:./{p}")]).is_some();
+        let abs = project::resolve(root, p)?;
+        // A file in the last commit. A folder of that name there doesn't count:
+        // then `p` is a new file that took the folder's place.
+        let committed = has_head && try_run(root, &["cat-file", "-t", &format!("HEAD:./{p}")]).is_some_and(|t| t.trim() == "blob");
         if committed {
+            // A folder took the file's place: Git would delete what is in it.
+            if abs.is_dir() {
+                project::trash(root, p)?;
+            }
             // Index and file both back to the commit's version.
             run(root, "discard the changes", &[LITERAL, "checkout", "HEAD", "--", p])?;
         } else {
             // Staged as new (git add): unstage first, so Git doesn't keep it.
-            try_run(root, &[LITERAL, "rm", "--cached", "-q", "--ignore-unmatch", "--", p]);
-            if project::resolve(root, p)?.exists() {
+            // `-f`: Git refuses otherwise when the file was edited again after staging.
+            if abs.is_file() || !abs.exists() {
+                run(root, "discard the changes", &[LITERAL, "rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", p])?;
+            }
+            if abs.exists() {
                 project::trash(root, p)?;
             }
         }
@@ -1867,6 +1877,61 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         assert_eq!(read("gone.tex"), "keep me\n");
 
         assert!(status(&root).unwrap().changes.is_empty());
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// New content never goes for good: what Git would delete moves to the trash.
+    #[test]
+    fn discard_keeps_new_files_when_a_file_and_a_folder_swapped_names() {
+        if version().is_none() {
+            return;
+        }
+        let root = tmp();
+        git(&root, &["init", "-q"]);
+        local_identity(&root);
+        fs::write(root.join("a"), "file a\n").unwrap();
+        fs::create_dir_all(root.join("d")).unwrap();
+        fs::write(root.join("d/x.tex"), "x\n").unwrap();
+        commit(&root, "First").unwrap();
+
+        // The file became a folder with new files in it.
+        fs::remove_file(root.join("a")).unwrap();
+        fs::create_dir_all(root.join("a")).unwrap();
+        fs::write(root.join("a/new.tex"), "new\n").unwrap();
+        // Where the trash doesn't work (CI without a desktop) the discard fails,
+        // but then the new file must still be there.
+        match discard(&root, "a", None) {
+            Ok(()) => assert!(root.join("a").is_file(), "the committed file is back"),
+            Err(_) => assert!(root.join("a/new.tex").is_file(), "the new file was deleted for good"),
+        }
+
+        // The folder became a new file: discarding it must not write over it in place.
+        fs::remove_dir_all(root.join("d")).unwrap();
+        fs::write(root.join("d"), "new file d\n").unwrap();
+        match discard(&root, "d", None) {
+            Ok(()) => assert!(!root.join("d").is_file(), "the new file is in the trash"),
+            Err(_) => assert_eq!(fs::read_to_string(root.join("d")).unwrap(), "new file d\n"),
+        }
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// Staged as new and edited again (KernTeX's own `add -A` before a commit that failed).
+    #[test]
+    fn discarding_a_staged_new_file_leaves_no_entry_behind() {
+        if version().is_none() {
+            return;
+        }
+        let root = tmp();
+        git(&root, &["init", "-q"]);
+        local_identity(&root);
+        fs::write(root.join("main.tex"), "x\n").unwrap();
+        commit(&root, "First").unwrap();
+        fs::write(root.join("new.tex"), "one\n").unwrap();
+        git(&root, &["add", "new.tex"]);
+        fs::write(root.join("new.tex"), "two\n").unwrap();
+        if discard(&root, "new.tex", None).is_ok() {
+            assert!(status(&root).unwrap().changes.is_empty(), "{:?}", status(&root).unwrap().changes);
+        }
         fs::remove_dir_all(root).ok();
     }
 
