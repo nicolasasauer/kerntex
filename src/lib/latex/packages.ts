@@ -140,14 +140,16 @@ function stripComments(s: string) {
  * a file with a preamble (the main file); included files would need the main
  * file's preamble, which we pass in as `preambleSource`.
  */
-export function findMissingPackages(doc: string, preambleSource: string = doc): MissingPackage[] {
+export function findMissingPackages(doc: string, preambleSource: string = doc, included = ""): MissingPackage[] {
   const { packages, docClass, preambleEnd } = loadedPackages(preambleSource);
   if (!docClass && preambleSource === doc) return [];
-  const provided = new Set([...packages, ...(CLASS_PROVIDES[docClass ?? ""] ?? [])]);
+  // Packages loaded in files the preamble \input's (macros.tex, a local .sty …) count too.
+  const fromIncluded = included ? [...loadedPackages(included).packages] : [];
+  const provided = new Set([...packages, ...fromIncluded, ...(CLASS_PROVIDES[docClass ?? ""] ?? [])]);
   // biblatex also counts as "bibliography set up" when using plain \bibliography.
   // A BibTeX setup (\bibliography / \bibliographystyle) can't take biblatex.
   const bibtexRe = /\\bibliography(?:style)?\s*\{/;
-  const hasBib = bibtexRe.test(stripComments(preambleSource)) || bibtexRe.test(stripComments(doc));
+  const hasBib = [preambleSource, doc, included].some((t) => bibtexRe.test(stripComments(t)));
   const out: MissingPackage[] = [];
   const seen = new Set<string>();
   const body = preambleSource === doc && preambleEnd >= 0 ? preambleEnd : 0;
@@ -215,4 +217,50 @@ function commandEnd(text: string, start: number): number {
 function lineEndAfter(text: string, pos: number): number {
   const nl = text.indexOf("\n", pos);
   return nl < 0 ? text.length : nl;
+}
+
+/**
+ * Project files a preamble pulls in: `\input` / `\include` / `\subfile`, and
+ * `\usepackage{name}` where `name.sty` is in the project. Paths are relative
+ * to `dir` (the main file's folder, where TeX runs). Only files `exists` knows.
+ */
+export function preambleIncludes(text: string, dir: string, exists: (path: string) => boolean): string[] {
+  const src = stripComments(text);
+  const out: string[] = [];
+  const add = (p: string | null) => {
+    if (p != null && exists(p) && !out.includes(p)) out.push(p);
+  };
+  // `dir/name` normalized; null if it would leave the project (same as joinRel in outline.ts,
+  // copied so this file has no imports and runs in the script tests).
+  const join = (name: string) => {
+    const parts: string[] = [];
+    for (const seg of (dir ? dir + "/" + name : name).split("/")) {
+      if (seg === "" || seg === ".") continue;
+      if (seg !== "..") parts.push(seg);
+      else if (!parts.pop()) return null;
+    }
+    return parts.join("/");
+  };
+  const clean = (raw: string) => raw.trim().replace(/^"(.*)"$/, "$1").replace(/\\/g, "/");
+  for (const m of src.matchAll(/\\(?:input|include|subfile)\s*(?:\{([^{}]+)\}|([^\s{}\\%]+))/g)) {
+    const name = clean(m[1] ?? m[2]);
+    if (!name) continue;
+    if (/\.[a-zA-Z0-9]+$/.test(name)) add(join(name));
+    add(join(name + ".tex"));
+  }
+  for (const m of src.matchAll(/\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)) {
+    for (const name of m[1].split(",").map(clean).filter(Boolean)) add(join(name + ".sty"));
+  }
+  return out;
+}
+
+/** 1-based lines where `\usepackage…{…pkg…}` starts, and whether it has options. */
+export function packageLoads(text: string, pkg: string): { line: number; options: boolean }[] {
+  const src = stripComments(text);
+  const out: { line: number; options: boolean }[] = [];
+  for (const m of src.matchAll(/\\(?:usepackage|RequirePackage)\s*(\[[^\]]*\])?\s*\{([^}]*)\}/g)) {
+    if (!m[2].split(",").some((n) => n.trim() === pkg)) continue;
+    out.push({ line: src.slice(0, m.index ?? 0).split("\n").length, options: !!m[1] && m[1].replace(/[\s\[\]]/g, "") !== "" });
+  }
+  return out;
 }

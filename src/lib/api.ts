@@ -139,6 +139,7 @@ export const api = {
   onProgress: async (cb: (p: Progress) => void) => (await load()).listen("compile://progress", (p) => cb(p as Progress)),
   gitStatus: (root: string) => call<GitStatus>("git_status", { root }),
   gitDiff: (root: string, path: string, oldPath: string | null) => call<string>("git_diff", { root, path, oldPath }),
+  gitDiscard: (root: string, path: string, oldPath: string | null) => call<void>("git_discard", { root, path, oldPath }),
   gitSuggestMessage: (root: string) => call<string>("git_suggest_message", { root }),
   gitInit: (root: string) => call<void>("git_init", { root }),
   gitCommit: (root: string, message: string) => call<CommitInfo>("git_commit", { root, message }),

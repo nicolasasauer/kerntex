@@ -113,7 +113,11 @@
         onZoteroCite: citedFromCompletion,
         getDiagnostics: (path) => ws.diagnostics.filter((d) => d.file === path),
         getPreamble: (path) => ws.preambleFor(path),
-        addPackage: (pkg) => ws.addPackage(pkg),
+        getPreambleIncludes: () => ws.preambleIncludedText(),
+        packageLoads: (pkg) => ws.packageLoadsOf(pkg),
+        openAt: (path, line) => void ws.openFile(path, line),
+        removeLine: (path, line) => void ws.removeLine(path, line),
+        addPackage: (pkg) => ws.addPackage(pkg, { reveal: true }),
         mathMacros: (path) => ws.mathMacros(path),
         editFormula: (view, pos) => {
           view.dispatch({ selection: { anchor: pos } });
