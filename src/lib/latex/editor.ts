@@ -5,6 +5,7 @@ import { EditorState, Compartment, Prec, StateEffect, Transaction, type Extensio
 import {
   EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection,
   dropCursor, rectangularSelection, highlightSpecialChars, hoverTooltip,
+  closeHoverTooltips,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { StreamLanguage, bracketMatching, syntaxHighlighting, HighlightStyle, indentOnInput, foldGutter, foldKeymap } from "@codemirror/language";
@@ -32,6 +33,14 @@ export interface EditorHost extends SpellHost {
   getDiagnostics(path: string): Diagnostic[];
   /** Preamble source for package checks (the main file's text), or null. */
   getPreamble(path: string): string | null;
+  /** Text of the files the main preamble \input's (macros.tex, local .sty …), so packages loaded there count. */
+  getPreambleIncludes?(path: string): string;
+  /** Where the preamble and its included files load `pkg` (for the option-clash error). */
+  packageLoads?(pkg: string): { path: string; line: number; options: boolean }[];
+  /** Shows a line of a project file. */
+  openAt?(path: string, line: number): void;
+  /** Deletes one line of a project file (undoable). */
+  removeLine?(path: string, line: number): void;
   /** The document's own math commands, as KaTeX macros, for the formula preview on hover. */
   mathMacros?(path: string): Record<string, string>;
   /** Opens the formula builder on the formula at `pos` (the button under the preview on hover). */
@@ -295,11 +304,12 @@ function latexLinter(host: EditorHost, getPath: () => string) {
         if (i >= 0) { from = line.from + i; to = from + near[1].split(/\s/)[0].length; }
       }
       if (from === to) to = Math.min(doc.length, from + 1);
-      out.push({ from, to, severity: d.severity, source: d.source, message: d.message + (d.hint ? `\n\n${d.hint}` : "") });
+      out.push({ from, to, severity: d.severity, source: d.source, message: d.message + (d.hint ? `\n\n${d.hint}` : ""), actions: clashActions(host, d.message) });
     }
     if (path.endsWith(".tex")) {
       const preamble = host.getPreamble(path);
-      for (const m of findMissingPackages(text, preamble ?? text)) {
+      const included = host.getPreambleIncludes?.(path) ?? "";
+      for (const m of findMissingPackages(text, preamble ?? text, included)) {
         out.push({
           from: m.from, to: m.to, severity: "warning", source: "KernTeX",
           message: `${m.trigger} needs the “${m.pkg}” package, which isn't loaded.`,
@@ -307,9 +317,18 @@ function latexLinter(host: EditorHost, getPath: () => string) {
             name: `Add \\usepackage{${m.pkg}} to preamble`,
             apply: (v) => {
               if (preamble === null || preamble === text) {
+                // Insert, select the new line and show it; the popup closes.
                 const pos = usepackageInsertPos(v.state.doc.toString());
-                v.dispatch({ changes: { from: pos, insert: `${pos > 0 ? "\n" : ""}\\usepackage{${m.pkg}}${pos > 0 ? "" : "\n"}` } });
+                const line = `\\usepackage{${m.pkg}}`;
+                const start = pos > 0 ? pos + 1 : 0;
+                v.dispatch({
+                  changes: { from: pos, insert: `${pos > 0 ? "\n" : ""}${line}${pos > 0 ? "" : "\n"}` },
+                  selection: { anchor: start, head: start + line.length },
+                  effects: [closeHoverTooltips, EditorView.scrollIntoView(start, { y: "center" })],
+                });
+                v.focus();
               } else {
+                v.dispatch({ effects: closeHoverTooltips });
                 host.addPackage(m.pkg, path);
               }
             },
@@ -319,6 +338,38 @@ function latexLinter(host: EditorHost, getPath: () => string) {
     }
     return out;
   }, { delay: 400, needsRefresh: (u) => u.transactions.some((t) => t.effects.some((e) => e.is(diagnosticsChanged))) });
+}
+
+/**
+ * "Option clash for package X": X is loaded twice with different options.
+ * Offers to show each place that loads it, and to remove a bare
+ * \usepackage{X} when another load has the options (the usual cause: a
+ * second \usepackage added to the main file while macros.tex has the real one).
+ */
+function clashActions(host: EditorHost, message: string): CmDiagnostic["actions"] {
+  const pkg = /Option clash for package ([\w.-]+)/.exec(message)?.[1];
+  if (!pkg || !host.packageLoads) return undefined;
+  const loads = host.packageLoads(pkg);
+  if (loads.length < 2) return undefined;
+  const actions: { name: string; apply: (view: EditorView) => void }[] = [];
+  const bare = loads.filter((l) => !l.options);
+  if (bare.length && bare.length < loads.length && host.removeLine) {
+    // Bottom-up, so the line numbers of the others stay right.
+    const remove = [...bare].sort((a, b) => (a.path === b.path ? b.line - a.line : 0));
+    actions.push({
+      name: bare.length === 1 ? `Remove \\usepackage{${pkg}} in ${bare[0].path}:${bare[0].line}` : `Remove the ${bare.length} \\usepackage{${pkg}} without options`,
+      apply: (v) => {
+        v.dispatch({ effects: closeHoverTooltips });
+        for (const l of remove) host.removeLine!(l.path, l.line);
+      },
+    });
+  }
+  if (host.openAt) {
+    for (const l of loads.slice(0, 3)) {
+      actions.push({ name: `Show ${l.path}:${l.line}`, apply: (v) => { v.dispatch({ effects: closeHoverTooltips }); host.openAt!(l.path, l.line); } });
+    }
+  }
+  return actions.length ? actions : undefined;
 }
 
 /** Hover over \usepackage{name} → short description. */

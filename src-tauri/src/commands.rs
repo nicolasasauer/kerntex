@@ -454,6 +454,11 @@ pub async fn git_diff(root: String, path: String, old_path: Option<String>) -> R
 }
 
 #[tauri::command]
+pub async fn git_discard(root: String, path: String, old_path: Option<String>) -> Result<()> {
+    blocking(move || git::discard(Path::new(&root), &path, old_path.as_deref())).await
+}
+
+#[tauri::command]
 pub async fn git_suggest_message(root: String) -> Result<String> {
     blocking(move || git::suggest_message(Path::new(&root))).await
 }

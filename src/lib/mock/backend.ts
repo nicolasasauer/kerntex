@@ -727,6 +727,12 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
     }
     case "git_diff":
       return mockDiff(a.path);
+    case "git_discard":
+      for (const p of [a.oldPath, a.path].filter(Boolean) as string[]) {
+        if (committed.has(p)) files.set(p, committed.get(p)!);
+        else files.delete(p);
+      }
+      return null;
     case "git_suggest_message": {
       if (merging) return "Merge changes from origin/main";
       const c = gitChanges();

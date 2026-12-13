@@ -10,6 +10,7 @@
   import Link from "@lucide/svelte/icons/link";
   import Download from "@lucide/svelte/icons/download";
   import FilePen from "@lucide/svelte/icons/file-pen";
+  import Undo2 from "@lucide/svelte/icons/undo-2";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import SideTabs from "./SideTabs.svelte";
   import KeyRound from "@lucide/svelte/icons/key-round";
@@ -277,18 +278,24 @@
       <div class="section">
         <span>Changes</span>
         {#if st.changes.length}<span class="count">{st.changes.length}</span>{/if}
+        {#if st.changes.some((c) => c.kind !== "conflicted") && !st.merging}
+          <button class="discard-all" title="Discard all changes: back to the last commit (new files go to the trash)" disabled={!!git.op} onclick={() => git.discard(st.changes)}><Undo2 size={12} />Discard all</button>
+        {/if}
       </div>
       {#if st.changes.length}
         <ul class="changes">
           {#each st.changes as c (c.path)}
             {@const b = BADGE[c.kind]}
             {@const f = split(c.path)}
-            <li>
+            <li class="row-change">
               <button class="change" title="{b.label}: {c.oldPath ? `${c.oldPath} → ` : ''}{c.path} — {c.kind === 'conflicted' ? 'click to choose which version to keep' : 'click to see the changes, double-click to open'}" onclick={() => (c.kind === "conflicted" ? (git.resolving = c.path) : (git.diffFor = c))} ondblclick={() => openChange(c)}>
                 <span class="file" class:deleted={c.kind === "deleted"}>{f.name}</span>
                 {#if f.dir}<span class="dir">{f.dir}</span>{/if}
                 <span class="kind {b.cls}" aria-label={b.label}>{b.letter}</span>
               </button>
+              {#if c.kind !== "conflicted" && !st.merging}
+                <button class="icon-btn discard" title="Discard changes to {c.path}" aria-label="Discard changes to {c.path}" disabled={!!git.op} onclick={() => git.discard([c])}><Undo2 size={13} /></button>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -600,6 +607,49 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  .row-change {
+    position: relative;
+  }
+  /* Shown on hover / keyboard focus, over the status letter. */
+  .discard {
+    position: absolute;
+    right: 22px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 24px; /* WCAG 2.5.8 target size */
+    height: 24px;
+    opacity: 0;
+  }
+  .row-change:hover .discard,
+  .discard:focus-visible {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .discard {
+      opacity: 1;
+    }
+  }
+  .discard-all {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 24px; /* WCAG 2.5.8 target size */
+    padding: 0 var(--space-1_5);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: var(--weight-normal);
+    cursor: pointer;
+  }
+  .discard-all:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
   }
   .change {
     display: flex;

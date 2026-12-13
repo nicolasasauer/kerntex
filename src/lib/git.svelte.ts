@@ -2,7 +2,7 @@
 // behind the panel's buttons. All Git work happens in the backend
 // (src-tauri/src/core/git.rs), which calls the system `git`.
 
-import { api, toAppError } from "./api";
+import { api, confirmDialog, toAppError } from "./api";
 import { ws } from "./workspace.svelte";
 import { settings } from "./settings.svelte";
 import { dismiss, toast, toastError } from "./toasts.svelte";
@@ -250,6 +250,39 @@ class GitState {
     } finally {
       this.suggesting = false;
     }
+  }
+
+  /**
+   * Throws away the uncommitted changes of these files (after asking): edited
+   * and deleted files go back to the last commit, new files go to the trash.
+   * Open tabs show the restored text; Ctrl+Z in the editor brings the edits back.
+   */
+  async discard(changes: GitChange[]) {
+    const root = this.#root;
+    const list = changes.filter((c) => c.kind !== "conflicted");
+    if (!root || this.op || list.length === 0) return false;
+    const fresh = list.filter((c) => c.kind === "untracked" || c.kind === "added");
+    const what = list.length === 1 ? `the changes to “${list[0].path}”` : `the changes to ${list.length} files`;
+    const parts = [`Discard ${what}?`, ""];
+    if (fresh.length < list.length) parts.push(list.length === 1 ? "The file goes back to how it was in the last commit." : "Edited and deleted files go back to how they were in the last commit.");
+    if (fresh.length) parts.push(fresh.length === 1 && list.length === 1 ? "It's a new file, so it moves to the trash." : `New files (${fresh.length}) move to the trash.`);
+    parts.push("", "While the file is open, Ctrl+Z in the editor brings your text back.");
+    if (!(await confirmDialog(parts.join("\n"), "Discard changes", { ok: "Discard", cancel: "Cancel" }))) return false;
+    // Unsaved edits are saved first, so the reloaded tab isn't a conflict and Ctrl+Z still has them.
+    await ws.saveAll();
+    let failed = false;
+    for (const c of list) {
+      try {
+        await api.gitDiscard(root, c.path, c.oldPath);
+      } catch (e) {
+        failed = true;
+        toastError(toAppError(e));
+      }
+    }
+    await ws.reloadFromDisk();
+    await this.refresh();
+    if (!failed) toast({ kind: "success", source: "Git", title: list.length === 1 ? `Discarded the changes to “${list[0].path}”` : `Discarded the changes to ${list.length} files` });
+    return !failed;
   }
 
   setMessage(text: string) {

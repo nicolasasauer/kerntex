@@ -7,7 +7,8 @@ import { pickDeviceFiles, fileBase64, saveFileAs, shareFile } from "./device";
 import { api, joinPath, parentDir, pickFiles, pickFolder, pickSavePath, pickZip, confirmDialog, toAppError } from "./api";
 import { settings, addRecent, removeRecent } from "./settings.svelte";
 import { toast, toastError } from "./toasts.svelte";
-import { usepackageInsertPos } from "./latex/packages";
+import { usepackageInsertPos, preambleIncludes, packageLoads } from "./latex/packages";
+import { dirOf } from "./latex/outline";
 import { setRulePos } from "./math/typst";
 import { parseMacros, katexMacros, type Macro } from "./math/macros";
 import { mergeDownloads } from "./downloads";
@@ -480,6 +481,7 @@ class Workspace {
   async onDiskChange(changes: FsChange[]) {
     const p = this.project;
     if (!p || changes.length === 0) return;
+    for (const c of changes) this.#incDisk.delete(c.path);
     // Refresh the tree only when files appeared or disappeared, not on every save.
     const known = filePaths(p.tree);
     const dirs = new Set<string>();
@@ -694,6 +696,7 @@ class Workspace {
 
   /** Called by the editor on every change. */
   onEdit(path: string, text: string) {
+    this.#incDisk.delete(path);
     const tab = this.tabs.find((t) => t.path === path);
     if (!tab) return;
     tab.dirty = text !== tab.saved;
@@ -991,18 +994,124 @@ class Workspace {
     else if (!cur) this.active = path;
   }
 
-  /** Quick fix: add \usepackage{pkg} to the main file's preamble. */
-  async addPackage(pkg: string) {
+  /**
+   * Quick fix: add \usepackage{pkg} to the main file's preamble. Does nothing
+   * (but says where) when the preamble or a file it \input's already loads it:
+   * a second, bare \usepackage clashes with one that has options. With
+   * `reveal`, the main file is shown with the new line selected.
+   */
+  async addPackage(pkg: string, opts: { reveal?: boolean } = {}) {
     const main = this.mainFile;
     const p = this.project;
     if (!main || !p) return;
+    const already = this.packageLoadsOf(pkg)[0];
+    if (already) {
+      toast({ kind: "info", source: "KernTeX", title: `“${pkg}” is already loaded in ${already.path}, line ${already.line}`, action: { label: "Show", run: () => this.openFile(already.path, already.line) } });
+      return;
+    }
     await this.openInBackground(main);
     const text = this.editor?.text(main) ?? "";
     const pos = usepackageInsertPos(text);
-    this.editor?.insertAt(main, pos, `${pos > 0 ? "\n" : ""}\\usepackage{${pkg}}`);
+    const line = text.slice(0, pos).split("\n").length + (pos > 0 ? 1 : 0);
+    this.editor?.insertAt(main, pos, `${pos > 0 ? "\n" : ""}\\usepackage{${pkg}}${pos > 0 ? "" : "\n"}`);
     const tab = this.tabs.find((t) => t.path === main);
     if (tab) tab.dirty = true;
-    toast({ kind: "success", source: "KernTeX", title: `Added \\usepackage{${pkg}} to ${main}`, action: { label: "Show", run: () => this.openFile(main, text.slice(0, pos).split("\n").length + 1) } });
+    if (opts.reveal) {
+      await this.openFile(main, line, 1, `\\usepackage{${pkg}}`.length + 1);
+      toast({ kind: "success", source: "KernTeX", title: `Added \\usepackage{${pkg}} to ${main}, line ${line}` }, 3000);
+    } else {
+      toast({ kind: "success", source: "KernTeX", title: `Added \\usepackage{${pkg}} to ${main}`, action: { label: "Show", run: () => this.openFile(main, line) } });
+    }
+  }
+
+  /** Removes one line of a file (as one undoable step), e.g. a duplicate \usepackage. */
+  async removeLine(path: string, line: number) {
+    await this.openInBackground(path);
+    const text = this.editor?.text(path);
+    if (text == null) return;
+    const lines = text.split("\n");
+    if (line < 1 || line > lines.length) return;
+    lines.splice(line - 1, 1);
+    if (!this.editor?.applyText(path, lines.join("\n"))) return;
+    const tab = this.tabs.find((t) => t.path === path);
+    if (tab) tab.dirty = tab.saved !== this.editor.text(path);
+    await this.openFile(path, Math.max(1, line - 1));
+  }
+
+  // ---------- Preamble across files ----------
+
+  /** Texts of included files that aren't open, read from disk for the package checks. */
+  #incDisk = new Map<string, string>();
+  #incLoading = new Set<string>();
+  #incRoot: string | null = null;
+
+  /** Text of a project file: the editor's if open, else from disk (null until read; the lint runs again then). */
+  #projectText(path: string): string | null {
+    if (this.tabs.some((t) => t.path === path && t.kind === "text")) {
+      const t = this.editor?.text(path);
+      if (t != null) return t;
+    }
+    const p = this.project;
+    if (!p) return null;
+    if (this.#incRoot !== p.root) {
+      this.#incRoot = p.root;
+      this.#incDisk.clear();
+    }
+    const hit = this.#incDisk.get(path);
+    if (hit != null) return hit;
+    if (!this.#incLoading.has(path)) {
+      this.#incLoading.add(path);
+      api
+        .readFile(p.root, path)
+        .then((raw) => toEditorText(raw), () => "")
+        .then((text) => {
+          this.#incLoading.delete(path);
+          if (this.project !== p) return;
+          this.#incDisk.set(path, text);
+          this.editor?.refreshLint();
+        });
+    }
+    return null;
+  }
+
+  /**
+   * The main file's preamble and every file it pulls in (\input, \include,
+   * local .sty), main first. Empty without a LaTeX main file.
+   */
+  preambleFiles(): { path: string; text: string }[] {
+    const p = this.project;
+    const main = this.mainFile;
+    if (!p || !main || !/\.(tex|ltx)$/i.test(main)) return [];
+    const full = this.#projectText(main);
+    if (full == null) return [];
+    const end = full.indexOf("\\begin{document}");
+    const out = [{ path: main, text: end >= 0 ? full.slice(0, end) : full }];
+    const files = filePaths(p.tree);
+    const dir = dirOf(main);
+    const seen = new Set([main]);
+    const visit = (text: string, depth: number) => {
+      if (depth > 8) return;
+      for (const f of preambleIncludes(text, dir, (x) => files.has(x))) {
+        if (seen.has(f)) continue;
+        seen.add(f);
+        const t = this.#projectText(f);
+        if (t == null) continue;
+        out.push({ path: f, text: t });
+        visit(t, depth + 1);
+      }
+    };
+    visit(out[0].text, 0);
+    return out;
+  }
+
+  /** Text of the files the main preamble pulls in (not the main file itself), for the package checks. */
+  preambleIncludedText(): string {
+    return this.preambleFiles().slice(1).map((f) => f.text).join("\n");
+  }
+
+  /** Where the preamble (with its included files) loads `pkg`. */
+  packageLoadsOf(pkg: string): { path: string; line: number; options: boolean }[] {
+    return this.preambleFiles().flatMap((f) => packageLoads(f.text, pkg).map((l) => ({ path: f.path, ...l })));
   }
 
   /** Typst's counterpart of addPackage: a `#set` rule at the top of the main file. */
@@ -1172,7 +1281,7 @@ class Workspace {
   async applyFix(fix: Fix) {
     if (!this.project) return;
     if (fix.kind === "addPackage") {
-      await this.addPackage(fix.package);
+      await this.addPackage(fix.package, { reveal: true });
       await this.save({ compile: true, quiet: true });
       return;
     }

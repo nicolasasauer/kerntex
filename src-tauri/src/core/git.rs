@@ -890,6 +890,39 @@ pub fn resolve_conflict(root: &Path, path: &str, how: &Resolution) -> Result<()>
     run(root, "mark the conflict as resolved", &["add", "-A", "--", path]).map(|_| ())
 }
 
+// ---------- Discarding changes ----------
+
+/// Throws away the uncommitted changes of one file: it goes back to how the
+/// last commit has it (a deleted file comes back). A file the last commit
+/// doesn't have (new, or the new name of a renamed one) moves to the trash,
+/// so nothing is lost for good.
+pub fn discard(root: &Path, path: &str, old_path: Option<&str>) -> Result<()> {
+    project::resolve(root, path)?;
+    if let Some(o) = old_path {
+        project::resolve(root, o)?;
+    }
+    let has_head = try_run(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_some();
+    let mut paths = Vec::new();
+    if let Some(o) = old_path.filter(|o| *o != path) {
+        paths.push(o);
+    }
+    paths.push(path);
+    for p in paths {
+        let committed = has_head && try_run(root, &["cat-file", "-e", &format!("HEAD:./{p}")]).is_some();
+        if committed {
+            // Index and file both back to the commit's version.
+            run(root, "discard the changes", &["checkout", "HEAD", "--", p])?;
+        } else {
+            // Staged as new (git add): unstage first, so Git doesn't keep it.
+            try_run(root, &["rm", "--cached", "-q", "--ignore-unmatch", "--", p]);
+            if project::resolve(root, p)?.exists() {
+                project::trash(root, p)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 // ---------- Checking the remote ----------
 
 /// How long a background check may take before it gives up.
@@ -1794,6 +1827,39 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         assert!(!status(&root).unwrap().merging);
 
         fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn discard_restores_the_last_commit() {
+        if version().is_none() {
+            return;
+        }
+        let root = tmp();
+        git(&root, &["init", "-q"]);
+        local_identity(&root);
+        // Git for Windows may check files out with CRLF (core.autocrlf).
+        let read = |name: &str| fs::read_to_string(root.join(name)).unwrap().replace("\r\n", "\n");
+        fs::write(root.join("main.tex"), "committed\n").unwrap();
+        fs::write(root.join("gone.tex"), "keep me\n").unwrap();
+        commit(&root, "First").unwrap();
+
+        fs::write(root.join("main.tex"), "edited\n").unwrap();
+        discard(&root, "main.tex", None).unwrap();
+        assert_eq!(read("main.tex"), "committed\n");
+
+        // Staged edits go too.
+        fs::write(root.join("main.tex"), "staged\n").unwrap();
+        git(&root, &["add", "main.tex"]);
+        discard(&root, "main.tex", None).unwrap();
+        assert_eq!(read("main.tex"), "committed\n");
+
+        // A deleted file comes back.
+        fs::remove_file(root.join("gone.tex")).unwrap();
+        discard(&root, "gone.tex", None).unwrap();
+        assert_eq!(read("gone.tex"), "keep me\n");
+
+        assert!(status(&root).unwrap().changes.is_empty());
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]
