@@ -617,8 +617,8 @@
     right: 22px;
     top: 50%;
     transform: translateY(-50%);
-    width: 22px;
-    height: 22px;
+    width: 24px; /* WCAG 2.5.8 target size */
+    height: 24px;
     opacity: 0;
   }
   .row-change:hover .discard,
@@ -635,7 +635,8 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    padding: 1px var(--space-1);
+    min-height: 24px; /* WCAG 2.5.8 target size */
+    padding: 0 var(--space-1_5);
     border: none;
     border-radius: var(--radius-sm);
     background: transparent;
