@@ -53,7 +53,7 @@ Effort: **small** = under an hour, local change; **medium** = a day or so; **lar
 | Toolbar | Status overlapped the icons in narrow windows (see #4). | medium | Below 820 px: hide engine label, download count and palette shortcut; cut off the stage with an ellipsis. | small | ✅ |
 | Problems | Bare messages without a hint (see #7). | medium | Fallback text (done). Then add hints for the commonest unexplained ones (hyperref PDF-string tokens, `Label(s) may have changed`, font shape substitutions). | small / medium | ✅ / open |
 | Problems | Errors easy to miss after compiling (see #8). | medium | Open the panel on the first failing build. | small | open |
-| Problems | The overfull-box hint always suggests loading `microtype`, even when the document already loads it (the example project does). | low | In `core/diagnostics.rs`, leave out that part when the preamble already loads microtype. | small | done |
+| Problems | The overfull-box hint always suggests loading `microtype`, even when the document already loads it (the example project does). | low | In `core/diagnostics.rs`, leave out that part when the preamble already loads microtype. | small | open |
 | Problems | "Problems" appears twice: as the panel title and as the first view tab next to *Build details* / *Raw log*. | low | Rename the tab "List", or turn the three tabs into the panel's header. | small | open |
 | Problems | No way to jump from a problem to the matching spot in the raw log. Experienced users want the context (the lines before `!`). | low | "Show in log" on each problem, scrolling the raw log to it and highlighting it. | medium | open |
 | First run | The download progress is clear and calm: files, MB, "this happens once". | — | — | — | good |
