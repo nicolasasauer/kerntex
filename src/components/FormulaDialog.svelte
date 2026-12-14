@@ -26,6 +26,7 @@
   import { macroBlocks, katexMacros } from "../lib/math/macros";
   import { mathRanges, typstMathRanges } from "../lib/latex/mathRanges";
   import { findMissingPackages } from "../lib/latex/packages";
+  import { padPiece, inPreamble } from "../lib/math/formula";
   import { loadMath, mathNow } from "../lib/math/katex";
 
   type Mode = "inline" | "display" | "numbered" | "lines";
@@ -52,9 +53,12 @@
       ];
 
   /** The formula the cursor is in, if any. */
-  const range = (typst ? typstMathRanges(docText) : mathRanges(docText)).find((r) => sel.from >= r.innerFrom && sel.to <= r.innerTo) ?? null;
+  const ranges = typst ? typstMathRanges(docText) : mathRanges(docText);
+  /** A whole formula selected with its `$`: the same as the cursor in it. */
+  const whole = sel.to > sel.from ? (ranges.find((r) => sel.from === r.from && sel.to === r.to) ?? null) : null;
+  const range = (typst ? null : whole) ?? ranges.find((r) => sel.from >= r.innerFrom && sel.to <= r.innerTo) ?? null;
   /** Inside a formula with nothing selected (LaTeX): edit that formula. */
-  const canEdit = !typst && range != null && sel.from === sel.to;
+  const canEdit = !typst && range != null && (sel.from === sel.to || whole === range);
   const edited = canEdit ? editableInner(docText.slice(range!.innerFrom, range!.innerTo)) : null;
   const editLine = canEdit ? docText.slice(0, range!.from).split("\n").length : 0;
   let editing = $state(canEdit);
@@ -79,7 +83,7 @@
   let query = $state("");
   let category: Chip = $state(settings.formulaRecent.some((id) => byId.has(id)) ? "Recent" : "All");
   /** A selection in the editor is the start of the formula (and is replaced by it). */
-  const initial = edited ? edited.code : sel.to > sel.from ? docText.slice(sel.from, sel.to) : "";
+  const initial = edited ? edited.code : whole ? docText.slice(whole.innerFrom, whole.innerTo).trim() : sel.to > sel.from ? docText.slice(sel.from, sel.to) : "";
   let code = $state(initial);
   let from = $state(initial.length);
   let to = $state(initial.length);
@@ -127,13 +131,22 @@
         ? typstFormulaText(inTypst.lines, raw ? "raw" : mode, { label }).text
         : formulaText(code, raw ? "raw" : mode, { label }).text,
   );
-  /** The main file, for packages and Typst's equation numbering. */
+  /** The main file, for Typst's equation numbering. */
   const mainText = ws.preambleFor(path) ?? docText;
+  /** What the document loads, as the editor's package check sees it: the main
+   *  file's preamble (from disk when it isn't open) and the files it \input's.
+   *  Null: not known, so nothing is claimed to be missing. */
+  const preambleFiles = ws.preambleFiles();
+  const preamble = ws.mainFile === path || !ws.mainFile ? docText : (preambleFiles[0]?.text ?? null);
+  const preambleIncluded = ws.preambleIncludedText();
+  /** The cursor is before \begin{document}: a formula there breaks the build. */
+  const outsideText = !typst && /\.(tex|ltx)$/i.test(path) && range == null && inPreamble(docText, sel.from);
   const needs = $derived.by(() => {
     if (!code.trim()) return [];
     if (typst) return !raw && (mode === "numbered" || mode === "lines") && !numbersEquations(mainText) ? ['#set math.equation(numbering: "(1)")'] : [];
     if (!/\.(tex|ltx)$/i.test(path)) return [];
-    return [...new Set(findMissingPackages(finalText, mainText).map((m) => `\\usepackage{${m.pkg}}`))];
+    if (preamble == null) return [];
+    return [...new Set(findMissingPackages(finalText, preamble, preambleIncluded).map((m) => `\\usepackage{${m.pkg}}`))];
   });
 
   /** Rendered tiles, kept while the dialog is open. */
@@ -159,7 +172,19 @@
       to = codeInput.selectionEnd;
     };
     document.addEventListener("selectionchange", onSel);
-    return () => document.removeEventListener("selectionchange", onSel);
+    // Esc while dragging puts the block back; it doesn't close the builder.
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !drag?.ghost) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancelDrag();
+    };
+    window.addEventListener("keydown", onEsc, true);
+    return () => {
+      document.removeEventListener("selectionchange", onSel);
+      window.removeEventListener("keydown", onEsc, true);
+      cancelDrag();
+    };
   });
 
   async function select(a: number, b: number, focus = false) {
@@ -239,7 +264,7 @@
   // Pointer events, not HTML drag and drop: on Windows the app window takes the drops (files).
   /** Mouse and pen; on touch a drag would fight with scrolling the list, so blocks are tapped. */
   const canDrag = typeof matchMedia !== "undefined" && matchMedia("(pointer: fine)").matches;
-  let drag: { b: Block; x: number; y: number; ghost: HTMLElement | null } | null = null;
+  let drag: { b: Block; x: number; y: number; ghost: HTMLElement | null; tile: Element | null } | null = null;
   type Drop = { from: number; to: number; kind: "fill" | "wrap" | "before" | "after"; rect: DOMRect; script?: [number, number] };
   /** Where the dragged block would land, drawn over the preview. */
   let dropMark: { left: number; top: number; width: number; height: number; kind: Drop["kind"] } | null = $state(null);
@@ -334,11 +359,25 @@
 
   function dragStart(e: PointerEvent, b: Block) {
     if (e.pointerType === "touch" || e.button !== 0) return;
-    drag = { b, x: e.clientX, y: e.clientY, ghost: null };
+    dropped = false;
+    drag = { b, x: e.clientX, y: e.clientY, ghost: null, tile: e.currentTarget as Element | null };
+  }
+
+  /** Ends a drag without dropping (Esc, the dialog closing, the button let go outside the window). */
+  function cancelDrag() {
+    const d = drag;
+    drag = null;
+    if (!d?.ghost) return;
+    d.ghost.remove();
+    document.body.style.cursor = "";
+    previewBox?.classList.remove("drop");
+    showDrop(d.b, null, false);
   }
 
   function dragMove(e: PointerEvent) {
     if (!drag) return;
+    // Let go where no pointerup arrived (outside the window).
+    if (drag.ghost && e.buttons === 0) return cancelDrag();
     if (!drag.ghost) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
       // The block under the pointer while it is dragged (on <body>: the dialog may be transformed).
@@ -371,7 +410,9 @@
     document.body.style.cursor = "";
     previewBox?.classList.remove("drop");
     showDrop(d.b, null, false);
-    dropped = (e.target as HTMLElement).closest?.(".tile") != null;
+    // Only then does a click follow that must not add the block a second time.
+    const tile = (e.target as HTMLElement).closest?.(".tile");
+    dropped = tile != null && tile === d.tile;
     if (!overPreview(e.clientX, e.clientY) || !previewBox) return;
     const at = dropAt(e.clientX, e.clientY);
     if (at?.script) {
@@ -467,6 +508,11 @@
     const del = (e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.altKey && !e.metaKey;
     if (del && to > from) {
       const r = removePiece(code, from, to);
+      if (r.code === code) {
+        // An empty box stays as it is: no undo step that undoes nothing.
+        e.preventDefault();
+        return;
+      }
       snapshot();
       lastTyped = Date.now();
       if (r.code !== code.slice(0, from) + code.slice(to)) {
@@ -702,6 +748,10 @@
       finish();
       return;
     }
+    if (outsideText) {
+      error = "A formula can't go before \\begin{document}. Close the builder, click into your text and open it again.";
+      return;
+    }
     const a = unchanged ? sel.from : view.state.selection.main.from;
     const b = unchanged ? sel.to : view.state.selection.main.to;
     const line = view.state.doc.lineAt(a);
@@ -717,6 +767,14 @@
       const t = formulaText(code, raw ? "raw" : mode, around);
       text = t.text;
       selFrom = selTo = a + t.cursor;
+    }
+    if (raw) {
+      // Into a formula as it is: not grown together with what stands beside it.
+      const now = view.state.doc;
+      const p = padPiece(text, now.sliceString(Math.max(0, a - 40), a), now.sliceString(b, b + 1), typst);
+      text = p.text;
+      selFrom += p.shift;
+      selTo += p.shift;
     }
     view.dispatch({ changes: { from: a, to: b, insert: text }, selection: { anchor: selFrom, head: selTo }, scrollIntoView: true, userEvent: "input.formula" });
     if (!raw) settings.formulaMode = mode;
@@ -734,12 +792,15 @@
     }
   }
 
+  /** A text field other than the formula's code: Ctrl+Z there undoes typing in that field. */
+  const ownUndo = (t: EventTarget | null) => t !== codeInput && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement);
+
   function keydown(e: KeyboardEvent) {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       insert();
-    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.target !== searchInput && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
-      // The builder's own undo (the search field keeps its usual one).
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !ownUndo(e.target) && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
+      // The builder's own undo (the search and label fields keep their usual one).
       e.preventDefault();
       e.stopPropagation();
       if (e.key.toLowerCase() === "y" || e.shiftKey) redo();
@@ -911,6 +972,9 @@
             <span class="muted small">Refer to it with <code>{typst ? `@${label || "…"}` : `\\eqref{${label || "…"}}`}</code></span>
           </label>
         {/if}
+      {/if}
+      {#if outsideText}
+        <p class="note warn">The cursor is before <code>\begin&#123;document&#125;</code>, where a formula would stop the document from compiling. Close the builder and click into your text first.</p>
       {/if}
       {#if needs.length}
         <p class="note">Needs {#each needs as n, i}{i ? ", " : ""}<code>{n}</code>{/each}{ws.mainFile ? ` — added to ${typst ? "the top of" : "the preamble of"} the main file when you insert.` : ". Add it to the main file."}</p>

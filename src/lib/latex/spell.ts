@@ -24,23 +24,27 @@ export interface SpellHost {
 /** Pause in typing before the text is checked again. */
 const DELAY_MS = 350;
 
-const setSpelling = StateEffect.define<{ ranges: [number, number][]; language: SpellLang | null; held: [number, number] | null }>();
+const setSpelling = StateEffect.define<{ ranges: [number, number][]; other: [number, number][]; language: SpellLang | null; held: [number, number] | null }>();
 /** Asks for a new check, e.g. after a word was added to the dictionary. */
 export const recheckSpelling = StateEffect.define<null>();
 
 const mark = Decoration.mark({ class: "cm-misspelled" });
+/** In a passage of the document's other language: suggestions come from that dictionary. */
+const markOther = Decoration.mark({ class: "cm-misspelled", otherLanguage: true });
+const otherLanguage = (l: SpellLang): SpellLang => (l === "de-DE" ? "en-US" : "de-DE");
 
 interface SpellState {
   deco: DecorationSet;
   language: SpellLang | null;
   /** The word just being typed: underlined only once the cursor leaves it. */
   held: [number, number] | null;
+  heldOther: boolean;
 }
 
 const spellField = StateField.define<SpellState>({
-  create: () => ({ deco: Decoration.none, language: null, held: null }),
+  create: () => ({ deco: Decoration.none, language: null, held: null, heldOther: false }),
   update(v, tr) {
-    let { deco, language, held } = v;
+    let { deco, language, held, heldOther } = v;
     deco = deco.map(tr.changes);
     if (held && tr.docChanged) {
       // Typing on in (or right after) the held word: forget it until the next check.
@@ -54,7 +58,9 @@ const spellField = StateField.define<SpellState>({
       const len = tr.state.doc.length;
       language = e.value.language;
       held = e.value.held;
-      deco = Decoration.set(e.value.ranges.filter(([f, t]) => f < t && t <= len).map(([f, t]) => mark.range(f, t)));
+      const other = new Set(e.value.other.map(([f, t]) => `${f}:${t}`));
+      heldOther = held != null && other.has(`${held[0]}:${held[1]}`);
+      deco = Decoration.set(e.value.ranges.filter(([f, t]) => f < t && t <= len).map(([f, t]) => (other.has(`${f}:${t}`) ? markOther : mark).range(f, t)));
     }
     if (tr.docChanged) {
       // A corrected word loses its underline right away.
@@ -65,11 +71,11 @@ const spellField = StateField.define<SpellState>({
     if (held && !tr.docChanged && tr.selection) {
       const head = tr.state.selection.main.head;
       if (head < held[0] || head > held[1]) {
-        deco = deco.update({ add: [mark.range(held[0], held[1])] });
+        deco = deco.update({ add: [(heldOther ? markOther : mark).range(held[0], held[1])] });
         held = null;
       }
     }
-    return { deco, language, held };
+    return { deco, language, held, heldOther };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
@@ -79,8 +85,8 @@ function wordAt(view: EditorView, pos: number): SpellWord | null {
   const { deco, language } = view.state.field(spellField);
   if (!language) return null;
   let hit: SpellWord | null = null;
-  deco.between(pos, pos, (from, to) => {
-    hit = { text: view.state.sliceDoc(from, to), from, to, language };
+  deco.between(pos, pos, (from, to, value) => {
+    hit = { text: view.state.sliceDoc(from, to), from, to, language: value.spec.otherLanguage ? otherLanguage(language) : language };
     return false;
   });
   return hit;
@@ -133,7 +139,7 @@ export function spellChecking(host: SpellHost, getPath: () => string): Extension
         // The word the cursor sits at the end of was most likely just typed.
         const held = this.typedAt === head ? (ranges.find(([, t]) => t === head) ?? null) : null;
         this.view.dispatch({
-          effects: setSpelling.of({ ranges: held ? ranges.filter((r) => r !== held) : ranges, language: result?.language ?? null, held }),
+          effects: setSpelling.of({ ranges: held ? ranges.filter((r) => r !== held) : ranges, other: result?.other ?? [], language: result?.language ?? null, held }),
         });
       }
       destroy() {

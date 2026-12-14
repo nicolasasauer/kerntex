@@ -15,7 +15,7 @@ Effort: **small** = under an hour, local change; **medium** = a day or so; **lar
 | # | Screen | Problem | Sev. | Effort | Status |
 |---|---|---|---|---|---|
 | 1 | Editor | No **document outline**. In an 80-page thesis, getting to a chapter or section means scrolling or Ctrl+F. Overleaf users rely on its file outline. | high | medium | ✅ (#112) |
-| 2 | Editor | **Ctrl+B toggles the sidebar**, while Overleaf, Word and most editors use it for bold. There are no bold or italic shortcuts at all (Ctrl+I only selects the enclosing syntax node, CodeMirror's default). Overleaf users will hit this within minutes. | high | small–medium | open |
+| 2 | Editor | **Ctrl+B toggles the sidebar**, while Overleaf, Word and most editors use it for bold. There are no bold or italic shortcuts at all (Ctrl+I only selects the enclosing syntax node, CodeMirror's default). Overleaf users will hit this within minutes. | high | small–medium | done: Ctrl+B / Ctrl+I are bold and italic, the sidebar is Ctrl+Shift+B |
 | 3 | Editor | **Search covers only the current file.** No project-wide search (and replace) across `chapters/*.tex`, which theses rely on (renaming a label, a term, a macro). | high | medium | ✅ (#112) |
 | 4 | Toolbar | **Narrow windows (< 820 px):** the compile status ran under the icons on the right (the text overlapped the Export button), and the PDF's "Page 1 / 4" wrapped onto two lines. | medium | small | ✅ |
 | 5 | Everywhere | **Faint text had 2.6:1 contrast** in light mode (`--text-faint` #98a0ae on white), well below WCAG AA. It is used for real information: palette categories, folder hints in the Git list, shortcuts in context menus, diff line numbers. Now 4.4:1 (light) and 4.9:1 (dark). | medium | small | ✅ |
@@ -41,7 +41,7 @@ Effort: **small** = under an hour, local change; **medium** = a day or so; **lar
 | Screen | Problem | Sev. | Suggestion | Effort | Status |
 |---|---|---|---|---|---|
 | Editor | No outline (see Top 10 #1). | high | Sidebar tab *Outline*: sections, figures and tables from all `\input` files; click to jump; highlight the current section. | medium | ✅ (#112) |
-| Editor | Ctrl+B is the sidebar; no bold or italic (see #2). | high | Ctrl+B / Ctrl+I wrap the selection in `\textbf{}` / `\emph{}` (Typst: `*…*` / `_…_`). Move the sidebar to Ctrl+Shift+B or Ctrl+\\ . | small–medium | open |
+| Editor | Ctrl+B is the sidebar; no bold or italic (see #2). | high | Ctrl+B / Ctrl+I wrap the selection in `\textbf{}` / `\emph{}` (Typst: `*…*` / `_…_`). Move the sidebar to Ctrl+Shift+B or Ctrl+\\ . | small–medium | done |
 | Editor | No project-wide search (see #3). | high | Ctrl+Shift+F: results grouped by file, then replace. | medium | ✅ (#112) |
 | Editor | Keyboard users leave the editor with Esc, then Tab (CodeMirror's convention), because Tab indents or accepts a suggestion. Nothing tells them this. | low | Mention it in the shortcuts list (feature idea 5) and in the editor's `aria-describedby`. | small | open |
 | Completion | `\cite{` lists keys, authors and titles, which is good. Command suggestions show only a short name ("Section"), with no hint of arguments or which package a command needs. | low | Show the signature and package in the info pane (completions.ts already knows many). | medium | open |

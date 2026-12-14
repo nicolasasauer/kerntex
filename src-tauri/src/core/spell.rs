@@ -57,6 +57,14 @@ impl Lang {
         }
     }
 
+    /// The other of the two languages there are dictionaries for.
+    pub fn other(self) -> Lang {
+        match self {
+            Lang::De => Lang::En,
+            Lang::En => Lang::De,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Lang::De => "German",
@@ -210,13 +218,37 @@ fn skipped_args(name: &str) -> Option<usize> {
 
 /// Byte ranges of the words in `text` that should be spell checked.
 pub fn words(text: &str) -> Vec<Range<usize>> {
-    let mut s = Scanner { t: text, b: text.as_bytes(), i: 0, out: Vec::new() };
+    scan(text).0
+}
+
+/// A passage the document marks as written in another language
+/// (`\selectlanguage`, `\foreignlanguage`, `otherlanguage`, polyglossia's
+/// `\textenglish` and `english` environment). `lang` is None for a language
+/// there is no dictionary for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passage {
+    pub range: Range<usize>,
+    pub lang: Option<Lang>,
+}
+
+/// Byte ranges of words.
+type Ranges = Vec<Range<usize>>;
+
+/// The words to check, and the passages in a language of their own.
+fn scan(text: &str) -> (Vec<Range<usize>>, Vec<Passage>) {
+    let mut s = Scanner { t: text, b: text.as_bytes(), i: 0, out: Vec::new(), passages: Vec::new() };
     // The preamble is set-up code; prose starts with the document.
     if let Some(p) = text.find("\\begin{document}") {
         s.i = p + "\\begin{document}".len();
     }
     s.run();
-    s.out
+    (s.out, s.passages)
+}
+
+/// The language a word at `at` is written in: that of the innermost passage
+/// around it (None: one without a dictionary), or `base`.
+fn lang_at(passages: &[Passage], at: usize, base: Lang) -> Option<Lang> {
+    passages.iter().filter(|p| p.range.contains(&at)).max_by_key(|p| p.range.start).map_or(Some(base), |p| p.lang)
 }
 
 struct Scanner<'a> {
@@ -224,6 +256,7 @@ struct Scanner<'a> {
     b: &'a [u8],
     i: usize,
     out: Vec<Range<usize>>,
+    passages: Vec<Passage>,
 }
 
 impl Scanner<'_> {
@@ -302,6 +335,69 @@ impl Scanner<'_> {
             Some(p) => p + pat.len(),
             None => from,
         };
+    }
+
+    /// A `{name}` argument at the current position (after spaces), consumed.
+    fn name_arg(&mut self) -> Option<&str> {
+        self.skip_ws();
+        let rest = self.t[self.i..].strip_prefix('{')?;
+        let close = rest.find('}')?;
+        if rest[..close].contains('\n') {
+            return None;
+        }
+        self.i += close + 2;
+        Some(rest[..close].trim())
+    }
+
+    /// Where a declaration made at `from` stops holding: at the `}` or
+    /// `\end{…}` that closes the group or environment around it.
+    fn scope_end(&self, from: usize) -> usize {
+        let mut depth = 0usize;
+        let mut j = from;
+        while j < self.b.len() {
+            match self.b[j] {
+                b'\\' if self.b[j + 1..].starts_with(b"begin{") => {
+                    depth += 1;
+                    j += 6;
+                    continue;
+                }
+                b'\\' if self.b[j + 1..].starts_with(b"end{") => {
+                    if depth == 0 {
+                        return j;
+                    }
+                    depth -= 1;
+                    j += 4;
+                    continue;
+                }
+                b'\\' => j += 1,
+                b'%' => {
+                    j = self.t[j..].find('\n').map_or(self.b.len(), |p| j + p);
+                    continue;
+                }
+                b'{' => depth += 1,
+                b'}' => {
+                    if depth == 0 {
+                        return j;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        self.b.len()
+    }
+
+    /// The `{…}` group at the current position is a passage in `lang`; the
+    /// scan goes on inside it.
+    fn passage_group(&mut self, lang: Option<Lang>) {
+        self.skip_ws();
+        if self.b.get(self.i) != Some(&b'{') {
+            return;
+        }
+        let from = self.i + 1;
+        self.passages.push(Passage { range: from..self.scope_end(from), lang });
+        self.i = from;
     }
 
     /// Skips a balanced `{…}` or `[…]` group at the current position.
@@ -386,6 +482,23 @@ impl Scanner<'_> {
                 self.skip_group();
             }
             "verb" => self.skip_delimited(),
+            // babel: from here to the end of the group or environment.
+            "selectlanguage" => {
+                if let Some(lang) = self.name_arg().map(Lang::parse) {
+                    self.passages.push(Passage { range: self.i..self.scope_end(self.i), lang });
+                }
+            }
+            "foreignlanguage" => {
+                self.skip_options();
+                if let Some(lang) = self.name_arg().map(Lang::parse) {
+                    self.passage_group(lang);
+                }
+            }
+            // polyglossia: \textenglish{…}, \textgerman[spelling=old]{…}
+            _ if name.len() > 6 && name.starts_with("text") && Lang::parse(&name[4..]).is_some() => {
+                self.skip_options();
+                self.passage_group(Lang::parse(&name[4..]));
+            }
             "lstinline" => {
                 self.skip_options();
                 if !self.skip_group() {
@@ -454,6 +567,17 @@ impl Scanner<'_> {
             let end = format!("\\end{{{env}}}");
             self.i = self.t[self.i..].find(&end).map_or(self.b.len(), |p| self.i + p + end.len());
             return;
+        }
+        // babel's otherlanguage{name}, polyglossia's \begin{english}: to the \end.
+        let lang = match env.trim_end_matches('*') {
+            "otherlanguage" => self.name_arg().map(Lang::parse),
+            e if e.len() > 2 => Lang::parse(e).map(Some),
+            _ => None,
+        };
+        if let Some(lang) = lang {
+            let end = format!("\\end{{{env}}}");
+            let to = self.t[self.i..].find(&end).map_or(self.b.len(), |p| self.i + p);
+            self.passages.push(Passage { range: self.i..to, lang });
         }
         // Arguments right after: tabular{ll}, figure[htbp], minipage{0.5\textwidth}.
         while matches!(self.b.get(self.i), Some(b'[' | b'{')) {
@@ -588,6 +712,31 @@ impl Speller {
     /// Byte ranges of the misspelled words in `text`. `extra`: words that are
     /// always right (the project dictionary).
     pub fn check_text(&self, text: &str, lang: Lang, extra: &HashSet<String>) -> Result<Vec<Range<usize>>> {
+        let (mut all, other) = self.check_text_by_lang(text, lang, extra)?;
+        all.extend(other);
+        all.sort_by_key(|r| r.start);
+        Ok(all)
+    }
+
+    /// The misspelled words in `text`: those checked in `lang`, and those in
+    /// passages the document marks as the other language, checked in that.
+    /// Passages in a language without a dictionary aren't checked.
+    pub fn check_text_by_lang(&self, text: &str, lang: Lang, extra: &HashSet<String>) -> Result<(Ranges, Ranges)> {
+        let (words, passages) = scan(text);
+        let (mut own, mut other) = (Vec::new(), Vec::new());
+        for r in words {
+            match lang_at(&passages, r.start, lang) {
+                Some(l) if l == lang => own.push(r),
+                Some(_) => other.push(r),
+                None => {}
+            }
+        }
+        let own = self.check_words(text, own, lang, extra)?;
+        let other = if other.is_empty() { other } else { self.check_words(text, other, lang.other(), extra)? };
+        Ok((own, other))
+    }
+
+    fn check_words(&self, text: &str, words: Vec<Range<usize>>, lang: Lang, extra: &HashSet<String>) -> Result<Vec<Range<usize>>> {
         let dict = self.dict(lang)?;
         let mut caches = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let cache = &mut caches[lang.index()];
@@ -603,7 +752,7 @@ impl Speller {
             ok
         };
         let mut out = Vec::new();
-        for r in words(text) {
+        for r in words {
             let raw = &text[r.clone()];
             let w = raw.replace('’', "'");
             if in_extra(extra, &w) || known(&w) {
@@ -700,6 +849,9 @@ pub struct SpellResult {
     pub language: Option<Lang>,
     /// Misspelled words as [from, to) in UTF-16 code units (editor positions).
     pub misspelled: Vec<[u32; 2]>,
+    /// Those of them in a passage of the other language (`\foreignlanguage` …):
+    /// suggestions for these come from the other dictionary.
+    pub other: Vec<[u32; 2]>,
 }
 
 /// Checks `text`, the editor's content of `path`. `main_file` is the
@@ -713,10 +865,12 @@ pub fn check_file(root: &Path, path: &str, text: &str, main_file: Option<&str>, 
         Some(expand_preamble(root, &m, &main_text))
     });
     let Some(lang) = resolve_lang(text, preamble.as_deref(), project_settings.spell_language.as_deref(), fallback) else {
-        return Ok(SpellResult { language: None, misspelled: Vec::new() });
+        return Ok(SpellResult { language: None, misspelled: Vec::new(), other: Vec::new() });
     };
-    let ranges = speller().check_text(text, lang, &project_words(root))?;
-    Ok(SpellResult { language: Some(lang), misspelled: to_utf16(text, &ranges) })
+    let (mut ranges, other) = speller().check_text_by_lang(text, lang, &project_words(root))?;
+    ranges.extend(other.iter().cloned());
+    ranges.sort_by_key(|r| r.start);
+    Ok(SpellResult { language: Some(lang), misspelled: to_utf16(text, &ranges), other: to_utf16(text, &other) })
 }
 
 /// The preamble of `main` (everything before `\begin{document}`) with the
@@ -850,6 +1004,68 @@ Siehe \ref{fig:plot} und \cite[S.~3]{knuth84}, \label{sec:intro}
     }
 
     #[test]
+    fn passages_in_another_language() {
+        let lang = |text: &str, word: &str| lang_at(&scan(text).1, text.find(word).unwrap(), Lang::De);
+        // The language's name is not a word of the text.
+        assert_eq!(checked("\\selectlanguage{english} Hello"), ["Hello"]);
+        assert_eq!(
+            checked("\\foreignlanguage{english}{Hello there} und\n\\begin{otherlanguage}{french}Bonjour\\end{otherlanguage}"),
+            ["Hello", "there", "und", "Bonjour"]
+        );
+
+        let t = "Eins \\foreignlanguage{english}{two \\emph{three}} vier \\textenglish{five} sechs";
+        assert_eq!(lang(t, "Eins"), Some(Lang::De));
+        assert_eq!(lang(t, "two"), Some(Lang::En));
+        assert_eq!(lang(t, "three"), Some(Lang::En));
+        assert_eq!(lang(t, "vier"), Some(Lang::De));
+        assert_eq!(lang(t, "five"), Some(Lang::En));
+        assert_eq!(lang(t, "sechs"), Some(Lang::De));
+
+        // \selectlanguage holds to the end of its environment or group, not of the file.
+        let t = "\\begin{abstract}\n\\selectlanguage{english}\nAn \\emph{abstract} here.\n\\end{abstract}\nDanach {\\selectlanguage{french} bonjour} weiter";
+        assert_eq!(lang(t, "abstract} here"), Some(Lang::En));
+        assert_eq!(lang(t, "here"), Some(Lang::En));
+        assert_eq!(lang(t, "Danach"), Some(Lang::De));
+        assert_eq!(lang(t, "bonjour"), None);
+        assert_eq!(lang(t, "weiter"), Some(Lang::De));
+        // At the top level it holds until the next one.
+        let t = "Text \\selectlanguage{english} more \\selectlanguage{ngerman} wieder";
+        assert_eq!(lang(t, "Text"), Some(Lang::De));
+        assert_eq!(lang(t, "more"), Some(Lang::En));
+        assert_eq!(lang(t, "wieder"), Some(Lang::De));
+
+        let t = "Vor \\begin{otherlanguage*}{british}inside\\end{otherlanguage*} nach \\begin{english}poly\\end{english} Ende";
+        assert_eq!(lang(t, "inside"), Some(Lang::En));
+        assert_eq!(lang(t, "nach"), Some(Lang::De));
+        assert_eq!(lang(t, "poly"), Some(Lang::En));
+        assert_eq!(lang(t, "Ende"), Some(Lang::De));
+        // Still being typed: nothing to trip over.
+        for t in [
+            "\\selectlanguage",
+            "\\selectlanguage{",
+            "\\foreignlanguage{english}",
+            "\\foreignlanguage{english}{open",
+            "\\begin{otherlanguage}",
+            "\\textenglish",
+        ] {
+            let _ = scan(t);
+        }
+    }
+
+    #[test]
+    fn an_english_abstract_in_a_german_thesis() {
+        let none = HashSet::new();
+        let text = "Das Haus ist groß.\n\\begin{abstract}\\selectlanguage{english}\nThe house is very lrage.\n\\end{abstract}\nDas Hasu ist \\foreignlanguage{french}{très grande} und schön.";
+        let (own, other) = speller().check_text_by_lang(text, Lang::De, &none).unwrap();
+        assert_eq!(own.into_iter().map(|r| &text[r]).collect::<Vec<_>>(), ["Hasu"]);
+        assert_eq!(other.into_iter().map(|r| &text[r]).collect::<Vec<_>>(), ["lrage"]);
+        assert_eq!(
+            speller().check_text(text, Lang::De, &none).unwrap().into_iter().map(|r| &text[r]).collect::<Vec<_>>(),
+            ["lrage", "Hasu"]
+        );
+    }
+
+    #[test]
     fn languages() {
         assert_eq!(Lang::parse("de-AT"), Some(Lang::De));
         assert_eq!(Lang::parse("en_GB"), Some(Lang::En));
@@ -947,7 +1163,7 @@ Siehe \ref{fig:plot} und \cite[S.~3]{knuth84}, \label{sec:intro}
         assert_eq!(r.language, Some(Lang::En), "the main file itself");
 
         let off = check_file(&root, "x.tex", "% !TEX spellcheck = off\nFehlr", None, None).unwrap();
-        assert_eq!(off, SpellResult { language: None, misspelled: vec![] });
+        assert_eq!(off, SpellResult { language: None, misspelled: vec![], other: vec![] });
         fs::remove_dir_all(root).ok();
     }
 }
