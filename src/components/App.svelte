@@ -215,6 +215,19 @@
       if (ws.dirtyCount > 0) ws.saveAll();
     };
     window.addEventListener("beforeunload", beforeUnload);
+    // Closing the window waits for the save, and asks before edits
+    // that can't be saved (changed outside, read-only) are dropped.
+    let unlistenClose: (() => void) | undefined;
+    let disposed = false;
+    if (isTauri) {
+      void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+        const un = await getCurrentWindow().onCloseRequested(async (event) => {
+          if (!(await ws.confirmDiscard())) event.preventDefault();
+        });
+        if (disposed) un();
+        else unlistenClose = un;
+      });
+    }
     // Android may end an app in the background without warning: save when it leaves the screen.
     const hidden = () => {
       if (document.visibilityState === "hidden" && ws.dirtyCount > 0) ws.saveAll();
@@ -227,6 +240,8 @@
       disposeMenu();
       ws.dispose();
       window.removeEventListener("beforeunload", beforeUnload);
+      disposed = true;
+      unlistenClose?.();
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("focus", onFocus);
       clearInterval(remoteTimer);
