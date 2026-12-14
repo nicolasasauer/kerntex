@@ -331,6 +331,12 @@ async fn creates_files_but_never_overwrites_or_touches_managed_folders() {
     assert_eq!(std::fs::read_to_string(h.root.join("chapters/methods.tex")).unwrap(), "Methods.\n");
     assert!(h.err("create_file", json!({ "path": "main.tex", "content": "" })).await.contains("already exists"));
     assert!(h.err("create_file", json!({ "path": ".git/config", "content": "" })).await.contains("manages"));
+    // Reading there is refused too: a remote URL can hold a token.
+    std::fs::create_dir_all(h.root.join(".git")).unwrap();
+    std::fs::write(h.root.join(".git/config"), "[remote \"origin\"]\n\turl = https://u:TOKEN@example.org/x.git\n").unwrap();
+    for path in [".git/config", ".GIT/config", "./.git/config", "chapters/../.git/config"] {
+        assert!(h.err("read_file", json!({ "path": path })).await.contains("sign-in data"), "{path}");
+    }
     assert!(h.err("create_file", json!({ "path": "/etc/x", "content": "" })).await.contains("outside the project"));
 }
 

@@ -54,7 +54,7 @@ Agent ──stdio──▶ kerntex-mcp ──named pipe / Unix socket──▶ K
 ## Safety
 
 - **Off by default.** While off, every tool call only answers “turned off — ask the user to allow it”; no project data is shared.
-- **Only the open project.** Every path goes through `project::resolve` (no absolute paths, no `..`), links that lead outside the project are refused, and `.git`, `.kerntex` and latexmk's configuration (`latexmkrc`, `.latexmkrc`, which latexmk runs as a program on every compile) can't be written.
+- **Only the open project.** Every path goes through `project::resolve` (no absolute paths, no `..`), links that lead outside the project are refused, and `.git`, `.kerntex` and latexmk's configuration (`latexmkrc`, `.latexmkrc`, which latexmk runs as a program on every compile) can't be written. `.git` can't be read either: a remote URL there may hold a sign-in token.
 - **New projects only with consent.** `new_project` is the one tool that writes outside the open project: one new folder, named by the agent but placed by KernTeX in its projects folder. The name must be a single folder name (no slashes, `..`, leading or trailing dots, reserved Windows names or special characters), an existing folder is never reused or overwritten, and the user confirms each project in a dialog before it is created and opened. It needs *Allow changes to files*.
 - **Visible and undoable.** Agent edits appear live in the editor, show a short notice, and are undone with `Ctrl+Z`. They're written to disk with the next save, autosave or compile, like the user's own typing. The activity list in *AI assistants* shows every call.
 - **Read-only mode.** *Allow changes to files* off: agents can read and compile, but not edit or create files or projects.

@@ -327,12 +327,25 @@ fn lost_format_race(res: &CompileResult) -> bool {
     !res.ok && !res.canceled && res.log.lines().any(|l| l.contains("cannot write format file"))
 }
 
+/// The engine gets the main file's name as an argument: `-shell-escape` or
+/// `-pdflatex=<program>` as a "main file" (from a downloaded project's
+/// settings) would be read as an option.
+fn check_main_name(main_file: &str) -> Result<()> {
+    if main_file.trim_start().starts_with('-') {
+        return Err(AppError::new(ErrorSource::App, format!("“{main_file}” can't be the main file")).hint(
+            "A main file's name must not start with “-”, because the TeX engine would read it as an option. Rename the file, then pick it in the file tree (right-click → “Set as main file”).",
+        ));
+    }
+    Ok(())
+}
+
 fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (impl FnMut(Progress) + Send)) -> Result<CompileResult> {
     let root = PathBuf::from(&req.root);
     if super::typst_engine::is_typst(&req.main_file) {
         // Typst documents always use the built-in Typst compiler.
         return super::typst_engine::compile(&root, &req.main_file, cancel, on_progress);
     }
+    check_main_name(&req.main_file)?;
     let main_abs = project::resolve(&root, &req.main_file)?;
     if !main_abs.is_file() {
         return Err(AppError::new(ErrorSource::App, format!("Main file “{}” doesn't exist", req.main_file))
@@ -857,6 +870,16 @@ mod tests {
     fn tectonic_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn a_main_file_is_never_an_option() {
+        for name in ["-shell-escape", "-pdflatex=calc.exe", " -x.tex"] {
+            assert!(check_main_name(name).is_err(), "{name}");
+        }
+        for name in ["main.tex", "kapitel/-entwurf.tex", "a-b.tex"] {
+            assert!(check_main_name(name).is_ok(), "{name}");
+        }
     }
 
     #[test]

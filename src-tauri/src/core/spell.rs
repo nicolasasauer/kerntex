@@ -277,7 +277,8 @@ impl Scanner<'_> {
     fn find_in_par(&self, from: usize, pat: &str) -> Option<usize> {
         let mut j = from;
         while j < self.b.len() {
-            if self.t[j..].starts_with(pat) {
+            // Bytes: `j` may stand inside a character (“30°”).
+            if self.b[j..].starts_with(pat.as_bytes()) {
                 return Some(j);
             }
             match self.b[j] {
@@ -785,6 +786,14 @@ Siehe \ref{fig:plot} und \cite[S.~3]{knuth84}, \label{sec:intro}
         assert_eq!(checked(t), ["don't", "Peter’s"]);
         let t = "Fran\\c{c}ois Gr\"o\"se \\\"{u}ber Ende\\\\ Zeile Text\\footnote{Notiz} \"zitiert\" \\textbf{fett}";
         assert_eq!(checked(t), ["Ende", "Zeile", "Text", "Notiz", "zitiert", "fett"]);
+    }
+
+    #[test]
+    fn tokenizer_survives_umlauts_in_and_after_math() {
+        assert_eq!(checked("Winkel $\\alpha = 30°$ hier"), ["Winkel", "hier"]);
+        assert_eq!(checked("Also \\(a \\cdot ä\\) und \\[ö = 1\\] weiter"), ["Also", "und", "weiter"]);
+        // A lone dollar sign with umlauts after it in the paragraph.
+        assert_eq!(checked("Preis $5 für mehr Größe\n\nNeuer Absatz"), ["Preis", "für", "mehr", "Größe", "Neuer", "Absatz"]);
     }
 
     #[test]
