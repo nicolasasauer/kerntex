@@ -485,7 +485,40 @@ export function suggestLabel(name: string | null, existing: Iterable<string>): s
 
 /** A line without an alignment point gets one at its first `=` (align would centre it otherwise). */
 export function alignAtEquals(line: string): string {
-  return line.includes("&") ? line : line.replace(/(?<![<>!:])=/, "&=");
+  if (line.includes("&")) return line;
+  // Only an = of the line itself: not the one in \sum_{i=1}, \frac{a=b}{c} or a matrix.
+  let depth = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (line.startsWith("\\begin{", i)) depth++;
+    else if (line.startsWith("\\end{", i)) depth--;
+    if (ch === "\\") i++;
+    else if (ch === "{" || ch === "[" || ch === "(") depth++;
+    else if (ch === "}" || ch === "]" || ch === ")") depth = Math.max(0, depth - 1);
+    else if (ch === "=" && depth === 0 && !/[<>!:]/.test(line[i - 1] ?? "")) return line.slice(0, i) + "&" + line.slice(i);
+  }
+  return line;
+}
+
+/**
+ * A piece that goes into an existing formula as it is: with a space where it
+ * would grow together with its neighbour. LaTeX: `\alpha` + `x` would be the
+ * unknown command `\alphax`. Typst: letters side by side are one name (`xfrac`).
+ * `shift`: how far the text moved to the right.
+ */
+export function padPiece(text: string, before: string, after: string, typst: boolean): { text: string; shift: number } {
+  const letter = /[A-Za-z]/;
+  const glued = (left: string, right: string) =>
+    letter.test(right[0] ?? "") && (typst ? letter.test(left.at(-1) ?? "") : /\\[A-Za-z]+$/.test(left));
+  const lead = glued(before, text) ? " " : "";
+  const trail = glued(text, after) ? " " : "";
+  return { text: lead + text + trail, shift: lead.length };
+}
+
+/** Whether `pos` is before `\begin{document}`: a formula there would be code in the preamble. */
+export function inPreamble(doc: string, pos: number): boolean {
+  const m = /^[^%\n]*\\begin\s*\{document\}/m.exec(doc);
+  return m != null && pos < m.index + m[0].length;
 }
 
 /**

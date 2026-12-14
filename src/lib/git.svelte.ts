@@ -254,8 +254,9 @@ class GitState {
 
   /**
    * Throws away the uncommitted changes of these files (after asking): edited
-   * and deleted files go back to the last commit, new files go to the trash.
-   * Open tabs show the restored text; Ctrl+Z in the editor brings the edits back.
+   * and deleted files go back to the last commit, new files go to the trash
+   * (their tabs close). Open tabs of the others show the restored text; Ctrl+Z
+   * in the editor brings the edits back.
    */
   async discard(changes: GitChange[]) {
     const root = this.#root;
@@ -266,19 +267,32 @@ class GitState {
     const parts = [`Discard ${what}?`, ""];
     if (fresh.length < list.length) parts.push(list.length === 1 ? "The file goes back to how it was in the last commit." : "Edited and deleted files go back to how they were in the last commit.");
     if (fresh.length) parts.push(fresh.length === 1 && list.length === 1 ? "It's a new file, so it moves to the trash." : `New files (${fresh.length}) move to the trash.`);
-    parts.push("", "While the file is open, Ctrl+Z in the editor brings your text back.");
+    // Only what is true for these files: a new file's tab closes, so Ctrl+Z can't help there.
+    const edited = list.filter((c) => c.kind !== "deleted" && !fresh.includes(c));
+    if (edited.length) {
+      parts.push("", list.length === 1 ? "While the file is open, Ctrl+Z in the editor brings your text back." : "In an edited file that is open, Ctrl+Z in the editor brings your text back.");
+    }
     if (!(await confirmDialog(parts.join("\n"), "Discard changes", { ok: "Discard", cancel: "Cancel" }))) return false;
+    if (this.op) return false;
     // Unsaved edits are saved first, so the reloaded tab isn't a conflict and Ctrl+Z still has them.
     await ws.saveAll();
     let failed = false;
-    for (const c of list) {
-      try {
-        await api.gitDiscard(root, c.path, c.oldPath);
-      } catch (e) {
-        failed = true;
-        toastError(toAppError(e));
+    // Commit, pull and push wait while files are put back.
+    await this.#run("Discarding changes", false, async () => {
+      for (const c of list) {
+        try {
+          await api.gitDiscard(root, c.path, c.oldPath);
+        } catch (e) {
+          failed = true;
+          toastError(toAppError(e));
+          continue;
+        }
+        if (!fresh.includes(c)) continue;
+        // The file is in the trash now: its tab goes with it (a new folder: the tabs of its files).
+        const gone = (p: string) => p === c.path || (c.path.endsWith("/") && p.startsWith(c.path));
+        for (const t of ws.tabs.filter((t) => gone(t.path) && !t.dirty && !t.conflict)) await ws.closeTab(t.path);
       }
-    }
+    });
     await ws.reloadFromDisk();
     await this.refresh();
     if (!failed) toast({ kind: "success", source: "Git", title: list.length === 1 ? `Discarded the changes to “${list[0].path}”` : `Discarded the changes to ${list.length} files` });

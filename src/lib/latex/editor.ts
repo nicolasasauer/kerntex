@@ -1,7 +1,7 @@
 // CodeMirror 6 setup for LaTeX. One EditorView; each open file keeps its own
 // EditorState (so undo history survives tab switches).
 
-import { EditorState, Compartment, Prec, StateEffect, Transaction, type Extension } from "@codemirror/state";
+import { EditorState, EditorSelection, Compartment, Prec, StateEffect, Transaction, type Extension } from "@codemirror/state";
 import {
   EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection,
   dropCursor, rectangularSelection, highlightSpecialChars, hoverTooltip,
@@ -21,6 +21,22 @@ import { findMissingPackages, usepackageInsertPos, PACKAGE_INFO } from "./packag
 import type { Diagnostic, ProjectRefs, ZoteroFound } from "../types";
 import { mathHover } from "./mathHover";
 import { spellChecking, recheckSpelling, spellMenuAtCursor, type SpellHost } from "./spell";
+import { emphasisMarks, toggleEmphasis, type Emphasis } from "./emphasis";
+
+/** Mod+B / Mod+I: bold or italic around every selection (one undo step). False: not a file for it. */
+export function emphasize(view: EditorView, path: string, kind: Emphasis): boolean {
+  const marks = emphasisMarks(path, kind);
+  if (!marks || view.state.readOnly) return false;
+  const doc = view.state.doc.toString();
+  view.dispatch(
+    view.state.changeByRange((r) => {
+      const ed = toggleEmphasis(doc, r.from, r.to, marks);
+      return { changes: { from: ed.from, to: ed.to, insert: ed.insert }, range: EditorSelection.range(ed.selFrom, ed.selTo) };
+    }),
+    { scrollIntoView: true, userEvent: "input.emphasis" },
+  );
+  return true;
+}
 
 export interface EditorHost extends SpellHost {
   onChange(path: string, text: string): void;
@@ -480,6 +496,18 @@ export function createEditor(parent: HTMLElement, host: EditorHost, opts: Editor
     /\.(tex|ltx)$/i.test(path) ? spellChecking(host, () => current) : [],
     wrapC.of(opts.wrap ? EditorView.lineWrapping : []),
     fontC.of(fontTheme(opts.fontSize)),
+    // Mod+B / Mod+I, before the keymap (Mod-i is "select the syntax around" there). Not
+    // a keymap entry: that would also take Mod+Shift+B (the sidebar) while Caps Lock is on.
+    Prec.high(EditorView.domEventHandlers({
+      keydown(e, v) {
+        const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+        const key = e.key.toLowerCase();
+        if (!mod || e.shiftKey || e.altKey || (key !== "b" && key !== "i")) return false;
+        if (!emphasize(v, current, key === "b" ? "bold" : "italic")) return false;
+        e.preventDefault();
+        return true;
+      },
+    })),
     keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => { opts.onSave(); return true; } },
       ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab,

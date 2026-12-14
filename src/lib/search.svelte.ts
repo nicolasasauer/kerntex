@@ -155,17 +155,22 @@ async function replaceInBuffer(query: SearchQuery, path: string, only: MatchAt[]
   return r.count;
 }
 
+/** The step in `search.undo` as it was made (the state holds a proxy of it). */
+let lastUndo: UndoStep | null = null;
+
 /**
  * Replaces matches: one (`only` with one position), all in one file, or all in
  * the results (`files` = every file). Open files change in the editor (Ctrl+Z
  * undoes it there), the others on disk.
  */
-async function replace(files: FileMatches[], only: MatchAt[] | null, label: string) {
+async function replace(files: FileMatches[], only: MatchAt[] | null, label: string, opts: { more?: boolean; rest?: UndoStep | null } = {}) {
   const p = ws.project;
   const query = search.resultsQuery;
   if (!p || !query || p.root !== search.root || search.replacing || files.length === 0) return;
   search.replacing = true;
   const undo: UndoStep = { label, disk: [], buffers: [] };
+  // "Replace the rest" goes on from the step before: one "Undo replace" takes back both.
+  const earlier = opts.rest && search.undo != null && lastUndo === opts.rest ? opts.rest : null;
   let count = 0;
   const failed: string[] = [];
   try {
@@ -197,7 +202,39 @@ async function replace(files: FileMatches[], only: MatchAt[] | null, label: stri
     search.replacing = false;
   }
   const changed = undo.disk.length + undo.buffers.length;
-  if (changed) search.undo = undo;
+  if (changed) {
+    if (earlier) {
+      // A file changed in both steps goes back to its text before the first.
+      for (const d of earlier.disk) {
+        const again = undo.disk.find((x) => x.path === d.path);
+        if (again) again.original = d.original;
+        else undo.disk.push(d);
+      }
+      for (const b of earlier.buffers) {
+        const again = undo.buffers.find((x) => x.path === b.path);
+        if (again) again.before = b.before;
+        else undo.buffers.push(b);
+      }
+    }
+    search.undo = undo;
+    lastUndo = undo;
+  }
+  await runSearch();
+  // The search had stopped at its limit: say what is left, and offer to go on.
+  const left = opts.more && search.root === p.root ? search.results : null;
+  if (left?.matchCount && changed && !failed.length) {
+    const n = `${left.matchCount}${left.truncated ? "+" : ""}`;
+    toast(
+      {
+        kind: "info", source: "KernTeX",
+        title: `Replaced ${count} match${count === 1 ? "" : "es"} in ${changed} file${changed === 1 ? "" : "s"}; ${n} more ${left.matchCount === 1 && !left.truncated ? "is" : "are"} left`,
+        body: "The search stops at 5000 results, so the other files weren't touched yet.",
+        action: { label: "Replace the rest", run: () => void replace(left.files, null, "Replace all", { more: left.truncated, rest: undo }) },
+      },
+      15000,
+    );
+    return;
+  }
   if (failed.length) {
     toast({ kind: "warning", source: "KernTeX", title: `${failed.length} file${failed.length === 1 ? " was" : "s were"} left unchanged`, body: failed.slice(0, 5).join("\n") + (failed.length > 5 ? "\n…" : "") }, 9000);
   } else if (count > 1 || changed > 1) {
@@ -206,7 +243,6 @@ async function replace(files: FileMatches[], only: MatchAt[] | null, label: stri
       6000,
     );
   }
-  await runSearch();
 }
 
 export function replaceOne(file: FileMatches, i: number) {
@@ -221,15 +257,20 @@ export function replaceInFile(file: FileMatches) {
 export async function replaceAll() {
   const r = search.results;
   if (!r || r.files.length === 0) return;
-  if (r.files.length > 1) {
+  if (r.files.length > 1 || r.truncated) {
+    const how = "Open files change in the editor (Ctrl+Z undoes it there); the others are saved right away. “Undo replace” in the search panel restores all of them.";
+    const files = `${r.files.length} file${r.files.length === 1 ? "" : "s"}`;
     const ok = await confirmDialog(
-      `Replace ${r.matchCount} match${r.matchCount === 1 ? "" : "es"} in ${r.files.length} files with “${search.replacement}”?\n\nOpen files change in the editor (Ctrl+Z undoes it there); the others are saved right away. “Undo replace” in the search panel restores all of them.`,
+      r.truncated
+        ? // The count is where the search stopped, not what will be replaced.
+          `Replace every match in the ${files} listed with “${search.replacement}”?\n\nThe search stopped at ${r.matchCount} results, so there are more than it shows: all matches in the listed files are replaced, and none in other files yet. Afterwards you see what is left and can replace that too.\n\n${how}`
+        : `Replace ${r.matchCount} match${r.matchCount === 1 ? "" : "es"} in ${files} with “${search.replacement}”?\n\n${how}`,
       "Replace in project",
       { ok: "Replace all", cancel: "Cancel" },
     );
     if (!ok) return;
   }
-  await replace(r.files, null, "Replace all");
+  await replace(r.files, null, "Replace all", { more: r.truncated });
 }
 
 /** Restores the files the last replace changed, where they haven't been changed again since. */
@@ -239,13 +280,30 @@ export async function undoReplace() {
   if (!p || !u || p.root !== search.root) return;
   search.undo = null;
   const skipped: string[] = [];
-  for (const b of u.buffers) {
-    if (ws.editor?.text(b.path) === b.after) {
-      ws.editor.applyText(b.path, b.before);
-      ws.onEdit(b.path, b.before);
-    } else skipped.push(b.path);
-  }
+  /** Skipped files that are open: there Ctrl+Z still helps. */
+  let open = 0;
   let wrote = false;
+  for (const b of u.buffers) {
+    const now = ws.editor?.text(b.path);
+    if (now === b.after) {
+      ws.editor!.applyText(b.path, b.before);
+      ws.onEdit(b.path, b.before);
+    } else if (now != null && isOpen(b.path)) {
+      skipped.push(b.path);
+      open++;
+    } else {
+      // Its tab was closed since: saved with the replacement, or closed without saving.
+      try {
+        const disk = await api.readFile(p.root, b.path);
+        if (disk === b.after) {
+          await api.writeFile(p.root, b.path, b.before);
+          wrote = true;
+        } else if (disk !== b.before) skipped.push(b.path);
+      } catch {
+        skipped.push(b.path);
+      }
+    }
+  }
   for (const d of u.disk) {
     try {
       // Only if nobody changed it since (the tag of what the replace wrote).
@@ -260,7 +318,7 @@ export async function undoReplace() {
     void ws.loadRefs();
   }
   if (skipped.length) {
-    toast({ kind: "warning", source: "KernTeX", title: "Some files changed since the replace", body: `Left as they are: ${skipped.join(", ")}. Undo there with Ctrl+Z if needed.` }, 9000);
+    toast({ kind: "warning", source: "KernTeX", title: "Some files changed since the replace", body: `Left as they are: ${skipped.join(", ")}.${open ? " In an open file, Ctrl+Z still takes the replacement back." : ""}` }, 9000);
   } else {
     toast({ kind: "success", source: "KernTeX", title: "Replace undone" }, 2500);
   }

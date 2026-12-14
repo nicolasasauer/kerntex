@@ -38,7 +38,7 @@ const SYMBOLS: Record<string, string> = {
   gcd: "gcd", deg: "deg", arg: "arg", Pr: "Pr", bmod: "mod", mod: "mod",
   // Spacing and odds
   ",": "thin", ":": "med", ";": "thick", "!": "", quad: "quad", qquad: "wide", " ": "space",
-  "%": "%", "#": "#", "&": "amp", _: "\\_", "{": "\\{", "}": "\\}", "|": "||", colon: "colon", langle: "chevron.l", rangle: "chevron.r",
+  "%": "%", "#": "\\#", $: "\\$", "&": "amp", _: "\\_", "{": "\\{", "}": "\\}", "|": "||", colon: "colon", langle: "chevron.l", rangle: "chevron.r",
   lfloor: "floor.l", rfloor: "floor.r", lceil: "ceil.l", rceil: "ceil.r", lvert: "|", rvert: "|", vert: "|", Vert: "||",
   prime: "prime", angle: "angle", square: "square", Box: "square", triangle: "triangle", star: "star", dagger: "dagger",
 };

@@ -526,6 +526,7 @@ fn compile_once(req: &CompileRequest, cancel: &CancelHandle, on_progress: &mut (
     diagnostics::mark_unconfirmed_reruns(&mut diags);
     diagnostics::mark_follow_ups(&mut diags);
     diagnostics::locate_missing_files(&mut diags, |f| project::read_text(&root, f).ok());
+    diagnostics::drop_advice_already_followed(&mut diags, &tex_log);
 
     if let Some(reason) = unsandboxed {
         diags.push(Diagnostic {

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { BLOCKS } from "../src/lib/math/catalog.ts";
 import { latexToTypst, typstFormulaText, fillSlots, numbersEquations, setRulePos } from "../src/lib/math/typst.ts";
 import { parseMacros, katexMacros, macroBlocks } from "../src/lib/math/macros.ts";
+import { padPiece, inPreamble } from "../src/lib/math/formula.ts";
 import { editableInner, previewSourceMapped, splitLines, alignAtEquals, enclosingPiece, removePiece, matchHint, dropResult, insertBlock, mapFormula, previewSource } from "../src/lib/math/formula.ts";
 import katex from "katex";
 import { typstMathRanges } from "../src/lib/latex/mathRanges.ts";
@@ -250,4 +251,38 @@ test("a block dropped before, after or on the 2 of b^2 stays in the exponent", (
   assert.equal(dropResult(code, 2, 3, t, [2, 3]).edit.code, "b^{\\sqrt{2}} - 4ac");
   // Without `script` (after the whole b^2, beside it) it goes outside.
   assert.equal(dropResult(code, 3, 3, "+", undefined).edit.code, "b^2+ - 4ac");
+});
+
+test("several lines: the & goes to an = of the line itself", () => {
+  assert.equal(alignAtEquals("\\sum_{i=1}^{n} q^i = \\frac{1-q^{n+1}}{1-q}"), "\\sum_{i=1}^{n} q^i &= \\frac{1-q^{n+1}}{1-q}");
+  assert.equal(alignAtEquals("\\sum_{i=1}^{n} i"), "\\sum_{i=1}^{n} i");
+  assert.equal(alignAtEquals("f(x=1) = 2"), "f(x=1) &= 2");
+  assert.equal(alignAtEquals("\\begin{cases} a = 1 \\end{cases} = b"), "\\begin{cases} a = 1 \\end{cases} &= b");
+  assert.equal(alignAtEquals("a \\{ = b"), "a \\{ &= b");
+  assert.equal(alignAtEquals("a := b"), "a := b");
+});
+
+test("a piece put into a formula doesn't grow together with its neighbours", () => {
+  assert.deepEqual(padPiece("x", "\\alpha + \\beta", "", false), { text: " x", shift: 1 });
+  assert.deepEqual(padPiece("\\alpha", "2", "x", false), { text: "\\alpha ", shift: 0 });
+  assert.deepEqual(padPiece("x", "a + ", " + b", false), { text: "x", shift: 0 });
+  assert.deepEqual(padPiece("x", "a", "b", false), { text: "x", shift: 0 });
+  assert.deepEqual(padPiece("\\alpha", "", "^2", false), { text: "\\alpha", shift: 0 });
+  // Typst: letters side by side are one name.
+  assert.deepEqual(padPiece("frac(1, 2)", "x", "", true), { text: " frac(1, 2)", shift: 1 });
+  assert.deepEqual(padPiece("alpha", "2 ", "x", true), { text: "alpha ", shift: 0 });
+  assert.deepEqual(padPiece("(a)", "x", "y", true), { text: "(a)", shift: 0 });
+});
+
+test("before \\begin{document} is not a place for a formula", () => {
+  const doc = "\\documentclass{article}\n% \\begin{document}\n\\usepackage{amsmath}\n\\begin{document}\nText\n";
+  assert.equal(inPreamble(doc, 0), true);
+  assert.equal(inPreamble(doc, doc.indexOf("\\usepackage")), true);
+  assert.equal(inPreamble(doc, doc.indexOf("Text")), false);
+  // A chapter file has no preamble.
+  assert.equal(inPreamble("\\section{A}\nText", 0), false);
+});
+
+test("Typst: # and $ keep their backslash", () => {
+  assert.equal(ty("\\# + \\$"), "\\# + \\$");
 });

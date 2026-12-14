@@ -13,6 +13,8 @@ import { mcp, disconnectAgents } from "./mcp.svelte";
 import { platform, isCompact } from "./platform.svelte";
 import { zotero, citeFromZotero, addMissingCited, zoteroReachable } from "./zotero.svelte";
 import { openProjectSearch } from "./search.svelte";
+import { emphasize } from "./latex/editor";
+import { emphasisMarks, type Emphasis } from "./latex/emphasis";
 
 export const ui = $state({
   palette: false,
@@ -96,6 +98,14 @@ function toggleTabFocus() {
   ws.editor.view.focus();
 }
 
+/** A file with bold and italic markup (LaTeX, Typst) is in front. */
+const canEmphasize = () => ws.editor != null && ws.active != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text") && emphasisMarks(ws.active, "bold") != null;
+function emphasizeActive(kind: Emphasis) {
+  if (!ws.editor || !ws.active) return;
+  emphasize(ws.editor.view, ws.active, kind);
+  ws.editor.view.focus();
+}
+
 const desktop = () => !platform.mobile;
 /** A LaTeX or Typst file is open in the editor (what the formula builder writes). */
 const formulaEditorOpen = () => ws.editor != null && /\.(tex|ltx|typ)$/i.test(ws.active ?? "") && ws.tabs.some((t) => t.path === ws.active && t.kind === "text");
@@ -127,7 +137,7 @@ export const commands: Command[] = [
   { id: "exportPdf", keywords: "download save pdf", title: "Export PDF…", group: "Export", when: hasProject, run: () => ws.exportPdf() },
   { id: "exportZip", title: "Export project as ZIP…", group: "Export", when: hasProject, run: () => ws.exportZip(false) },
   { id: "exportCleanZip", title: "Export clean ZIP (for arXiv / journals)…", group: "Export", when: hasProject, run: () => ws.exportZip(true) },
-  { id: "toggleTree", title: "Toggle sidebar (files / Git)", group: "View", shortcut: "Mod+B", when: () => hasProject() && !isCompact(), run: () => (settings.layout.treeOpen = !settings.layout.treeOpen) },
+  { id: "toggleTree", title: "Toggle sidebar (files / Git)", group: "View", shortcut: "Mod+Shift+B", when: () => hasProject() && !isCompact(), run: () => (settings.layout.treeOpen = !settings.layout.treeOpen) },
   { id: "togglePdf", title: "Toggle PDF preview", group: "View", shortcut: "Mod+Shift+P", when: () => hasProject() && !isCompact(), run: () => (settings.layout.pdfOpen = !settings.layout.pdfOpen) },
   { id: "toggleProblems", keywords: "errors warnings log", title: "Toggle problems panel", group: "View", shortcut: "Mod+J", when: hasProject, run: () => { if (isCompact()) ui.mobileView = "problems"; else settings.layout.problemsOpen = !settings.layout.problemsOpen; } },
   { id: "rawLog", keywords: "log output", title: "Show raw log", group: "Build", when: hasProject, run: () => { settings.layout.problemsOpen = true; ui.bottomTab = "log"; if (isCompact()) ui.mobileView = "problems"; } },
@@ -136,6 +146,8 @@ export const commands: Command[] = [
   { id: "showInPdf", keywords: "synctex forward search sync jump pdf", title: `Show in PDF (jump from the cursor; or ${isMac ? "⌘" : "Ctrl"}+click in the editor)`, group: "Edit", when: () => ws.project != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => ws.showInPdf() },
   { id: "tabFocus", keywords: "accessibility keyboard tab indent focus escape trap", title: "Tab key moves focus out of the editor (toggle; once: Esc, then Tab)", group: "Edit", when: () => ws.editor != null && ws.tabs.some((t) => t.path === ws.active && t.kind === "text"), run: () => toggleTabFocus() },
   { id: "find", keywords: "search replace", title: "Find / replace in file", group: "Edit", shortcut: "Mod+F", when: () => ws.active != null, run: () => { if (ws.editor) openSearchPanel(ws.editor.view); } },
+  { id: "bold", keywords: "strong fett textbf emphasis format", title: "Bold (\\textbf; Typst: *…*)", group: "Edit", shortcut: "Mod+B", when: canEmphasize, run: () => emphasizeActive("bold") },
+  { id: "italic", keywords: "emphasis kursiv emph format", title: "Italic (\\emph; Typst: _…_)", group: "Edit", shortcut: "Mod+I", when: canEmphasize, run: () => emphasizeActive("italic") },
   { id: "formula", keywords: "equation math formula symbol greek fraction root integral sum matrix gleichung formel bruch wurzel", title: "Insert or edit formula…", group: "Edit", shortcut: "Alt+=", when: formulaEditorOpen, run: () => (ui.formula = true) },
   { id: "projectSearch", keywords: "find grep all files everywhere", title: "Search in project", group: "Edit", shortcut: "Mod+Shift+F", when: () => hasProject() && !isCompact(), run: () => openProjectSearch() },
   { id: "projectReplace", keywords: "rename find all files everywhere", title: "Replace in project", group: "Edit", shortcut: "Mod+Shift+H", when: () => hasProject() && !isCompact(), run: () => openProjectSearch({ replace: true }) },
@@ -189,6 +201,7 @@ export function handleGlobalKey(e: KeyboardEvent) {
   for (const c of commands) {
     if (!c.shortcut || (c.when && !c.when())) continue;
     if (c.id === "find") continue; // CodeMirror handles Mod+F itself
+    if (c.id === "bold" || c.id === "italic") continue; // the editor's own keys: not from a text field elsewhere
     if (c.id === "cancel" && document.activeElement?.closest(".cm-editor")) continue;
     if (matches(e, c.shortcut)) {
       e.preventDefault();

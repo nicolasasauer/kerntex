@@ -95,7 +95,9 @@ export async function initMcp() {
   });
   await Promise.all([
     api.onMcpRequest((r) => void handle(r)),
-    api.onMcpClients((c) => (mcp.clients = c)),
+    api.onMcpClients((c) => {
+      mcp.clients = c;
+    }),
     api.onMcpActivity((a) => {
       mcp.activity = [{ ...a, at: Date.now() }, ...mcp.activity].slice(0, MAX_ACTIVITY);
       if (a.ok && (a.tool === "edit_file" || a.tool === "create_file")) {
@@ -103,7 +105,9 @@ export async function initMcp() {
       }
     }),
   ]);
-  api.mcpClients().then((c) => (mcp.clients = c)).catch(() => {});
+  api.mcpClients().then((c) => {
+    mcp.clients = c;
+  }).catch(() => {});
 }
 
 export async function loadSetup() {

@@ -365,6 +365,23 @@ pub fn parse_tex_log_in(log: &str, root: Option<&Path>) -> Vec<Diagnostic> {
     finish(out)
 }
 
+/// The overfull-line hint recommends microtype; in a document that loads it
+/// already (the build's log names the file), that advice goes.
+pub fn drop_advice_already_followed(diags: &mut [Diagnostic], tex_log: &str) {
+    if !tex_log.contains("microtype.sty") {
+        return;
+    }
+    for d in diags.iter_mut().filter(|d| d.message.starts_with("Overfull \\hbox")) {
+        if let Some(h) = d.hint.as_mut().filter(|h| h.ends_with(OR_MICROTYPE)) {
+            h.truncate(h.len() - OR_MICROTYPE.len());
+            *h = h.replacen("Rephrase it, allow", "Rephrase it, or allow", 1);
+            h.push('.');
+        }
+    }
+}
+
+const OR_MICROTYPE: &str = ", or load \\usepackage{microtype}.";
+
 /// TeX reports a missing package or class on the line it had read up to when
 /// it gave up, usually the one *after* `\usepackage{…}`. Point such errors at
 /// the package name in the `\usepackage` / `\documentclass` line instead, and
@@ -1808,6 +1825,21 @@ mod tests {
         let mut d = parse_tectonic("error: main.tex:7: LaTeX Error: File `other.sty' not found.\n");
         locate_missing_files(&mut d, |_| Some("\\usepackage{otherx}\n\\usepackagex{other}\n".into()));
         assert_eq!((d[0].line, d[0].column), (Some(7), None));
+    }
+
+    #[test]
+    fn microtype_is_not_recommended_to_a_document_that_loads_it() {
+        let log = "Overfull \\hbox (12.0pt too wide) in paragraph at lines 5--6\n";
+        let mut d = parse_tex_log_in(log, None);
+        let before = d[0].hint.clone().unwrap();
+        assert!(before.ends_with(OR_MICROTYPE), "{before}");
+        drop_advice_already_followed(&mut d, log);
+        assert_eq!(d[0].hint.as_deref(), Some(before.as_str()));
+        drop_advice_already_followed(&mut d, "(/usr/share/texmf/tex/latex/microtype/microtype.sty\n");
+        assert_eq!(
+            d[0].hint.as_deref(),
+            Some("A line sticks out into the margin. Rephrase it, or allow hyphenation (e.g. long URLs with \\url{…}).")
+        );
     }
 
     #[test]

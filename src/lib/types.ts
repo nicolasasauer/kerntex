@@ -66,6 +66,8 @@ export interface SpellResult {
   language: SpellLang | null;
   /** Misspelled words as [from, to) editor positions. */
   misspelled: [number, number][];
+  /** Those of them in a passage of the other language (\foreignlanguage …). */
+  other?: [number, number][];
 }
 
 export interface BuildHints {

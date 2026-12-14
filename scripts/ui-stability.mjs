@@ -257,7 +257,7 @@ test("Narrow window (200 % zoom): the sidebar floats over the editor instead of 
   assert.equal(await page.locator("aside.tree").count(), 0, "with a file open, the editor gets the whole width");
   const left = await editorLeft();
   assert.ok(left < 10, `the editor starts at the left edge (x = ${left})`);
-  await page.keyboard.press("Control+b");
+  await page.keyboard.press("Control+Shift+b");
   await page.locator("aside.tree.floating").waitFor();
   assert.equal(await editorLeft(), left, "opening the sidebar doesn't move the editor");
   assert.equal(await page.locator("main[inert]").count(), 1, "what's under the sidebar is out of reach, like under a dialog");
@@ -266,7 +266,7 @@ test("Narrow window (200 % zoom): the sidebar floats over the editor instead of 
   await page.locator("aside.tree").waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Toggle file tree", "Escape closes it and focus goes back to its button");
   assert.equal(await page.locator("main[inert]").count(), 0);
-  await page.keyboard.press("Control+b");
+  await page.keyboard.press("Control+Shift+b");
   await page.locator("aside.tree [role=treeitem]", { hasText: "references.bib" }).click();
   await page.locator("aside.tree").waitFor({ state: "detached" });
   await page.context().close();
@@ -536,9 +536,9 @@ function audit() {
   return [...new Set(problems)];
 }
 
-/** Opens the sidebar (Ctrl+B) when it is closed. */
+/** Opens the sidebar (Ctrl+Shift+B) when it is closed. */
 async function openSidebar(page) {
-  if (!(await page.locator("aside.tree").count())) await page.keyboard.press("Control+b");
+  if (!(await page.locator("aside.tree").count())) await page.keyboard.press("Control+Shift+b");
   await page.locator("aside.tree").waitFor();
   await page.waitForTimeout(300);
 }

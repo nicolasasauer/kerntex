@@ -90,7 +90,7 @@
     </button>
     {#if !isCompact() && !menuBarShown()}<FileMenu />{/if}
     {#if ws.project && !isCompact()}
-      <button class="icon-btn" aria-pressed={settings.layout.treeOpen} title="Toggle file tree ({fmt('Mod+B')})" aria-label="Toggle file tree" onclick={() => (settings.layout.treeOpen = !settings.layout.treeOpen)}>
+      <button class="icon-btn" aria-pressed={settings.layout.treeOpen} title="Toggle file tree ({fmt('Mod+Shift+B')})" aria-label="Toggle file tree" onclick={() => (settings.layout.treeOpen = !settings.layout.treeOpen)}>
         <PanelLeft size={16} />
       </button>
     {/if}

@@ -30,7 +30,7 @@
 </script>
 
 <div class="tabs" role="tablist" aria-label="Sidebar">
-  <button role="tab" class="tab" class:active={L.side === "files"} aria-selected={L.side === "files"} title="Files ({fmt('Mod+B')} toggles the sidebar)" onclick={() => (L.side = "files")}>
+  <button role="tab" class="tab" class:active={L.side === "files"} aria-selected={L.side === "files"} title="Files ({fmt('Mod+Shift+B')} toggles the sidebar)" onclick={() => (L.side = "files")}>
     <Files size={14} aria-hidden="true" />
     <span class="label">Files</span>
   </button>
