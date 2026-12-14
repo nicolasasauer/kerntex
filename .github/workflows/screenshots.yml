@@ -46,7 +46,12 @@ jobs:
       - name: Take screenshots
         run: npm run screenshots
 
+      # A release must not end red because of this: the installers are published by then.
+      # It fails while the repository doesn't let Actions open pull requests
+      # (Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests").
       - name: Open a pull request if they changed
+        id: pr
+        continue-on-error: true
         uses: peter-evans/create-pull-request@v8
         with:
           branch: chore/screenshots
@@ -60,3 +65,10 @@ jobs:
             docs/screenshots/*.png
             docs/store/*.png
           delete-branch: true
+
+      - name: Say so when the pull request could not be opened
+        if: steps.pr.outcome == 'failure'
+        run: |
+          msg="The new screenshots could not be put into a pull request. If the branch chore/screenshots was pushed, open the pull request from it by hand; to let this workflow do it, allow GitHub Actions to create pull requests under Settings → Actions → General."
+          echo "::warning title=Screenshots: no pull request::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
