@@ -293,7 +293,7 @@ class GitState {
         for (const t of ws.tabs.filter((t) => gone(t.path) && !t.dirty && !t.conflict)) await ws.closeTab(t.path);
       }
     });
-    await ws.reloadFromDisk();
+    await this.#filesChanged();
     await this.refresh();
     if (!failed) toast({ kind: "success", source: "Git", title: list.length === 1 ? `Discarded the changes to “${list[0].path}”` : `Discarded the changes to ${list.length} files` });
     return !failed;
@@ -386,7 +386,7 @@ class GitState {
     if (pullFirst) {
       const r = await this.#run(`Getting changes from ${this.remoteName}…`, true, () => api.gitPull(root), "pull");
       this.#pulled();
-      if (r.updated) await this.#afterPull();
+      if (r.updated) await this.#filesChanged();
       if (r.conflicts.length) {
         this.#conflictToast(r.conflicts);
         return false;
@@ -417,7 +417,7 @@ class GitState {
     try {
       const r = await this.#run(`Getting changes from ${this.remoteName}…`, true, () => api.gitPull(root), "pull");
       this.#pulled();
-      if (r.updated) await this.#afterPull();
+      if (r.updated) await this.#filesChanged();
       if (r.conflicts.length) this.#conflictToast(r.conflicts);
       else toast({ kind: "success", source: "Git", title: r.updated ? "Got the latest changes" : "Already up to date" }, 2500);
     } catch (e) {
@@ -434,8 +434,8 @@ class GitState {
     this.#announceToast = null;
   }
 
-  /** Files on disk changed: show the new text in open tabs, recompile. */
-  async #afterPull() {
+  /** Files on disk changed (pull, discard, merge abort): show the new text in open tabs, recompile. */
+  async #filesChanged() {
     await ws.reloadFromDisk();
     if (settings.compileOnSave) ws.compile();
   }
@@ -546,7 +546,7 @@ class GitState {
     if (!root || this.op) return;
     try {
       await this.#run("Aborting the merge…", false, () => api.gitAbortMerge(root));
-      await ws.reloadFromDisk();
+      await this.#filesChanged();
       toast({ kind: "info", source: "Git", title: "Merge aborted", body: "Your files are back to how they were before the pull." });
     } catch (e) {
       toastError(toAppError(e));
