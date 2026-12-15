@@ -34,6 +34,7 @@ No TeX installation needed: KernTeX ships with [Tectonic](https://tectonic-types
 ## Features
 
 - **Overleaf-style layout** — file tree, editor with tabs, PDF preview, collapsible problems panel; all panels resizable.
+- **Import from GitHub** — paste `owner/repo` or any GitHub link (even one to a file or folder in the repository) on the start screen or in *File → Import from GitHub…*, choose where it goes, and KernTeX clones it and opens it, ready to commit and push. GitLab, Codeberg, Overleaf's Git access and any other Git URL work the same way; private repositories ask for a sign-in.
 - **File menu** — new, open, import, recent projects and export in the top left; the logo leads back to the start screen.
 - **Jump between PDF and source** — double-click a place in the PDF to see the line that made it; Ctrl+click in the editor (Cmd+click on macOS) shows that spot in the PDF. Works for LaTeX and Typst.
 - **Clickable PDF links** — table of contents, references and citations jump to their target; web links open in your browser.

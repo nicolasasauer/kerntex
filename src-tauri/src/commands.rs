@@ -715,10 +715,14 @@ pub async fn delete_project(app: AppHandle, root: String) -> Result<()> {
     blocking(move || project::delete_project(&dir, Path::new(&root))).await
 }
 
-/// Clones a repository into the projects folder; progress arrives as `git://progress`.
+/// Clones a repository into a new folder under `dest_parent` (the desktop's
+/// choice) or the projects folder; progress arrives as `git://progress`.
 #[tauri::command]
-pub async fn git_clone(app: AppHandle, state: State<'_, AppState>, url: String) -> Result<String> {
-    let dir = documents_dir(&app)?;
+pub async fn git_clone(app: AppHandle, state: State<'_, AppState>, url: String, dest_parent: Option<String>) -> Result<String> {
+    let dir = match dest_parent.filter(|d| !d.trim().is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => documents_dir(&app)?,
+    };
     let cancel = state.git.clone();
     let ask = git_ask(&app, &state.prompts);
     blocking(move || {

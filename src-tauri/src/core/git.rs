@@ -288,6 +288,13 @@ fn explain(action: &str, stderr: &str, stdout: &str) -> AppError {
             )
             .code(SIGN_IN);
         }
+        if action == "clone" {
+            return e(
+                &title,
+                "Check the address first: GitHub and GitLab ask for a sign-in when a repository doesn't exist, too. If it is private, sign in with your username and an access token as the password (GitHub, GitLab and Overleaf don't accept your account password here).",
+            )
+            .code(SIGN_IN);
+        }
         return e(
             &title,
             "Check your username and use an access token as the password (GitHub, GitLab and Overleaf don't accept your account password here), then sign in again.",
@@ -296,6 +303,12 @@ fn explain(action: &str, stderr: &str, stdout: &str) -> AppError {
     }
     if low.contains("repository not found") || low.contains("does not appear to be a git repository") || low.contains("returned error: 404")
     {
+        if action == "clone" {
+            return e(
+                "The repository wasn't found",
+                "Check the address (copy it from the repository's page, e.g. https://github.com/owner/repo). If the repository is private, your account needs access to it.",
+            );
+        }
         return e(
             "The remote repository wasn't found",
             "Check the remote URL in the Git panel, and that your account has access to the repository.",
@@ -1712,6 +1725,20 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         );
         assert_eq!(explain("commit", "", "nothing to commit, working tree clean").title, "Nothing to commit");
         assert_eq!(explain("x", "weird", "").title, "Git couldn't x");
+    }
+
+    #[test]
+    fn clone_errors_point_at_the_address() {
+        let e = explain("clone", "remote: Repository not found.\nfatal: repository 'https://github.com/you/thesis.git/' not found", "");
+        assert_eq!(e.title, "The repository wasn't found");
+        assert!(e.hint.as_deref().unwrap().contains("Check the address"));
+        // GitHub answers a missing repository with a sign-in request.
+        let e = explain("clone", "fatal: could not read Username for 'https://github.com': terminal prompts disabled", "");
+        assert_eq!(e.title, "Sign-in to github.com failed");
+        assert_eq!(e.code, Some(SIGN_IN));
+        if credentials_file().is_none() {
+            assert!(e.hint.as_deref().unwrap().starts_with("Check the address first"));
+        }
     }
 
     #[test]

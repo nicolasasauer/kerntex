@@ -3,6 +3,7 @@
   import FilePlus from "@lucide/svelte/icons/file-plus";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import FileArchive from "@lucide/svelte/icons/file-archive";
+  import FolderGit from "@lucide/svelte/icons/folder-git";
   import Folder from "@lucide/svelte/icons/folder";
   import Download from "@lucide/svelte/icons/download";
   import X from "@lucide/svelte/icons/x";
@@ -25,6 +26,7 @@
       command("newProject", FilePlus),
       command("openFolder", FolderOpen),
       command("importZip", FileArchive, "Import ZIP…"),
+      command("clone", FolderGit, "Import from GitHub…"),
     ];
     const recent = recentOthers(ws.project?.root);
     if (recent.length > 0) {
