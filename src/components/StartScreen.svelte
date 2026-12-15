@@ -2,6 +2,7 @@
   import FilePlus from "@lucide/svelte/icons/file-plus";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import FileArchive from "@lucide/svelte/icons/file-archive";
+  import FolderGit from "@lucide/svelte/icons/folder-git";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import X from "@lucide/svelte/icons/x";
   import Folder from "@lucide/svelte/icons/folder";
@@ -41,11 +42,15 @@
         <span><b>Open folder</b><small>Any folder with .tex or .typ files</small></span>
         <kbd>{fmt("Mod+O")}</kbd>
       </button>
-      <button class="action" onclick={() => ws.importZip()}>
-        <FileArchive size={22} />
-        <span><b>Import ZIP</b><small>e.g. Overleaf: Menu → Download → Source</small></span>
+      <button class="action third" onclick={() => (ui.clone = true)}>
+        <FolderGit size={22} />
+        <span><b>Import from GitHub</b><small>Or any Git repository</small></span>
       </button>
-      <button class="action" onclick={() => ws.openWelcome()}>
+      <button class="action third" onclick={() => ws.importZip()}>
+        <FileArchive size={22} />
+        <span><b>Import ZIP</b><small>e.g. from Overleaf</small></span>
+      </button>
+      <button class="action third" onclick={() => ws.openWelcome()}>
         <Sparkles size={22} />
         <span><b>Example project</b><small>A guided tour of LaTeX</small></span>
       </button>
@@ -120,10 +125,23 @@
     margin: var(--space-1_5) 0 var(--space-8);
     font-size: var(--text-lg);
   }
+  /* Two wide tiles (with shortcuts), then three narrower ones. */
   .actions {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(6, 1fr);
     gap: var(--space-2);
+  }
+  .action {
+    grid-column: span 3;
+  }
+  .action.third {
+    grid-column: span 2;
+  }
+  @media (max-width: 640px) {
+    .action,
+    .action.third {
+      grid-column: 1 / -1;
+    }
   }
   .action {
     display: flex;

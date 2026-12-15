@@ -31,6 +31,8 @@ const defaults = {
   showGenerated: false,
   pdfZoom: "fit-width" as "fit-width" | "fit-page" | number,
   recent: [] as RecentProject[],
+  /** Desktop: folder the last repository was cloned into; empty = Documents. */
+  cloneParent: "",
   welcomed: false,
   /** MCP server: AI agents may work on the open project. Off until the user turns it on. */
   mcpEnabled: false,

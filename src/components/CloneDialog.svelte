@@ -1,10 +1,14 @@
 <script lang="ts">
-  // Android: get a project from GitHub, GitLab, Overleaf … into the app.
+  // “Import from GitHub”: clone a project from GitHub, GitLab, Overleaf …
+  // On Android into the app's projects, on the desktop into a folder of the user's choice.
   import GitBranch from "@lucide/svelte/icons/git-branch";
+  import Folder from "@lucide/svelte/icons/folder";
   import KeyRound from "@lucide/svelte/icons/key-round";
   import Modal from "./Modal.svelte";
   import { onMount } from "svelte";
-  import { api, copyText, toAppError } from "../lib/api";
+  import { api, copyText, joinPath, pickFolder, toAppError } from "../lib/api";
+  import { cloneTarget } from "../lib/gitUrl";
+  import { settings } from "../lib/settings.svelte";
   import { needGitSignIn, ui } from "../lib/commands.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { platform } from "../lib/platform.svelte";
@@ -19,9 +23,20 @@
   /** Why the last try failed; stays until the next one (a toast is gone too soon to read Git's message on a phone). */
   let error: AppError | null = $state(null);
 
+  /** What `git clone` gets: `owner/repo` and links into a GitHub repository are expanded. */
+  const target = $derived(cloneTarget(url));
+  /** Desktop: the folder the project folder is created in. */
+  let parent = $state(settings.cloneParent || platform.projectsDir);
+  const folderName = $derived(
+    target?.url
+      .replace(/[/\\]+$/, "")
+      .split(/[/:\\]/)
+      .pop()
+      ?.replace(/\.git$/i, "") || null,
+  );
   const host = $derived(
     (() => {
-      const m = url.trim().match(/^https?:\/\/(?:[^@/]+@)?([^/:]+)/i);
+      const m = (target?.url ?? "").match(/^https?:\/\/(?:[^@/]+@)?([^/:]+)/i);
       return m ? m[1].toLowerCase() : null;
     })(),
   );
@@ -41,7 +56,8 @@
     running = true;
     line = "Connecting…";
     try {
-      const root = await api.gitClone(url.trim());
+      const root = platform.mobile ? await api.gitClone(target!.url) : await api.gitClone(target!.url, parent);
+      if (!platform.mobile) settings.cloneParent = parent;
       ui.clone = false;
       toast({ kind: "success", source: "Git", title: "Repository cloned", body: root.split("/").pop() ?? null });
       await ws.openProject(root);
@@ -61,13 +77,18 @@
     if (!ui.gitAccounts && platform.managesGitLogins) api.gitLogins().then((l) => (logins = l)).catch(() => {});
   });
 
+  async function chooseFolder() {
+    const dir = await pickFolder("Where should the project folder be created?");
+    if (dir) parent = dir;
+  }
+
   function close() {
     if (running) api.gitCancel().catch(() => {});
     ui.clone = false;
   }
 </script>
 
-<Modal title="Clone a Git repository" width={520} onClose={close}>
+<Modal title="Import from GitHub" width={560} onClose={close}>
   <form
     class="body"
     onsubmit={(e) => {
@@ -76,11 +97,13 @@
     }}
   >
     <label>
-      <span>Repository URL</span>
+      <span>Repository</span>
+      <!-- svelte-ignore a11y_autofocus -->
       <input
         class="input"
         bind:value={url}
-        placeholder="https://github.com/you/thesis.git"
+        placeholder="owner/repo or https://github.com/owner/repo"
+        autofocus={!platform.mobile}
         inputmode="url"
         autocapitalize="off"
         autocomplete="off"
@@ -89,8 +112,11 @@
         disabled={running}
       />
     </label>
+    {#if target?.expanded}
+      <p class="small resolved" aria-live="polite">Clones <code>{target.url}</code></p>
+    {/if}
     <p class="muted small">
-      Works with GitHub, GitLab, Codeberg, Overleaf (<i>Menu → Git</i>) and any HTTPS Git server.
+      Paste the address from your browser or <i>Code → HTTPS</i> on GitHub. GitLab, Codeberg, Overleaf (<i>Menu → Git</i>) and any other Git server work too.
       {#if platform.managesGitLogins}
         {#if host && signedIn}
           Signed in to <b>{host}</b>.
@@ -99,6 +125,13 @@
         {/if}
       {/if}
     </p>
+    {#if !platform.mobile}
+      <div class="dest">
+        <span class="dest-label">Save in</span>
+        <span class="dest-path" title={parent}><Folder size={14} /><bdi>{folderName ? joinPath(parent, folderName) : parent}</bdi></span>
+        <button type="button" class="btn ghost small-btn" onclick={chooseFolder} disabled={running}>Change…</button>
+      </div>
+    {/if}
     {#if running}
       <div class="progress" role="status"><span class="spinner"></span><span class="line">{line}</span></div>
     {/if}
@@ -116,7 +149,7 @@
     {/if}
     <div class="foot">
       <button type="button" class="btn ghost" onclick={close}>{running ? "Stop" : "Cancel"}</button>
-      <button type="submit" class="btn primary" disabled={running || !url.trim()}>
+      <button type="submit" class="btn primary" disabled={running || !target || (!platform.mobile && !parent)}>
         <GitBranch size={14} /> Clone
       </button>
     </div>
@@ -153,6 +186,50 @@
     font: inherit;
     font-weight: var(--weight-semibold);
     cursor: pointer;
+  }
+  .resolved {
+    margin-top: calc(-1 * var(--space-1_5));
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+  .resolved code {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text);
+  }
+  .dest {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .dest-label {
+    flex: none;
+    font-weight: var(--weight-semibold);
+    font-size: var(--text-md);
+  }
+  .dest-path {
+    flex: 1;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1_5);
+    padding: var(--space-1_5) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    overflow: hidden;
+  }
+  .dest-path bdi {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .small-btn {
+    flex: none;
   }
   .progress {
     display: flex;

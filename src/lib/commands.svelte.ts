@@ -31,7 +31,7 @@ export const ui = $state({
   treeCreate: null as null | { dir: string; kind: "file" | "folder" },
   /** Phone layout: the one panel on screen. */
   mobileView: "editor" as MobileView,
-  /** Android: clone dialog and Git sign-ins. */
+  /** Clone (“Import from GitHub”) dialog; Android: Git sign-ins. */
   clone: false,
   gitAccounts: false,
   /** The sign-ins were opened because Git needed one for `host`; `retry` runs once it is there. */
@@ -118,7 +118,7 @@ export const commands: Command[] = [
   { id: "palette", title: "Command palette", group: "View", shortcut: "Mod+K", run: () => (ui.palette = true) },
   { id: "newProject", title: "New project…", group: "Project", shortcut: "Mod+Shift+N", run: () => (ui.newProject = true) },
   { id: "openFolder", title: "Open folder…", group: "Project", shortcut: "Mod+O", when: desktop, run: () => ws.openFolderDialog() },
-  { id: "clone", title: "Clone a Git repository…", group: "Git", when: mobile, run: () => (ui.clone = true) },
+  { id: "clone", keywords: "clone git repository gitlab codeberg overleaf download", title: "Import from GitHub (clone a Git repository)…", group: "Project", run: () => (ui.clone = true) },
   { id: "gitAccounts", title: "Git: sign-ins (GitHub, GitLab, Overleaf …)", group: "Git", when: () => platform.managesGitLogins, run: () => (ui.gitAccounts = true) },
   { id: "sharePdf", title: "Share PDF…", group: "Export", when: () => mobile() && hasProject(), run: () => ws.exportToDevice("pdf", "share") },
   { id: "shareZip", title: "Share project as ZIP…", group: "Export", when: () => mobile() && hasProject(), run: () => ws.exportToDevice("zip", "share") },

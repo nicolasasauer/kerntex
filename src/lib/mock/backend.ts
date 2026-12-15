@@ -489,7 +489,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       return "Added stdio MCP server kerntex";
     // Mobile (Android) commands; `?mobile` in the URL shows the Android UI.
     case "platform_info":
-      return { mobile: false, projectsDir: "/data/user/0/io.github.nicolasasauer.kerntex/projects", managesGitLogins: false, githubSignIn: false };
+      return { mobile: false, projectsDir: new URLSearchParams(location.search).has("mobile") ? "/data/user/0/io.github.nicolasasauer.kerntex/projects" : "/home/demo/Documents", managesGitLogins: false, githubSignIn: false };
     case "list_projects": {
       const now = Math.floor(Date.now() / 1000);
       return mockProjects.map((p, i) => ({ ...p, modified: now - i * 86400 - 3600 }));
@@ -508,19 +508,30 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
           detail: "Cloning into 'broken'...\nremote: Enumerating objects: 13, done.\nReceiving objects: 100% (13/13), done.\n(git was ended by signal 13)\n\nGit trace:\nstart git clone --progress -- https://github.com/you/broken broken\nchild_start[0] git remote-https origin https://github.com/you/broken\nchild_exit[0] pid:4711 code:0\nsignal elapsed:1.203 code:13",
         };
       }
+      // URLs with “missing” name a repository that doesn't exist.
+      if (/missing/.test(String(a.url))) {
+        await delay(300);
+        throw {
+          source: "git",
+          title: "The repository wasn't found",
+          hint: "Check the address (copy it from the repository's page, e.g. https://github.com/owner/repo). If the repository is private, your account needs access to it.",
+          detail: `Cloning into '${String(a.url).replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "")}'...\nremote: Repository not found.\nfatal: repository '${a.url}/' not found`,
+        };
+      }
       // URLs with “private” need a sign-in for their server.
       const cloneHost = String(a.url).replace(/^https?:\/\//, "").split("/")[0].toLowerCase();
       if (/private/.test(String(a.url)) && !mockLogins.some((l) => l.host === cloneHost)) {
         await delay(300);
-        throw { source: "git", title: `Sign-in to ${cloneHost} failed`, detail: null, hint: "Sign in under Git → “Sign-ins”.", code: "gitSignIn" };
+        throw { source: "git", title: `Sign-in to ${cloneHost} failed`, hint: "Check the address first: GitHub and GitLab ask for a sign-in when a repository doesn't exist, too. If it is private, sign in with your username and an access token as the password (GitHub, GitLab and Overleaf don't accept your account password here).", detail: "Cloning into 'private-thesis'...\nfatal: could not read Username for 'https://github.com': terminal prompts disabled", code: "gitSignIn" };
       }
       const name = String(a.url).replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");
       for (const line of ["Cloning into '" + name + "'...", "Receiving objects:  45% (9/20)", "Receiving objects: 100% (20/20), done."]) {
         emit("git://progress", { op: "clone", line });
         await delay(300);
       }
-      mockProjects.unshift({ root: `/data/projects/${name}`, name, kind: "latex", git: true });
-      return `/data/projects/${name}`;
+      const parent = a.destParent ?? "/data/projects";
+      mockProjects.unshift({ root: `${parent}/${name}`, name, kind: "latex", git: true });
+      return `${parent}/${name}`;
     }
     case "git_logins":
       return mockLogins;
