@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Website](https://img.shields.io/badge/website-kerntex.nicolas--iot.eu-1f2a5c)](https://kerntex.nicolas-iot.eu)
 
-A fast, modern, local LaTeX and Typst editor — file tree, editor and live PDF side by side, with clear error messages and built-in engines. No account, no cloud, nothing else to install. **Written in Rust.**
+A fast, modern, local LaTeX and Typst editor — file tree, editor and live PDF side by side, with clear error messages, built-in engines and Git built in: import a project from GitHub, write, then commit and push in one click. No account, no cloud, nothing else to install. **Written in Rust.**
 
 **Website & downloads: [kerntex.nicolas-iot.eu](https://kerntex.nicolas-iot.eu)**
 
@@ -35,6 +35,7 @@ No TeX installation needed: KernTeX ships with [Tectonic](https://tectonic-types
 
 - **Overleaf-style layout** — file tree, editor with tabs, PDF preview, collapsible problems panel; all panels resizable.
 - **Import from GitHub** — paste `owner/repo` or any GitHub link (even one to a file or folder in the repository) on the start screen or in *File → Import from GitHub…*, choose where it goes, and KernTeX clones it and opens it, ready to commit and push. GitLab, Codeberg, Overleaf's Git access and any other Git URL work the same way; private repositories ask for a sign-in.
+- **Git built in** — the *Git* tab next to *Files* shows what changed (with a diff per file), suggests a commit message from what changed (e.g. *Add figure “Setup”, revise “Methods”, cite smith2021*; typo fixes and re-wrapped lines are recognised as such), and commits and pushes in one click (*Commit & Push*; *Commit* alone is next to it). Pull with one click, conflicts are shown clearly and never resolved silently. Uses the Git on your computer, so your GitHub sign-in (Git Credential Manager), SSH keys and Overleaf Git access just work. Where no credential helper is set up, KernTeX asks for the username and token itself (with a link to where GitHub, GitLab or Overleaf create one) and can remember it in your system's credential store.
 - **File menu** — new, open, import, recent projects and export in the top left; the logo leads back to the start screen.
 - **Jump between PDF and source** — double-click a place in the PDF to see the line that made it; Ctrl+click in the editor (Cmd+click on macOS) shows that spot in the PDF. Works for LaTeX and Typst.
 - **Clickable PDF links** — table of contents, references and citations jump to their target; web links open in your browser.
@@ -52,7 +53,6 @@ No TeX installation needed: KernTeX ships with [Tectonic](https://tectonic-types
 - **Images in two clicks** — drag files onto the file tree (or *Add files…*), preview images and PDF figures, insert a ready-made `figure` with one click.
 - **Works with AI assistants** — let Claude Code, Claude Desktop, Cursor or VS Code read your project, make edits you see live and can undo, compile and fix errors (MCP). Off by default; one click to connect, one click to disconnect. See [docs/mcp.md](docs/mcp.md).
 - **Look under the hood** — *Build details* shows the engine and its version, the document class and every package with its version, plus links to the output folder and the full log. No log flood: it's there when you open it.
-- **Git built in** — the *Git* tab next to *Files* shows what changed (with a diff per file), suggests a commit message from what changed (e.g. *Add figure “Setup”, revise “Methods”, cite smith2021*; typo fixes and re-wrapped lines are recognised as such), and commits and pushes in one click (*Commit & Push*; *Commit* alone is next to it). Pull with one click, conflicts are shown clearly and never resolved silently. Uses the Git on your computer, so your GitHub sign-in (Git Credential Manager), SSH keys and Overleaf Git access just work. Where no credential helper is set up, KernTeX asks for the username and token itself (with a link to where GitHub, GitLab or Overleaf create one) and can remember it in your system's credential store.
 - **Safe with your files** — atomic saves, autosave, deleting goes to the system trash, nothing is overwritten without asking. Files changed outside KernTeX (a Git pull, another editor, a sync tool) are reloaded; if you have unsaved edits in one, KernTeX asks which version to keep. Build output lives in `.kerntex/out/`, keeping your folder clean.
 
 ### A quick look
