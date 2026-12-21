@@ -5,7 +5,7 @@ use crate::core::archive;
 use crate::core::askpass::{self, Answer, Prompts};
 use crate::core::compile::{self, CancelHandle, CompileRequest, CompileResult, EngineStatus};
 use crate::core::error::{AppError, ErrorSource, Result};
-use crate::core::git::{self, CommitInfo, GitCancel, GitStatus, PullResult};
+use crate::core::git::{self, CommitFile, CommitInfo, GitCancel, GitStatus, HistoryPage, PullResult};
 use crate::core::github;
 use crate::core::menu::MenuSpec;
 #[cfg(desktop)]
@@ -451,6 +451,21 @@ pub async fn git_status(root: String) -> Result<GitStatus> {
 #[tauri::command]
 pub async fn git_diff(root: String, path: String, old_path: Option<String>) -> Result<String> {
     blocking(move || git::diff(Path::new(&root), &path, old_path.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn git_log(root: String, path: Option<String>, skip: u32, limit: Option<u32>) -> Result<HistoryPage> {
+    blocking(move || git::log(Path::new(&root), path.as_deref(), skip, limit.unwrap_or(git::HISTORY_PAGE))).await
+}
+
+#[tauri::command]
+pub async fn git_commit_files(root: String, hash: String) -> Result<Vec<CommitFile>> {
+    blocking(move || git::commit_files(Path::new(&root), &hash)).await
+}
+
+#[tauri::command]
+pub async fn git_commit_diff(root: String, hash: String, path: String, old_path: Option<String>) -> Result<String> {
+    blocking(move || git::commit_diff(Path::new(&root), &hash, &path, old_path.as_deref())).await
 }
 
 #[tauri::command]

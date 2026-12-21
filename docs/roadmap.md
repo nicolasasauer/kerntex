@@ -22,6 +22,7 @@ All tracked as [GitHub issues](https://github.com/nicolasasauer/kerntex/issues),
 - **macOS** — `.dmg` for Apple Silicon and Intel from the release workflow (#15); not notarized until code signing is decided (#17)
 
 ## Done since v0.1 planning
+- **Git history** in the Git panel, like VS Code's *Source Control Graph* and *Timeline*: the project folder's commits (subject, author, time, hash, branches and tags, ↑ for unpushed), each expandable to the files it changed with +/− line counts; a click shows that file's diff in the commit. *History of one file* (followed across renames) from the active editor tab, the file tree's context menu or the command palette. Older commits load 50 at a time (`git::log`, `git::commit_files`, `git::commit_diff`).
 
 - **Jumping between PDF and source (SyncTeX)**: double-click in the PDF shows the source line; Ctrl+click in the editor (Cmd+click on macOS) or *Show in PDF* shows the place in the PDF. Works for LaTeX with both engines and for Typst (#49).
 - **File watcher**: files changed outside KernTeX (Git pull, another editor, sync tools) are reloaded in their tabs. A file with unsaved edits is not overwritten in either direction: the tab says that the file changed on disk and asks which version to keep.

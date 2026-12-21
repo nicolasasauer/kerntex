@@ -707,6 +707,29 @@ function mockDiff(path: string) {
   return `@@ -${from + 1} +${from + 1} @@\n` + body.join("\n");
 }
 
+// History: a few older commits, then whatever is committed in the mock.
+type MockCommitFile = { path: string; oldPath: string | null; kind: string; additions: number | null; deletions: number | null; diff: string };
+type MockCommit = { hash: string; short: string; subject: string; body: string; author: string; email: string; time: number; merge: boolean; refs: string[]; files: MockCommitFile[] };
+function mockFile(path: string, kind: string, diff: string, oldPath: string | null = null): MockCommitFile {
+  const binary = diff.startsWith("Binary");
+  const count = (c: string) => (binary ? null : diff.split("\n").filter((l) => l.startsWith(c)).length);
+  return { path, oldPath, kind, additions: count("+"), deletions: count("-"), diff };
+}
+const hoursAgo = (h: number) => Math.floor(Date.now() / 1000) - h * 3600;
+const mockHistory: MockCommit[] = [
+  { hash: "3f2c1ab9d0e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8", short: "3f2c1ab", subject: "Add bibliography", body: "Cite the KernTeX manual and Lamport's LaTeX book.", author: "Demo User", email: "demo@example.com", time: hoursAgo(2), merge: false, refs: ["main", "origin/main"],
+    files: [mockFile("references.bib", "added", "@@ -0,0 +1,6 @@\n+@book{lamport1994,\n+  author = {Leslie Lamport},\n+  title = {LaTeX: A Document Preparation System},\n+  year = {1994},\n+  publisher = {Addison-Wesley},\n+}"),
+      mockFile("main.tex", "modified", "@@ -40,6 +40,8 @@ \\section{Document structure}\n The table of contents is generated.\n \n-See the manual for more.\n+See the manual for more \\cite{lamport1994}.\n+\n+\\bibliography{references}\n \\end{document}")] },
+  { hash: "9be04d27c1f3a5b6c7d8e9f0a1b2c3d4e5f6a7b8", short: "9be04d2", subject: "Add example figure", body: "", author: "Demo User", email: "demo@example.com", time: hoursAgo(26), merge: false, refs: ["tag: draft-1"],
+    files: [mockFile("images/example.png", "added", "Binary files /dev/null and b/images/example.png differ"), mockFile("main.tex", "modified", "@@ -28,4 +28,9 @@ \\section{Introduction}\n Figures float to a good place on the page.\n+\\begin{figure}[ht]\n+  \\centering\n+  \\includegraphics[width=0.6\\linewidth]{images/example.png}\n+  \\caption{An example figure.}\n+\\end{figure}")] },
+  { hash: "c41a7e05b2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7", short: "c41a7e0", subject: "Rename intro.tex to main.tex", body: "", author: "Alex Example", email: "alex@example.com", time: hoursAgo(75), merge: false, refs: [],
+    files: [mockFile("main.tex", "renamed", "@@ -1,3 +1,3 @@\n-% intro.tex\n+% main.tex\n \\documentclass{article}\n \\usepackage{graphicx}", "intro.tex")] },
+  { hash: "58d2f6b1a3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8", short: "58d2f6b", subject: "Fix typos in the introduction", body: "", author: "Alex Example", email: "alex@example.com", time: hoursAgo(170), merge: false, refs: [],
+    files: [mockFile("intro.tex", "modified", "@@ -12,3 +12,3 @@ \\section{Introduction}\n-KernTeX compiles your documnet as you type.\n+KernTeX compiles your document as you type.\n The PDF updates on the right.")] },
+  { hash: "0a9e3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b", short: "0a9e3c4", subject: "Initial commit", body: "", author: "Demo User", email: "demo@example.com", time: hoursAgo(340), merge: false, refs: [],
+    files: [mockFile("intro.tex", "added", "@@ -0,0 +1,4 @@\n+% intro.tex\n+\\documentclass{article}\n+\\begin{document}\n+\\end{document}"), mockFile(".gitignore", "added", "@@ -0,0 +1 @@\n+.kerntex/out/")] },
+];
+
 async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
   switch (cmd) {
     case "git_status":
@@ -741,6 +764,17 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
     }
     case "git_diff":
       return mockDiff(a.path);
+    case "git_log": {
+      // A file's history follows renames (main.tex was intro.tex).
+      const names = (p: string) => (p === "main.tex" ? ["main.tex", "intro.tex"] : [p]);
+      const list = gitRepo.repo ? mockHistory.filter((c) => !a.path || c.files.some((f) => names(a.path).includes(f.path))) : [];
+      const page = list.slice(a.skip, a.skip + 50).map(({ files: _, ...c }, i) => ({ ...c, unpushed: a.skip + i < gitRepo.ahead }));
+      return { commits: page, more: list.length > a.skip + 50 };
+    }
+    case "git_commit_files":
+      return (mockHistory.find((c) => c.hash === a.hash)?.files ?? []).map(({ diff: _, ...f }) => f);
+    case "git_commit_diff":
+      return mockHistory.find((c) => c.hash === a.hash)?.files.find((f) => f.path === a.path)?.diff ?? "";
     case "git_discard":
       for (const p of [a.oldPath, a.path].filter(Boolean) as string[]) {
         if (committed.has(p)) files.set(p, committed.get(p)!);
@@ -758,15 +792,21 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "git_init":
       gitRepo.repo = true;
       return null;
-    case "git_commit":
+    case "git_commit": {
+      const changed = gitChanges().map((c) => mockFile(c.path, c.kind === "untracked" ? "added" : c.kind, c.kind === "deleted" ? (committed.get(c.path) ?? "").split("\n").map((l) => "-" + l).join("\n") : mockDiff(c.path)));
       for (const [p, t] of files) committed.set(p, t);
       for (const p of [...committed.keys()]) if (!files.has(p)) committed.delete(p);
-      lastCommit = { hash: Math.random().toString(16).slice(2, 9), subject: String(a.message).split("\n")[0], time: Math.floor(Date.now() / 1000) };
+      const hash = Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+      const [subject, ...rest] = String(a.message).split("\n");
+      lastCommit = { hash: hash.slice(0, 7), subject, time: Math.floor(Date.now() / 1000) };
+      for (const c of mockHistory) c.refs = c.refs.filter((r) => r !== "main");
+      mockHistory.unshift({ hash, short: hash.slice(0, 7), subject, body: rest.join("\n").trim(), author: "Demo User", email: "demo@example.com", time: lastCommit.time, merge: merging, refs: ["main"], files: changed });
       merging = false;
       conflicted.clear();
       gitRepo.ahead++;
       await delay(300);
       return lastCommit;
+    }
     case "git_pull":
     case "git_push": {
       gitCancel = false;
@@ -780,6 +820,8 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
       if (cmd === "git_push") {
         gitRepo.ahead = 0;
         gitRepo.pushed = true;
+        for (const c of mockHistory) c.refs = c.refs.filter((r) => r !== "origin/main");
+        mockHistory[0]?.refs.push("origin/main");
         return null;
       }
       if (remoteCommits === 0) return { updated: false, conflicts: [] };

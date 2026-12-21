@@ -11,7 +11,8 @@
     let first = box?.querySelector<HTMLElement>("input, select, button:not(.x)") ?? null;
     // A radio group first: focus its selected option, so the focus ring doesn't look like the choice.
     if (first?.getAttribute("role") === "radio") first = first.parentElement?.querySelector<HTMLElement>('[aria-checked="true"]') ?? first;
-    first?.focus();
+    // Nothing else to focus: the close button, so Escape still reaches the dialog.
+    (first ?? box?.querySelector<HTMLElement>("button.x"))?.focus();
     return () => (prev as HTMLElement | null)?.focus?.();
   });
 

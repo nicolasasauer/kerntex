@@ -3,7 +3,7 @@
 
 import type {
   AppError, CompileRequest, CompileResult, EngineStatus, FileNode, McpActivity, McpClient, McpRequest, McpSetup, ProjectInfo,
-  ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, Resolution, GitProgress, FsChange,
+  ProjectRefs, ProjectSettings, Progress, SpellLang, SpellResult, Template, GitStatus, CommitInfo, PullResult, HistoryPage, CommitFile, Resolution, GitProgress, FsChange,
   PdfSpot, SourceSpot, GitPrompt, PlatformInfo, ProjectEntry, GitLogin, GithubUserCode, GithubProgress, ZoteroPick, ZoteroFound, ZoteroAccount,
   SearchQuery, SearchResults, ReplaceTarget, ReplaceOutcome, MatchAt,
 } from "./types";
@@ -139,6 +139,10 @@ export const api = {
   onProgress: async (cb: (p: Progress) => void) => (await load()).listen("compile://progress", (p) => cb(p as Progress)),
   gitStatus: (root: string) => call<GitStatus>("git_status", { root }),
   gitDiff: (root: string, path: string, oldPath: string | null) => call<string>("git_diff", { root, path, oldPath }),
+  /** Commits of the project folder (or of one file, followed across renames), newest first. */
+  gitLog: (root: string, path: string | null, skip: number) => call<HistoryPage>("git_log", { root, path, skip, limit: null }),
+  gitCommitFiles: (root: string, hash: string) => call<CommitFile[]>("git_commit_files", { root, hash }),
+  gitCommitDiff: (root: string, hash: string, path: string, oldPath: string | null) => call<string>("git_commit_diff", { root, hash, path, oldPath }),
   gitDiscard: (root: string, path: string, oldPath: string | null) => call<void>("git_discard", { root, path, oldPath }),
   gitSuggestMessage: (root: string) => call<string>("git_suggest_message", { root }),
   gitInit: (root: string) => call<void>("git_init", { root }),
