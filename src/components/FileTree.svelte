@@ -13,6 +13,7 @@
   import FileUp from "@lucide/svelte/icons/file-up";
   import Eye2 from "@lucide/svelte/icons/scan-eye";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import FileClock from "@lucide/svelte/icons/file-clock";
   import { SvelteSet } from "svelte/reactivity";
   import TreeNode from "./TreeNode.svelte";
   import SideTabs from "./SideTabs.svelte";
@@ -20,7 +21,8 @@
   import ContextMenu, { type MenuEntry } from "./ContextMenu.svelte";
   import { ws, isPreviewable } from "../lib/workspace.svelte";
   import { settings } from "../lib/settings.svelte";
-  import { ui } from "../lib/commands.svelte";
+  import { ui, showFileHistory } from "../lib/commands.svelte";
+  import { git } from "../lib/git.svelte";
   import { joinPath, revealInFolder } from "../lib/api";
   import { platform, isCompact } from "../lib/platform.svelte";
   import type { FileNode } from "../lib/types";
@@ -63,6 +65,7 @@
       if (!node.isDir && /\.tex$/i.test(node.name)) {
         items.push({ label: "Set as main file", icon: Star, disabled: ws.mainFile === node.path, run: () => ws.setMainFile(node.path) });
       }
+      if (!node.isDir && git.status?.repo) items.push({ label: "Show file history", icon: FileClock, run: () => showFileHistory(node.path) });
       items.push({ label: "Rename", icon: Pencil, shortcut: "F2", run: () => (renaming = node.path) });
       if (!platform.mobile) items.push({ label: "Show in file manager", icon: FolderSearch, run: () => revealInFolder(joinPath(ws.project!.root, node.path)) });
       items.push("separator");

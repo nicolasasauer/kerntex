@@ -19,6 +19,9 @@
   import { platform, isCompact } from "../lib/platform.svelte";
   import { ui } from "../lib/commands.svelte";
   import GitDiff from "./GitDiff.svelte";
+  import GitHistory from "./GitHistory.svelte";
+  import CommitDiff from "./CommitDiff.svelte";
+  import { history } from "../lib/history.svelte";
   import { git, remoteLabel, timeAgo } from "../lib/git.svelte";
   import { ws } from "../lib/workspace.svelte";
   import { openUrl } from "../lib/api";
@@ -303,17 +306,16 @@
         <p class="none muted">No changes since the last commit.</p>
       {/if}
 
-      {#if st.lastCommit}
-        <div class="last muted" title="{st.lastCommit.hash} · {new Date(st.lastCommit.time * 1000).toLocaleString()}">
-          <GitCommit size={13} /><span class="subj">{st.lastCommit.subject}</span><span class="when">{timeAgo(st.lastCommit.time)}</span>
-        </div>
-      {/if}
+      <GitHistory />
     {/if}
   </div>
 </div>
 
 {#if git.diffFor}
   <GitDiff change={git.diffFor} onClose={() => (git.diffFor = null)} />
+{/if}
+{#if history.diffFor}
+  <CommitDiff target={history.diffFor} onClose={() => (history.diffFor = null)} />
 {/if}
 
 <style>
@@ -712,24 +714,5 @@
     margin: 0;
     padding: var(--space-0_5) var(--space-1_5);
     font-size: var(--text-sm);
-  }
-  .last {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1_5);
-    margin-top: auto;
-    padding: var(--space-1_5) var(--space-1) 0;
-    border-top: 1px solid var(--border);
-    font-size: var(--text-xs);
-  }
-  .subj {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .when {
-    flex: none;
   }
 </style>

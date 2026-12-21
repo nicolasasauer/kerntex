@@ -81,3 +81,33 @@ function middle(A: string[], B: string[]): ("=" | "-" | "+")[] {
   while (j++ < m) ops.push("+");
   return ops;
 }
+
+/** Git's unified diff → display lines with old/new line numbers; file headers dropped. */
+export function parseUnified(text: string): DiffLine[] {
+  const out: DiffLine[] = [];
+  let o = 0;
+  let n = 0;
+  let inHunk = false;
+  for (const l of text.split("\n")) {
+    const m = l.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+    if (m) {
+      o = +m[1];
+      n = +m[2];
+      inHunk = true;
+      out.push({ kind: "hunk", text: m[3].trim(), old: null, new: null });
+    } else if (!inHunk) {
+      continue;
+    } else if (l.startsWith("+")) {
+      out.push({ kind: "add", text: l.slice(1), old: null, new: n++ });
+    } else if (l.startsWith("-")) {
+      out.push({ kind: "del", text: l.slice(1), old: o++, new: null });
+    } else if (l.startsWith(" ")) {
+      out.push({ kind: "ctx", text: l.slice(1), old: o++, new: n++ });
+    } else if (l.startsWith("\\")) {
+      out.push({ kind: "hunk", text: l.slice(2), old: null, new: null });
+    } else if (l.startsWith("diff --git")) {
+      inHunk = false;
+    }
+  }
+  return out;
+}
