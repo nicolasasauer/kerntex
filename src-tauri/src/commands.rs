@@ -453,6 +453,13 @@ pub async fn git_diff(root: String, path: String, old_path: Option<String>) -> R
     blocking(move || git::diff(Path::new(&root), &path, old_path.as_deref())).await
 }
 
+/// A file's raw bytes in the last commit (`commit: None`), in a commit, or
+/// (`before`) in that commit's parent: for the image and PDF diff.
+#[tauri::command]
+pub async fn git_file_bytes(root: String, commit: Option<String>, before: bool, path: String) -> Result<tauri::ipc::Response> {
+    blocking(move || git::file_bytes(Path::new(&root), commit.as_deref(), before, &path).map(tauri::ipc::Response::new)).await
+}
+
 #[tauri::command]
 pub async fn git_log(root: String, path: Option<String>, skip: u32, limit: Option<u32>) -> Result<HistoryPage> {
     blocking(move || git::log(Path::new(&root), path.as_deref(), skip, limit.unwrap_or(git::HISTORY_PAGE))).await

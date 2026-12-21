@@ -111,3 +111,14 @@ export function parseUnified(text: string): DiffLine[] {
   }
   return out;
 }
+
+/** Images and PDFs: the Git diffs show these as pictures, before and after, instead of a text diff. */
+const PICTURES = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "pdf"]);
+
+/** The file's extension, lower-case, if the diffs show it as a picture. */
+export function pictureExt(path: string): string | null {
+  const name = path.split("/").pop()!;
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  return PICTURES.has(ext) ? ext : null;
+}

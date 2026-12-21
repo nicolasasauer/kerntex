@@ -139,6 +139,8 @@ export const api = {
   onProgress: async (cb: (p: Progress) => void) => (await load()).listen("compile://progress", (p) => cb(p as Progress)),
   gitStatus: (root: string) => call<GitStatus>("git_status", { root }),
   gitDiff: (root: string, path: string, oldPath: string | null) => call<string>("git_diff", { root, path, oldPath }),
+  /** A file's raw bytes in the last commit (`commit` null), in a commit, or (`before`) in its parent: images and PDFs in the diffs. */
+  gitFileBytes: (root: string, commit: string | null, before: boolean, path: string) => call<unknown>("git_file_bytes", { root, commit, before, path }).then(asArrayBuffer),
   /** Commits of the project folder (or of one file, followed across renames), newest first. */
   gitLog: (root: string, path: string | null, skip: number) => call<HistoryPage>("git_log", { root, path, skip, limit: null }),
   gitCommitFiles: (root: string, hash: string) => call<CommitFile[]>("git_commit_files", { root, hash }),

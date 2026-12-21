@@ -664,6 +664,37 @@ pub fn diff(root: &Path, path: &str, old_path: Option<&str>) -> Result<String> {
     })
 }
 
+/// A file's bytes as of the last commit (`commit: None`), or as a commit left
+/// it, or (`before`) as it was in that commit's first parent: for showing
+/// images and PDFs before and after a change. Read with `cat-file`, so no
+/// textconv or diff driver applies.
+pub fn file_bytes(root: &Path, commit: Option<&str>, before: bool, path: &str) -> Result<Vec<u8>> {
+    project::resolve(root, path)?;
+    let rev = match commit {
+        None => "HEAD".to_string(),
+        Some(h) => {
+            check_hash(h)?;
+            if before {
+                base_of(root, h)?
+            } else {
+                h.to_string()
+            }
+        }
+    };
+    let spec = format!("{rev}:./{path}");
+    let not_found = || AppError::new(ErrorSource::Git, format!("“{path}” isn't in this commit"));
+    let size: u64 = try_run(root, &["cat-file", "-s", &spec]).and_then(|s| s.trim().parse().ok()).ok_or_else(not_found)?;
+    if size > project::MAX_PREVIEW_BYTES {
+        return Err(AppError::new(ErrorSource::Git, format!("“{path}” is too large to preview"))
+            .detail(format!("{} MB in this commit", size / (1024 * 1024))));
+    }
+    let out = output(root, &["cat-file", "blob", &spec])?;
+    if !out.status.success() {
+        return Err(explain("read the commit", &String::from_utf8_lossy(&out.stderr), ""));
+    }
+    Ok(out.stdout)
+}
+
 // ---------- History ----------
 
 /// Commits per page of the history list.
@@ -2030,6 +2061,13 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         fs::write(root.join("plot.png"), "png").unwrap();
         assert_eq!(suggest_message(&root).unwrap(), "Add “world” to “Intro”, add plot.png");
         assert!(diff(&root, "main.tex", None).unwrap().contains("+Hello world"));
+        // The committed bytes, not the file on disk; untracked files have none.
+        assert!(file_bytes(&root, None, false, "main.tex").unwrap().ends_with(b"Hello\n\\end{document}\n"));
+        assert!(file_bytes(&root, None, false, "plot.png").is_err());
+        // The first commit has no parent: nothing before it.
+        assert_eq!(file_bytes(&root, Some(&c.hash), false, "main.tex").unwrap(), file_bytes(&root, None, false, "main.tex").unwrap());
+        assert!(file_bytes(&root, Some(&c.hash), true, "main.tex").is_err());
+        assert!(file_bytes(&root, Some("HEAD~1"), false, "main.tex").is_err(), "only commit ids");
 
         // Push to a bare remote.
         let remote = base.join("remote.git");

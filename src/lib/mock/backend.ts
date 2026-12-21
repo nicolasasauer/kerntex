@@ -620,6 +620,11 @@ const committed = new Map(files);
 // The last commit had an older heading and sentence: a small, typical diff.
 if (!demoTypst) committed.set("main.tex", mockMainTex.replace("\\section{Structure}", "\\section{Document structure}").replace("The table of contents above is generated automatically.", "The table of contents is generated."));
 committed.delete("chapters/appendix.tex");
+// `?gitimages`: the figure was replaced since the last commit, and a new PDF figure is untracked.
+if (gitParams.has("gitimages")) {
+  committed.set("images/example.png", "<binary old>");
+  files.set("images/plot.pdf", "<binary>");
+}
 let lastCommit = { hash: "3f2c1ab", subject: "Add bibliography", time: Math.floor(Date.now() / 1000) - 7200 };
 let gitCancel = false;
 
@@ -694,6 +699,7 @@ function gitChanges() {
 }
 
 function mockDiff(path: string) {
+  if ([committed.get(path), files.get(path)].some((t) => t?.startsWith("<binary"))) return `diff --git a/${path} b/${path}\nBinary files a/${path} and b/${path} differ\n`;
   const a = (committed.get(path) ?? "").split("\n");
   const b = (files.get(path) ?? "").split("\n");
   if (!committed.has(path)) return `@@ -0,0 +1,${b.length} @@\n` + b.map((l) => "+" + l).join("\n");
@@ -764,6 +770,21 @@ async function gitMock(cmd: string, a: Record<string, any>): Promise<unknown> {
     }
     case "git_diff":
       return mockDiff(a.path);
+    case "git_file_bytes": {
+      // A commit in the history: its figures are the example image (or the sample PDF).
+      if (a.commit) return (await fetch(a.path.endsWith(".pdf") ? samplePdfUrl : exampleImageUrl)).arrayBuffer();
+      if (!committed.has(a.path)) throw { source: "git", title: `“${a.path}” isn't in the last commit`, detail: null, hint: null };
+      if (committed.get(a.path) !== "<binary old>") return (await fetch(a.path.endsWith(".pdf") ? samplePdfUrl : exampleImageUrl)).arrayBuffer();
+      // The committed version of the figure: the same picture, in grey and flipped.
+      const img = await createImageBitmap(await (await fetch(exampleImageUrl)).blob());
+      const c = new OffscreenCanvas(img.width, img.height);
+      const ctx = c.getContext("2d")!;
+      ctx.filter = "grayscale(1)";
+      ctx.translate(img.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, 0);
+      return (await c.convertToBlob({ type: "image/png" })).arrayBuffer();
+    }
     case "git_log": {
       // A file's history follows renames (main.tex was intro.tex).
       const names = (p: string) => (p === "main.tex" ? ["main.tex", "intro.tex"] : [p]);

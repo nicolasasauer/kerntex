@@ -4,62 +4,46 @@
   import { git } from "../lib/git.svelte";
   import Modal from "./Modal.svelte";
   import DiffTable from "./DiffTable.svelte";
-  import type { DiffLine } from "../lib/diff";
+  import PictureDiff from "./PictureDiff.svelte";
+  import { parseUnified, pictureExt, type DiffLine } from "../lib/diff";
   import { api, toAppError } from "../lib/api";
   import { ws } from "../lib/workspace.svelte";
   import type { AppError, GitChange } from "../lib/types";
 
   let { change, onClose }: { change: GitChange; onClose: () => void } = $props();
 
-  type Line = DiffLine;
-
-  let lines = $state<Line[] | null>(null);
+  let lines = $state<DiffLine[] | null>(null);
   let binary = $state(false);
   let error = $state<AppError | null>(null);
 
+  const ext = $derived(change.kind === "conflicted" ? null : pictureExt(change.path));
+  /** The version in the last commit exists (not for new files). */
+  const hasOld = $derived(change.kind === "modified" || change.kind === "renamed" || change.kind === "deleted");
+  const root = $derived(ws.project?.root);
+  const readBefore = $derived.by(() => {
+    const r = root;
+    const p = change.oldPath ?? change.path;
+    return r && hasOld ? () => api.gitFileBytes(r, null, false, p) : null;
+  });
+  const readAfter = $derived.by(() => {
+    const r = root;
+    const p = change.path;
+    return r && change.kind !== "deleted" ? () => api.readBinary(r, p) : null;
+  });
+
   $effect(() => {
     const root = ws.project?.root;
-    if (!root) return;
+    if (!root || ext) return;
     lines = null;
     error = null;
     api
       .gitDiff(root, change.path, change.oldPath)
       .then((text) => {
         binary = /^Binary files .* differ$/m.test(text);
-        lines = parse(text);
+        lines = parseUnified(text);
       })
       .catch((e) => (error = toAppError(e)));
   });
-
-  /** Unified diff → display lines with old/new line numbers; file headers dropped. */
-  function parse(text: string): Line[] {
-    const out: Line[] = [];
-    let o = 0;
-    let n = 0;
-    let inHunk = false;
-    for (const l of text.split("\n")) {
-      const m = l.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
-      if (m) {
-        o = +m[1];
-        n = +m[2];
-        inHunk = true;
-        out.push({ kind: "hunk", text: m[3].trim(), old: null, new: null });
-      } else if (!inHunk) {
-        continue;
-      } else if (l.startsWith("+")) {
-        out.push({ kind: "add", text: l.slice(1), old: null, new: n++ });
-      } else if (l.startsWith("-")) {
-        out.push({ kind: "del", text: l.slice(1), old: o++, new: null });
-      } else if (l.startsWith(" ")) {
-        out.push({ kind: "ctx", text: l.slice(1), old: o++, new: n++ });
-      } else if (l.startsWith("\\")) {
-        out.push({ kind: "hunk", text: l.slice(2), old: null, new: null });
-      } else if (l.startsWith("diff --git")) {
-        inHunk = false;
-      }
-    }
-    return out;
-  }
 
   const stats = $derived({
     add: lines?.filter((l) => l.kind === "add").length ?? 0,
@@ -95,7 +79,7 @@
 <Modal title={change.oldPath ? `${change.oldPath} → ${change.path}` : change.path} {onClose} width={900}>
   <div class="bar">
     <span class="muted">Changes since the last commit</span>
-    {#if lines}<span class="plus">+{stats.add}</span><span class="minus">−{stats.del}</span>{/if}
+    {#if lines && !ext}<span class="plus">+{stats.add}</span><span class="minus">−{stats.del}</span>{/if}
     <span class="buttons">
       {#if change.kind !== "conflicted" && !git.status?.merging}
         <button class="btn small" title="Back to the last commit{change.kind === 'untracked' || change.kind === 'added' ? ' (the new file goes to the trash)' : ''}" disabled={!!git.op} onclick={discard}><Undo2 size={14} />Discard changes</button>
@@ -104,7 +88,9 @@
     </span>
   </div>
   <div class="diff">
-    {#if error}
+    {#if ext}
+      <PictureDiff {ext} before={readBefore} after={readAfter} beforeLabel={change.kind === "deleted" ? "Deleted (last commit)" : "Before (last commit)"} afterLabel={hasOld ? "After (now)" : "New file"} />
+    {:else if error}
       <p class="msg"><strong>{error.title}</strong>{#if error.hint}<br /><span class="muted">{error.hint}</span>{/if}</p>
     {:else if !lines}
       <p class="msg muted"><span class="spinner"></span>Loading…</p>

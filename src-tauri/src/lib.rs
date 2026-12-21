@@ -99,6 +99,7 @@ pub fn run() {
             commands::synctex_backward,
             commands::git_status,
             commands::git_diff,
+            commands::git_file_bytes,
             commands::git_log,
             commands::git_commit_files,
             commands::git_commit_diff,
