@@ -281,6 +281,37 @@ export interface GitStatus {
   changes: GitChange[];
 }
 
+/** One commit in the history list (see `git::log`). */
+export interface LogEntry {
+  hash: string;
+  short: string;
+  subject: string;
+  body: string;
+  author: string;
+  email: string;
+  /** Unix seconds (author date). */
+  time: number;
+  merge: boolean;
+  /** Branches and tags pointing here, e.g. "main", "origin/main", "tag: v1.0". */
+  refs: string[];
+  /** On the current branch, not on its upstream yet. */
+  unpushed: boolean;
+}
+
+export interface HistoryPage {
+  commits: LogEntry[];
+  more: boolean;
+}
+
+/** A file a commit changed. `additions`/`deletions` are null for binary files. */
+export interface CommitFile {
+  path: string;
+  oldPath: string | null;
+  kind: ChangeKind;
+  additions: number | null;
+  deletions: number | null;
+}
+
 export interface PullResult {
   updated: boolean;
   conflicts: string[];

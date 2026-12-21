@@ -664,22 +664,263 @@ pub fn diff(root: &Path, path: &str, old_path: Option<&str>) -> Result<String> {
     })
 }
 
-/// A file's bytes as of the last commit, for showing images and PDFs before and
-/// after a change. Read with `cat-file`, so no textconv or diff driver applies.
-pub fn head_bytes(root: &Path, path: &str) -> Result<Vec<u8>> {
+/// A file's bytes as of the last commit (`commit: None`), or as a commit left
+/// it, or (`before`) as it was in that commit's first parent: for showing
+/// images and PDFs before and after a change. Read with `cat-file`, so no
+/// textconv or diff driver applies.
+pub fn file_bytes(root: &Path, commit: Option<&str>, before: bool, path: &str) -> Result<Vec<u8>> {
     project::resolve(root, path)?;
-    let spec = format!("HEAD:./{path}");
-    let not_found = || AppError::new(ErrorSource::Git, format!("“{path}” isn't in the last commit"));
+    let rev = match commit {
+        None => "HEAD".to_string(),
+        Some(h) => {
+            check_hash(h)?;
+            if before {
+                base_of(root, h)?
+            } else {
+                h.to_string()
+            }
+        }
+    };
+    let spec = format!("{rev}:./{path}");
+    let not_found = || AppError::new(ErrorSource::Git, format!("“{path}” isn't in this commit"));
     let size: u64 = try_run(root, &["cat-file", "-s", &spec]).and_then(|s| s.trim().parse().ok()).ok_or_else(not_found)?;
     if size > project::MAX_PREVIEW_BYTES {
         return Err(AppError::new(ErrorSource::Git, format!("“{path}” is too large to preview"))
-            .detail(format!("{} MB in the last commit", size / (1024 * 1024))));
+            .detail(format!("{} MB in this commit", size / (1024 * 1024))));
     }
     let out = output(root, &["cat-file", "blob", &spec])?;
     if !out.status.success() {
-        return Err(explain("read the last commit", &String::from_utf8_lossy(&out.stderr), ""));
+        return Err(explain("read the commit", &String::from_utf8_lossy(&out.stderr), ""));
     }
     Ok(out.stdout)
+}
+
+// ---------- History ----------
+
+/// Commits per page of the history list.
+pub const HISTORY_PAGE: u32 = 50;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    /// Full hash (what the other history calls take).
+    pub hash: String,
+    pub short: String,
+    pub subject: String,
+    /// The message without its first line (may be empty).
+    pub body: String,
+    pub author: String,
+    pub email: String,
+    /// Unix seconds (author date).
+    pub time: i64,
+    /// More than one parent: a merge.
+    pub merge: bool,
+    /// Branches and tags that point here, e.g. `main`, `origin/main`, `tag: v1.0`.
+    pub refs: Vec<String>,
+    /// The commit is on the current branch but not on its upstream yet.
+    pub unpushed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPage {
+    pub commits: Vec<LogEntry>,
+    /// Older commits follow (load them with a larger `skip`).
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitFile {
+    /// Project-relative path with `/`, after the commit.
+    pub path: String,
+    /// Path before a rename.
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+    /// Changed lines; `None` for a binary file.
+    pub additions: Option<u32>,
+    pub deletions: Option<u32>,
+}
+
+/// A commit id from the UI: hex only, so it can never be read as an option.
+fn check_hash(hash: &str) -> Result<()> {
+    if (4..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(AppError::new(ErrorSource::Git, "Not a commit id").detail(hash.to_string()))
+    }
+}
+
+/// The commits that changed the project folder (or, with `path`, one file —
+/// followed across renames), newest first.
+pub fn log(root: &Path, path: Option<&str>, skip: u32, limit: u32) -> Result<HistoryPage> {
+    if prefix(root)?.is_none() {
+        return Err(explain("show the history", "not a git repository", ""));
+    }
+    if try_run(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_none() {
+        return Ok(HistoryPage::default());
+    }
+    if let Some(p) = path {
+        project::resolve(root, p)?;
+    }
+    let limit = limit.clamp(1, 500);
+    let (n, skip_arg) = (format!("-n{}", limit + 1), format!("--skip={skip}"));
+    let mut args = vec![
+        LITERAL,
+        "log",
+        "--no-show-signature",
+        "--decorate=short",
+        "--format=%H%x00%h%x00%P%x00%an%x00%ae%x00%at%x00%D%x00%s%x00%b%x1e",
+        &n,
+        &skip_arg,
+        "HEAD",
+    ];
+    match path {
+        Some(p) => args.extend(["--follow", "--", p]),
+        None => args.extend(["--", "."]),
+    }
+    let text = run(root, "show the history", &args)?;
+    let mut commits = parse_log(&text);
+    let more = commits.len() > limit as usize;
+    commits.truncate(limit as usize);
+    // Outgoing commits, as the panel's ↑ count shows them.
+    if let Some(out) = try_run(root, &["rev-list", "@{upstream}..HEAD"]) {
+        let ahead: std::collections::HashSet<&str> = out.lines().map(str::trim).collect();
+        for c in &mut commits {
+            c.unpushed = ahead.contains(c.hash.as_str());
+        }
+    }
+    Ok(HistoryPage { commits, more })
+}
+
+fn parse_log(text: &str) -> Vec<LogEntry> {
+    text.split('\x1e')
+        .filter_map(|rec| {
+            let rec = rec.trim_start_matches('\n');
+            if rec.trim().is_empty() {
+                return None;
+            }
+            let f: Vec<&str> = rec.splitn(9, '\0').collect();
+            if f.len() < 9 {
+                return None;
+            }
+            Some(LogEntry {
+                hash: f[0].into(),
+                short: f[1].into(),
+                merge: f[2].split_whitespace().count() > 1,
+                author: f[3].into(),
+                email: f[4].into(),
+                time: f[5].trim().parse().unwrap_or(0),
+                refs: f[6]
+                    .split(", ")
+                    .map(|r| r.trim().trim_start_matches("HEAD -> ").to_string())
+                    .filter(|r| !r.is_empty() && r != "HEAD")
+                    .collect(),
+                subject: f[7].into(),
+                body: f[8].trim_end().into(),
+                unpushed: false,
+            })
+        })
+        .collect()
+}
+
+/// What a commit is compared with: its first parent, or the empty tree for
+/// the first commit.
+fn base_of(root: &Path, hash: &str) -> Result<String> {
+    if let Some(p) = try_run(root, &["rev-parse", "--verify", "-q", &format!("{hash}^1")]) {
+        return Ok(p.trim().to_string());
+    }
+    // `hash^{commit}` must exist, else the id is wrong rather than a root commit.
+    run(root, "find the commit", &["rev-parse", "--verify", "-q", &format!("{hash}^{{commit}}")])?;
+    // The empty tree's id depends on the repository's hash algorithm.
+    Ok(run(root, "find the commit", &["hash-object", "-t", "tree", "--stdin"])?.trim().to_string())
+}
+
+/// The files a commit changed in the project folder (merges: against their first parent).
+pub fn commit_files(root: &Path, hash: &str) -> Result<Vec<CommitFile>> {
+    check_hash(hash)?;
+    let base = base_of(root, hash)?;
+    let names = run(root, "show the commit", &["diff-tree", "-r", "-M", "-z", "--name-status", "--relative", &base, hash, "--", "."])?;
+    let mut files = parse_name_status(&names);
+    let nums = run(root, "show the commit", &["diff-tree", "-r", "-M", "-z", "--numstat", "--relative", &base, hash, "--", "."])?;
+    for (path, add, del) in parse_numstat(&nums) {
+        if let Some(f) = files.iter_mut().find(|f| f.path == path) {
+            f.additions = add;
+            f.deletions = del;
+        }
+    }
+    files.sort_by_key(|f| f.path.to_lowercase());
+    Ok(files)
+}
+
+/// `-z --name-status`: `M\0path\0`, `R100\0old\0new\0`.
+fn parse_name_status(raw: &str) -> Vec<CommitFile> {
+    let mut out = Vec::new();
+    let mut it = raw.split('\0').filter(|s| !s.is_empty());
+    while let Some(status) = it.next() {
+        let renamed = status.starts_with('R') || status.starts_with('C');
+        let (old_path, path) = if renamed {
+            let old = it.next().map(str::to_string);
+            (old, it.next())
+        } else {
+            (None, it.next())
+        };
+        let Some(path) = path else { break };
+        let kind = match status.as_bytes()[0] {
+            b'A' | b'C' => ChangeKind::Added,
+            b'D' => ChangeKind::Deleted,
+            b'R' => ChangeKind::Renamed,
+            _ => ChangeKind::Modified,
+        };
+        let old_path = if status.starts_with('R') { old_path } else { None };
+        out.push(CommitFile { path: path.to_string(), old_path, kind, additions: Some(0), deletions: Some(0) });
+    }
+    out
+}
+
+/// `-z --numstat`: `3\t1\tpath\0`, renames `3\t1\t\0old\0new\0`, binary `-\t-\t…`.
+fn parse_numstat(raw: &str) -> Vec<(String, Option<u32>, Option<u32>)> {
+    let mut out = Vec::new();
+    let mut it = raw.split('\0');
+    while let Some(entry) = it.next() {
+        let mut cols = entry.splitn(3, '\t');
+        let (Some(a), Some(d), Some(p)) = (cols.next(), cols.next(), cols.next()) else { continue };
+        let path = if p.is_empty() {
+            let _old = it.next();
+            match it.next() {
+                Some(new) => new.to_string(),
+                None => break,
+            }
+        } else {
+            p.to_string()
+        };
+        out.push((path, a.parse().ok(), d.parse().ok()));
+    }
+    out
+}
+
+/// Unified diff of one file in a commit (against its first parent).
+pub fn commit_diff(root: &Path, hash: &str, path: &str, old_path: Option<&str>) -> Result<String> {
+    check_hash(hash)?;
+    let base = base_of(root, hash)?;
+    let mut args = vec![LITERAL, "diff", "-M", &base, hash, "--"];
+    if let Some(o) = old_path {
+        args.push(o);
+    }
+    args.push(path);
+    let text = run(root, "show the changes", &args)?;
+    Ok(shorten_diff(text))
+}
+
+fn shorten_diff(text: String) -> String {
+    if text.len() <= MAX_DIFF_BYTES {
+        return text;
+    }
+    let mut end = MAX_DIFF_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n… (diff shortened — it is larger than 512 KB)\n", &text[..end])
 }
 
 // ---------- Commit message suggestion ----------
@@ -1821,8 +2062,12 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         assert_eq!(suggest_message(&root).unwrap(), "Add “world” to “Intro”, add plot.png");
         assert!(diff(&root, "main.tex", None).unwrap().contains("+Hello world"));
         // The committed bytes, not the file on disk; untracked files have none.
-        assert!(head_bytes(&root, "main.tex").unwrap().ends_with(b"Hello\n\\end{document}\n"));
-        assert!(head_bytes(&root, "plot.png").is_err());
+        assert!(file_bytes(&root, None, false, "main.tex").unwrap().ends_with(b"Hello\n\\end{document}\n"));
+        assert!(file_bytes(&root, None, false, "plot.png").is_err());
+        // The first commit has no parent: nothing before it.
+        assert_eq!(file_bytes(&root, Some(&c.hash), false, "main.tex").unwrap(), file_bytes(&root, None, false, "main.tex").unwrap());
+        assert!(file_bytes(&root, Some(&c.hash), true, "main.tex").is_err());
+        assert!(file_bytes(&root, Some("HEAD~1"), false, "main.tex").is_err(), "only commit ids");
 
         // Push to a bare remote.
         let remote = base.join("remote.git");
@@ -2106,5 +2351,82 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         assert!(!parent.join("repo").exists());
         fs::remove_dir_all(src).ok();
         fs::remove_dir_all(parent).ok();
+    }
+
+    #[test]
+    fn history_of_project_folder_and_file() {
+        let repo = tmp();
+        git(&repo, &["init", "-q"]);
+        local_identity(&repo);
+        let proj = repo.join("thesis");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(repo.join("outside.txt"), "x\n").unwrap();
+        fs::write(proj.join("old.tex"), "a\nb\nc\nd\ne\nf\n").unwrap();
+        fs::write(proj.join("fig.png"), [0u8, 159, 146, 150, 0, 1]).unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "First"]);
+        fs::write(repo.join("outside.txt"), "y\n").unwrap();
+        git(&repo, &["commit", "-qam", "Outside only"]);
+        git(&repo, &["mv", "thesis/old.tex", "thesis/main.tex"]);
+        fs::write(proj.join("main.tex"), "a\nb\nc\nd\ne\nF\n").unwrap();
+        fs::write(proj.join("notes.tex"), "n\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "Rename and edit\n\nLonger text."]);
+
+        let page = log(&proj, None, 0, 50).unwrap();
+        let subjects: Vec<_> = page.commits.iter().map(|c| c.subject.as_str()).collect();
+        assert_eq!(subjects, ["Rename and edit", "First"], "commits outside the project folder are left out");
+        assert!(!page.more);
+        let top = &page.commits[0];
+        assert_eq!(top.body, "Longer text.");
+        assert_eq!(top.author, "Test");
+        assert!(top.refs.iter().any(|r| r == "main" || r == "master"), "{:?}", top.refs);
+        assert!(!top.unpushed, "no upstream: nothing is marked");
+
+        let first = log(&proj, None, 0, 1).unwrap();
+        assert_eq!(first.commits.len(), 1);
+        assert!(first.more);
+        assert_eq!(log(&proj, None, 1, 1).unwrap().commits[0].subject, "First");
+
+        // A file's history follows it across the rename.
+        let file = log(&proj, Some("main.tex"), 0, 50).unwrap();
+        assert_eq!(file.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Rename and edit", "First"]);
+
+        let files = commit_files(&proj, &top.hash).unwrap();
+        let by = |p: &str| files.iter().find(|f| f.path == p).cloned().unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(by("main.tex").kind, ChangeKind::Renamed);
+        assert_eq!(by("main.tex").old_path.as_deref(), Some("old.tex"));
+        assert_eq!((by("main.tex").additions, by("main.tex").deletions), (Some(1), Some(1)));
+        assert_eq!(by("notes.tex").kind, ChangeKind::Added);
+
+        // The first commit is compared with the empty tree; a binary file has no line counts.
+        let root_files = commit_files(&proj, &page.commits[1].hash).unwrap();
+        let png = root_files.iter().find(|f| f.path == "fig.png").unwrap();
+        assert_eq!((png.kind, png.additions), (ChangeKind::Added, None));
+
+        let d = commit_diff(&proj, &top.hash, "main.tex", Some("old.tex")).unwrap();
+        assert!(d.contains("-f") && d.contains("+F"), "{d}");
+        let d = commit_diff(&proj, &page.commits[1].hash, "old.tex", None).unwrap();
+        assert!(d.contains("+a"), "{d}");
+
+        assert!(commit_files(&proj, "--output=x").is_err());
+        assert!(commit_files(&proj, "deadbeef").is_err());
+        fs::remove_dir_all(repo).ok();
+    }
+
+    #[test]
+    fn history_of_a_repository_without_commits_is_empty() {
+        let repo = tmp();
+        git(&repo, &["init", "-q"]);
+        let page = log(&repo, None, 0, 50).unwrap();
+        assert!(page.commits.is_empty() && !page.more);
+        fs::remove_dir_all(repo).ok();
+    }
+
+    #[test]
+    fn parses_numstat_with_renames() {
+        let raw = "1\t1\t\0old.tex\0main.tex\0-\t-\tfig.png\0";
+        assert_eq!(parse_numstat(raw), vec![("main.tex".to_string(), Some(1), Some(1)), ("fig.png".to_string(), None, None)]);
     }
 }

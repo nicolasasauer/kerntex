@@ -4,6 +4,7 @@
 import { ws } from "./workspace.svelte";
 import { FONT_MAX, FONT_MIN } from "./settingsRules";
 import { git } from "./git.svelte";
+import { history } from "./history.svelte";
 import { settings } from "./settings.svelte";
 import { openUrl, isTauri } from "./api";
 import { toast } from "./toasts.svelte";
@@ -77,6 +78,12 @@ function showGit() {
   settings.layout.side = "git";
 }
 
+/** The Git panel, its history narrowed to the commits that changed `path`. */
+export function showFileHistory(path: string) {
+  history.showFile(path);
+  showGit();
+}
+
 function showFiles() {
   if (isCompact()) ui.mobileView = "files";
   else {
@@ -130,6 +137,7 @@ export const commands: Command[] = [
   { id: "newFile", title: "New file…", group: "File", when: hasProject, run: () => { showFiles(); ui.treeCreate = { dir: "", kind: "file" }; } },
   { id: "newFolder", title: "New folder…", group: "File", when: hasProject, run: () => { showFiles(); ui.treeCreate = { dir: "", kind: "folder" }; } },
   { id: "git", title: "Show Git panel", group: "Git", shortcut: "Mod+Shift+G", when: hasProject, run: showGit },
+  { id: "gitFileHistory", keywords: "log timeline commits changes when", title: "Git: Show history of the current file", group: "Git", when: () => hasRepo() && ws.active != null, run: () => showFileHistory(ws.active!) },
   { id: "gitCommitPush", title: "Git: Commit & push", group: "Git", when: hasRepo, run: () => { showGit(); git.commit(true); } },
   { id: "gitCommit", title: "Git: Commit only (don't push)", group: "Git", when: hasRepo, run: () => { showGit(); git.commit(false); } },
   { id: "gitPull", keywords: "sync update fetch", title: "Git: Pull (get changes from the remote)", group: "Git", when: () => hasRepo() && git.status?.upstream != null, run: () => { showGit(); git.pull(); } },
