@@ -3,7 +3,7 @@ members = ["mcp-proxy", "ffi"]
 
 [package]
 name = "kerntex"
-version = "0.8.1"
+version = "0.8.2"
 description = "A fast, modern, local LaTeX editor"
 authors = ["Nicolas Sauer"]
 license = "MIT"
