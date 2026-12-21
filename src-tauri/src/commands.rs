@@ -453,6 +453,12 @@ pub async fn git_diff(root: String, path: String, old_path: Option<String>) -> R
     blocking(move || git::diff(Path::new(&root), &path, old_path.as_deref())).await
 }
 
+/// A file as of the last commit (raw bytes), for the image and PDF diff.
+#[tauri::command]
+pub async fn git_head_bytes(root: String, path: String) -> Result<tauri::ipc::Response> {
+    blocking(move || git::head_bytes(Path::new(&root), &path).map(tauri::ipc::Response::new)).await
+}
+
 #[tauri::command]
 pub async fn git_discard(root: String, path: String, old_path: Option<String>) -> Result<()> {
     blocking(move || git::discard(Path::new(&root), &path, old_path.as_deref())).await

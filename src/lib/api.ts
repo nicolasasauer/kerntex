@@ -139,6 +139,8 @@ export const api = {
   onProgress: async (cb: (p: Progress) => void) => (await load()).listen("compile://progress", (p) => cb(p as Progress)),
   gitStatus: (root: string) => call<GitStatus>("git_status", { root }),
   gitDiff: (root: string, path: string, oldPath: string | null) => call<string>("git_diff", { root, path, oldPath }),
+  /** A file's raw bytes as of the last commit (images and PDFs in the diff). */
+  gitHeadBytes: (root: string, path: string) => call<unknown>("git_head_bytes", { root, path }).then(asArrayBuffer),
   gitDiscard: (root: string, path: string, oldPath: string | null) => call<void>("git_discard", { root, path, oldPath }),
   gitSuggestMessage: (root: string) => call<string>("git_suggest_message", { root }),
   gitInit: (root: string) => call<void>("git_init", { root }),

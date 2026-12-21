@@ -664,6 +664,24 @@ pub fn diff(root: &Path, path: &str, old_path: Option<&str>) -> Result<String> {
     })
 }
 
+/// A file's bytes as of the last commit, for showing images and PDFs before and
+/// after a change. Read with `cat-file`, so no textconv or diff driver applies.
+pub fn head_bytes(root: &Path, path: &str) -> Result<Vec<u8>> {
+    project::resolve(root, path)?;
+    let spec = format!("HEAD:./{path}");
+    let not_found = || AppError::new(ErrorSource::Git, format!("“{path}” isn't in the last commit"));
+    let size: u64 = try_run(root, &["cat-file", "-s", &spec]).and_then(|s| s.trim().parse().ok()).ok_or_else(not_found)?;
+    if size > project::MAX_PREVIEW_BYTES {
+        return Err(AppError::new(ErrorSource::Git, format!("“{path}” is too large to preview"))
+            .detail(format!("{} MB in the last commit", size / (1024 * 1024))));
+    }
+    let out = output(root, &["cat-file", "blob", &spec])?;
+    if !out.status.success() {
+        return Err(explain("read the last commit", &String::from_utf8_lossy(&out.stderr), ""));
+    }
+    Ok(out.stdout)
+}
+
 // ---------- Commit message suggestion ----------
 
 /// Largest file whose text is compared for the commit message suggestion.
@@ -1802,6 +1820,9 @@ u UD N... 100644 100644 000000 100644 a b c thesis/notes.tex\0";
         fs::write(root.join("plot.png"), "png").unwrap();
         assert_eq!(suggest_message(&root).unwrap(), "Add “world” to “Intro”, add plot.png");
         assert!(diff(&root, "main.tex", None).unwrap().contains("+Hello world"));
+        // The committed bytes, not the file on disk; untracked files have none.
+        assert!(head_bytes(&root, "main.tex").unwrap().ends_with(b"Hello\n\\end{document}\n"));
+        assert!(head_bytes(&root, "plot.png").is_err());
 
         // Push to a bare remote.
         let remote = base.join("remote.git");

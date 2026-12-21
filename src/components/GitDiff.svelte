@@ -4,6 +4,7 @@
   import { git } from "../lib/git.svelte";
   import Modal from "./Modal.svelte";
   import DiffTable from "./DiffTable.svelte";
+  import DiffPreview from "./DiffPreview.svelte";
   import type { DiffLine } from "../lib/diff";
   import { api, toAppError } from "../lib/api";
   import { ws } from "../lib/workspace.svelte";
@@ -17,9 +18,49 @@
   let binary = $state(false);
   let error = $state<AppError | null>(null);
 
+  /** Images and PDFs are shown as pictures, before and after, instead of a text diff. */
+  const PICTURES = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "pdf"]);
+  const ext = $derived(change.path.split(".").pop()!.toLowerCase());
+  const picture = $derived(change.kind !== "conflicted" && change.path.includes(".") && PICTURES.has(ext));
+  /** The version in the last commit exists (not for new files). */
+  const hasOld = $derived(change.kind === "modified" || change.kind === "renamed" || change.kind === "deleted");
+  const hasNew = $derived(change.kind !== "deleted");
+
+  type Side = { bytes: ArrayBuffer | null; error: AppError | null };
+  let before = $state<Side>({ bytes: null, error: null });
+  let after = $state<Side>({ bytes: null, error: null });
+  /** Same bytes on both sides: only the name or the file mode changed. */
+  const same = $derived(!!before.bytes && !!after.bytes && equal(before.bytes, after.bytes));
+
+  function equal(a: ArrayBuffer, b: ArrayBuffer) {
+    if (a.byteLength !== b.byteLength) return false;
+    const x = new Uint8Array(a);
+    const y = new Uint8Array(b);
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    return true;
+  }
+
   $effect(() => {
     const root = ws.project?.root;
-    if (!root) return;
+    if (!root || !picture) return;
+    const c = change;
+    before = { bytes: null, error: null };
+    after = { bytes: null, error: null };
+    if (hasOld)
+      api.gitHeadBytes(root, c.oldPath ?? c.path).then(
+        (bytes) => (before = { bytes, error: null }),
+        (e) => (before = { bytes: null, error: toAppError(e) }),
+      );
+    if (hasNew)
+      api.readBinary(root, c.path).then(
+        (bytes) => (after = { bytes, error: null }),
+        (e) => (after = { bytes: null, error: toAppError(e) }),
+      );
+  });
+
+  $effect(() => {
+    const root = ws.project?.root;
+    if (!root || picture) return;
     lines = null;
     error = null;
     api
@@ -95,7 +136,7 @@
 <Modal title={change.oldPath ? `${change.oldPath} → ${change.path}` : change.path} {onClose} width={900}>
   <div class="bar">
     <span class="muted">Changes since the last commit</span>
-    {#if lines}<span class="plus">+{stats.add}</span><span class="minus">−{stats.del}</span>{/if}
+    {#if lines && !picture}<span class="plus">+{stats.add}</span><span class="minus">−{stats.del}</span>{/if}
     <span class="buttons">
       {#if change.kind !== "conflicted" && !git.status?.merging}
         <button class="btn small" title="Back to the last commit{change.kind === 'untracked' || change.kind === 'added' ? ' (the new file goes to the trash)' : ''}" disabled={!!git.op} onclick={discard}><Undo2 size={14} />Discard changes</button>
@@ -104,7 +145,13 @@
     </span>
   </div>
   <div class="diff">
-    {#if error}
+    {#if picture}
+      {#if same}<p class="msg muted">The content is unchanged (only the name or the file mode changed).</p>{/if}
+      <div class="pictures" class:two={hasOld && hasNew}>
+        {#if hasOld}<DiffPreview label={change.kind === "deleted" ? "Deleted (last commit)" : "Before (last commit)"} {ext} tone="old" {...before} />{/if}
+        {#if hasNew}<DiffPreview label={hasOld ? "After (now)" : "New file"} {ext} tone="new" {...after} />{/if}
+      </div>
+    {:else if error}
       <p class="msg"><strong>{error.title}</strong>{#if error.hint}<br /><span class="muted">{error.hint}</span>{/if}</p>
     {:else if !lines}
       <p class="msg muted"><span class="spinner"></span>Loading…</p>
@@ -154,6 +201,14 @@
     font-family: var(--font-mono);
     font-size: var(--text-sm);
     user-select: text;
+  }
+  .pictures {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
+  }
+  .pictures.two {
+    grid-template-columns: 1fr 1fr;
   }
   .msg {
     display: flex;
