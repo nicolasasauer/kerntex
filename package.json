@@ -28,21 +28,21 @@
     "@codemirror/lint": "^6.8.0",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.5.0",
-    "@codemirror/view": "^6.44.2",
+    "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.0",
-    "@lucide/svelte": "^1.87.0",
+    "@lucide/svelte": "^1.96.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.5.0",
-    "katex": "^0.16.47",
+    "katex": "^0.19.4",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@tauri-apps/cli": "^2.13.0",
-    "svelte": "^5.60.2",
-    "svelte-check": "^4.7.9",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@tauri-apps/cli": "^2.13.1",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.6"
   }
 }
